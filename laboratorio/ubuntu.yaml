@@ -1,0 +1,42 @@
+#cloud-config
+# lab-ubuntu: el servidor descuidado. auth.log con rsyslog, ufw, y un usuario «victima» con contraseña débil
+# (solo él puede entrar con contraseña) para las pruebas de fuerza bruta.
+hostname: lab-ubuntu
+packages: [openssh-server, fail2ban, nginx, avahi-daemon, curl, rsync, rsyslog, qemu-guest-agent]
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-laboratorio.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+  - path: /etc/fail2ban/jail.local
+    content: |
+      [DEFAULT]
+      ignoreip = 127.0.0.1/8 ::1 __IGNORAR__
+      bantime = 10m
+      findtime = 10m
+      maxretry = 5
+      banaction = nftables
+      banaction_allports = nftables[type=allports]
+
+      [sshd]
+      enabled = true
+      backend = auto
+      logpath = /var/log/auth.log
+runcmd:
+  - [sh, -c, 'id victima >/dev/null 2>&1 || adduser --disabled-password --gecos "" victima']
+  # Débil a propósito: solo existe en el laboratorio.
+  - [sh, -c, 'echo "victima:verano2026" | chpasswd']
+  # El bloque Match, al final del fichero principal (lo que va después de un Match es parte de él).
+  - [sh, -c, 'grep -q "^Match User victima" /etc/ssh/sshd_config || printf "\nMatch User victima\n    PasswordAuthentication yes\n" >> /etc/ssh/sshd_config']
+  - [systemctl, restart, ssh]
+  - [sh, -c, 'touch /var/log/auth.log && systemctl enable --now rsyslog']
+  - [ufw, default, deny, incoming]
+  - [ufw, default, allow, outgoing]
+  - [ufw, allow, 22/tcp]
+  - [ufw, allow, 80/tcp]
+  - [ufw, allow, 5353/udp]
+  - [ufw, --force, enable]
+  - [systemctl, enable, --now, fail2ban, nginx, avahi-daemon, qemu-guest-agent]
+  - [systemctl, restart, fail2ban]
+  - [touch, /var/lib/laboratorio-listo]

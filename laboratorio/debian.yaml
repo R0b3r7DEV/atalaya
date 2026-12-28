@@ -1,0 +1,50 @@
+#cloud-config
+# lab-debian: el servidor endurecido. SSH solo con clave, registros solo en journald, nftables directo y nginx con
+# un .env señuelo publicado por error (lo que Atalaya tiene que ver como «ataque no bloqueado»).
+hostname: lab-debian
+packages: [openssh-server, fail2ban, python3-systemd, nftables, nginx, avahi-daemon, curl, rsync, qemu-guest-agent]
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-laboratorio.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+  - path: /etc/nftables.conf
+    content: |
+      #!/usr/sbin/nft -f
+      flush ruleset
+
+      table inet filter {
+          chain input {
+              type filter hook input priority filter; policy drop;
+              ct state established,related accept
+              ct state invalid drop
+              iif lo accept
+              meta l4proto { icmp, ipv6-icmp } accept
+              tcp dport { 22, 80 } accept
+              udp dport { 68, 5353 } accept
+          }
+          chain forward {
+              type filter hook forward priority filter; policy drop;
+          }
+      }
+  - path: /etc/fail2ban/jail.local
+    content: |
+      [DEFAULT]
+      ignoreip = 127.0.0.1/8 ::1 __IGNORAR__
+      bantime = 10m
+      findtime = 10m
+      maxretry = 5
+      banaction = nftables
+      banaction_allports = nftables[type=allports]
+
+      [sshd]
+      enabled = true
+      backend = systemd
+runcmd:
+  - [sh, -c, 'echo "CLAVE_BASE_DE_DATOS=senuelo-del-laboratorio-no-es-real" > /var/www/html/.env']
+  - [systemctl, enable, --now, nftables]
+  - [systemctl, restart, ssh]
+  - [systemctl, enable, --now, fail2ban, nginx, avahi-daemon, qemu-guest-agent]
+  - [systemctl, restart, fail2ban]
+  - [touch, /var/lib/laboratorio-listo]
