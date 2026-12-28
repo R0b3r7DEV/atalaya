@@ -30,7 +30,9 @@ laboratorio de pruebas.
 - [x] [ADR 0003](adr/0003-modelo-de-amenazas.md): modelo de amenazas, con los requisitos R1 a R23.
 - [x] [ADR 0004](adr/0004-arquitectura.md): arquitectura con núcleo, fuentes, reglas y salidas, contratos y
       configuración por capas.
-- [ ] Esqueleto del código con el núcleo, los contratos y las pruebas de contrato.
+- [x] Esqueleto del código: núcleo (ficheros seguros, texto, contratos, configuración por capas, cargador de
+      módulos), la fuente `ssh_authlog`, la regla `ssh_entrada`, `atalaya config` y las pruebas de contrato. Guía
+      para escribir módulos en [modulos.md](modulos.md).
 - [x] Laboratorio en el Mac (ver abajo), con su [guía paso a paso](laboratorio.md) y `laboratorio/crear.sh`.
 
 ### H1. El núcleo, portado del vigilante
