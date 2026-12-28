@@ -1,6 +1,7 @@
 # 0001. Base del proyecto
 
-Fecha: 2026-12-28 · Estado: aceptada
+Fecha: 2026-12-28 · Estado: aceptada · Modificada por: [ADR 0003](0003-modelo-de-amenazas.md) (el envío, con su
+propio usuario)
 
 ## Decisión
 
@@ -14,7 +15,8 @@ Fecha: 2026-12-28 · Estado: aceptada
      carpeta suya y moviéndolo con un `rename` (nunca abre por nombre nada dentro de la compartida).
   2. **Analizador**, como el usuario de sistema `atalaya`, sin red y sin privilegios. Valida cada línea que lee,
      guarda el estado sin IP y escribe los avisos.
-  3. **Envío**, como `atalaya`, con red solo para el correo. No procesa texto del atacante: solo manda lo escrito.
+  3. **Envío**, como `atalaya-envio` (ADR 0003, R14), con red solo para el correo. No procesa texto del atacante:
+     solo manda lo escrito.
 - **Privacidad:** ninguna IP sale del servidor; el país se calcula en local con DB-IP Lite (CC BY 4.0). Atalaya no
   guarda IP: las que hay están en los registros del sistema, con su rotación.
 - **Distribución:** paquete `.deb` firmado. Sin `curl | sudo bash`.
