@@ -30,16 +30,32 @@ laboratorio de pruebas.
 - [x] [ADR 0003](adr/0003-modelo-de-amenazas.md): modelo de amenazas, con los requisitos R1 a R23.
 - [x] [ADR 0004](adr/0004-arquitectura.md): arquitectura con núcleo, fuentes, reglas y salidas, contratos y
       configuración por capas.
-- [ ] Esqueleto del código con el núcleo, los contratos y las pruebas de contrato.
+- [x] Esqueleto del código: núcleo (ficheros seguros, texto, contratos, configuración por capas, cargador de
+      módulos), la fuente `ssh_authlog`, la regla `ssh_entrada`, `atalaya config` y las pruebas de contrato. Guía
+      para escribir módulos en [modulos.md](modulos.md).
 - [x] Laboratorio en el Mac (ver abajo), con su [guía paso a paso](laboratorio.md) y `laboratorio/crear.sh`.
 
 ### H1. El núcleo, portado del vigilante
 
 - [ ] Recolector genérico: sigue registros (con rotación), hace la foto del sistema y la deja en la carpeta
-      compartida sin abrir nada por nombre en ella (la lección del 2026-12-28).
+      compartida sin abrir nada por nombre en ella (la lección del 2026-12-28). R12 se vuelve a comprobar sobre la
+      ruta real al abrir (`os.path.realpath` y `config.prohibida_en`), para que un enlace en el camino no lo salte.
 - [ ] Analizador: estado, avisos con freno (1 h sin repetir, 10 al día), parte diario e informe semanal, sin IP.
 - [ ] Fuentes: SSH (auth.log y journald), fail2ban, nftables, usuarios y sudo, puertos, CPU y disco.
 - [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
+
+- [ ] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el
+      2026-12-28 se coló `//etc/shadow`), así que se hace imposible la clase entera de ataque:
+  1. Lista de **permitidas** (`/var/log` y unidades de journald); fuera de ella, solo con una excepción revisada.
+     Las prohibidas quedan como segunda capa.
+  2. Abrir carpeta a carpeta desde `/` con `dir_fd` y `O_NOFOLLOW` en cada paso: lo comprobado es lo abierto.
+  3. El núcleo de Linux lo impide aunque falle el código: en la unidad del recolector, `TemporaryFileSystem=` y
+     `BindReadOnlyPaths=` (o `InaccessiblePaths=`) para que `/home`, `/root` o `/etc/shadow` ni existan.
+  4. Enlaces duros: rechazar ficheros con `st_nlink > 1`; `atalaya comprobar` avisa si
+     `fs.protected_hardlinks` está desactivado.
+  5. Al día: un catálogo de ataques de rutas como pruebas de regresión, un generador de variantes en las pruebas
+     (barras, puntos, enlaces simbólicos y duros) y revisar en cada hito CWE-22, CWE-59, los avisos de
+     herramientas parecidas (fail2ban, logrotate) y lo que llegue por SECURITY.md.
 
 ### H2. El paquete
 

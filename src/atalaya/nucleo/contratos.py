@@ -1,0 +1,133 @@
+"""Los contratos entre piezas (ADR 0004): Evento, Aviso y el contexto que reciben los módulos.
+
+Se validan al crearlos. Así un módulo no puede saltarse los requisitos aunque quiera: un Evento con una IP dentro o
+un Aviso con caracteres de control no llegan a existir.
+"""
+
+import enum
+import ipaddress
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from types import MappingProxyType
+from typing import Callable, Mapping
+
+from .texto import limpiar
+
+API = 1  # versión del contrato; un módulo con otra no se carga
+
+MAXIMO_CAMPO = 200
+
+# Lista cerrada de tipos de evento y de los campos que puede llevar cada uno (ADR 0004, «Compromiso»). Un tipo nuevo
+# es un cambio aquí, con su PR: así una regla sabe siempre qué trae cada evento.
+TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
+    {
+        # Entrada por SSH con éxito. usuario: cuenta que existe; metodo: publickey, password…; clave: huella SHA256.
+        "ssh.entrada": frozenset({"usuario", "metodo", "clave"}),
+        # Intento fallido. usuario solo si la cuenta existe (R8); existe: 1 o 0; metodo: password, usuario…
+        "ssh.fallo": frozenset({"usuario", "existe", "metodo"}),
+    }
+)
+
+_TIPO_AVISO = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
+_PAIS = re.compile(r"[A-Z]{2}")
+_IPV4 = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
+_IPV6 = re.compile(r"[0-9A-Fa-f]*:[0-9A-Fa-f:.%]*:[0-9A-Fa-f:.%]*")
+
+
+class ContratoRoto(ValueError):
+    """Un módulo ha intentado crear un Evento o un Aviso que no cumple el contrato."""
+
+
+def contiene_ip(texto: str) -> bool:
+    """R16: True si en el texto hay algo que es una dirección IPv4 o IPv6 válida."""
+    for candidato in _IPV4.findall(texto):
+        try:
+            ipaddress.IPv4Address(candidato)
+            return True
+        except ValueError:
+            pass
+    for candidato in _IPV6.findall(texto):
+        base = candidato.split("%", 1)[0]  # sin la zona (fe80::1%eth0)
+        for prueba in (base, base.strip(":."), base.rstrip(".")):
+            try:
+                ipaddress.IPv6Address(prueba)
+                return True
+            except ValueError:
+                pass
+    return False
+
+
+class Gravedad(enum.Enum):
+    CRITICO = "critico"   # sin cupo (R7): entrada por SSH, clave o usuario nuevo, sudo nuevo
+    URGENTE = "urgente"   # al momento, con cupo por tipo
+    PARTE = "parte"       # solo cuenta en el parte diario
+
+
+def _validar_texto(nombre: str, valor: str, maximo: int) -> str:
+    if not isinstance(valor, str):
+        raise ContratoRoto(f"{nombre}: tiene que ser texto")
+    limpio = limpiar(valor, maximo)
+    if contiene_ip(limpio):
+        raise ContratoRoto(f"{nombre}: lleva una IP, y ninguna IP sale de la fuente (R16)")
+    return limpio
+
+
+@dataclass(frozen=True)
+class Evento:
+    tipo: str
+    momento: datetime
+    fuente: str
+    datos: Mapping[str, "str | int"] = field(default_factory=dict)
+    pais: str = "ZZ"  # código ISO 3166; ZZ si no se sabe
+
+    def __post_init__(self) -> None:
+        if self.tipo not in TIPOS_EVENTO:
+            raise ContratoRoto(f"tipo de evento desconocido: {self.tipo!r}")
+        if not isinstance(self.momento, datetime) or self.momento.tzinfo is None:
+            raise ContratoRoto("momento: tiene que ser una fecha con zona horaria")
+        if not _PAIS.fullmatch(self.pais):
+            raise ContratoRoto(f"pais: tiene que ser un código de dos letras, no {self.pais!r}")
+        permitidos = TIPOS_EVENTO[self.tipo]
+        datos: dict[str, "str | int"] = {}
+        for clave, valor in self.datos.items():
+            if clave not in permitidos:
+                raise ContratoRoto(f"{self.tipo}: el campo {clave!r} no es de este tipo de evento")
+            if isinstance(valor, bool) or not isinstance(valor, (str, int)):
+                raise ContratoRoto(f"{self.tipo}.{clave}: tiene que ser texto o un número entero")
+            if isinstance(valor, str):
+                valor = _validar_texto(f"{self.tipo}.{clave}", valor, MAXIMO_CAMPO)
+            datos[clave] = valor
+        object.__setattr__(self, "datos", MappingProxyType(datos))
+
+
+@dataclass(frozen=True)
+class Aviso:
+    tipo: str
+    gravedad: Gravedad
+    titulo: str
+    cuerpo: str
+    clave: str  # para no repetir el mismo aviso en una hora
+
+    def __post_init__(self) -> None:
+        if not _TIPO_AVISO.fullmatch(self.tipo):
+            raise ContratoRoto(f"tipo de aviso con formato raro: {self.tipo!r}")
+        if not isinstance(self.gravedad, Gravedad):
+            raise ContratoRoto("gravedad: tiene que ser una Gravedad")
+        object.__setattr__(self, "titulo", _validar_texto("titulo", self.titulo, 120))
+        # El cuerpo puede tener varias líneas: se limpia cada una por separado (R4, R5).
+        if not isinstance(self.cuerpo, str):
+            raise ContratoRoto("cuerpo: tiene que ser texto")
+        lineas = [_validar_texto("cuerpo", linea, 300) for linea in self.cuerpo.splitlines()[:40]]
+        object.__setattr__(self, "cuerpo", "\n".join(lineas))
+        object.__setattr__(self, "clave", _validar_texto("clave", self.clave, 200))
+
+
+@dataclass(frozen=True)
+class Contexto:
+    """Lo que un módulo puede pedir del mundo. Es lo único que cambia en las pruebas."""
+
+    ahora: Callable[[], datetime]
+    pais: Callable[[str], str]                # IP -> código de país; la IP no sale de la fuente (R16)
+    usuario_existe: Callable[[str], bool]     # para R8
+    nombre_pais: Callable[[str], str] = lambda codigo: codigo
