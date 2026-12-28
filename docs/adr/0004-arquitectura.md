@@ -1,6 +1,6 @@
 # 0004. Arquitectura: núcleo, fuentes, reglas y salidas
 
-Fecha: 2026-12-28 · Estado: propuesta · Modifica: [ADR 0001](0001-base-del-proyecto.md) (lenguaje del recolector)
+Fecha: 2026-12-28 · Estado: aceptada · Modifica: [ADR 0001](0001-base-del-proyecto.md) (lenguaje del recolector)
 
 Atalaya tiene que adaptarse a cada servidor (otros registros, otros servicios, otros umbrales, otros avisos) sin
 que cada adaptación sea un cambio en el núcleo ni un agujero. Este ADR fija cómo se divide el código y qué contrato
