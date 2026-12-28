@@ -1,14 +1,14 @@
 # 0001. Base del proyecto
 
 Fecha: 2026-12-28 · Estado: aceptada · Modificada por: [ADR 0003](0003-modelo-de-amenazas.md) (el envío, con su
-propio usuario)
+propio usuario) y [ADR 0004](0004-arquitectura.md) (el recolector, en Python)
 
 ## Decisión
 
 - **Sistemas:** Debian 12 y 13 y Ubuntu 24.04 y 26.04, con systemd, en amd64 y arm64. Nada más hasta que funcionen
   bien.
-- **Lenguaje:** Python 3.11 o superior, **solo la biblioteca estándar**. Los scripts del recolector, en Bash con
-  ShellCheck.
+- **Lenguaje:** Python 3.11 o superior, **solo la biblioteca estándar**, también el recolector (ADR 0004). Bash, con
+  ShellCheck, solo para los scripts del laboratorio y de la CI.
 - **Tres piezas separadas**, como en el vigilante de fireteanu.dev (su ADR 0030):
   1. **Recolector**, como root, con el mínimo de capacidades y sin red. Solo copia líneas y calcula huellas; nunca
      interpreta el texto que controla el atacante. Lo deja en una carpeta compartida creando cada fichero en una
