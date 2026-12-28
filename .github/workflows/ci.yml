@@ -1,0 +1,83 @@
+# CI de Atalaya (ADR 0002). Todo corre en contenedores fijados por digest y las Actions por SHA.
+# Para actualizar una imagen: docker buildx imagetools inspect <imagen>:<etiqueta> y copiar el «Digest».
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SHELLCHECK: koalaman/shellcheck@sha256:c9a9cafadb136460fb5a362f6d111427486be1762adb3493d80a56a53c1cc00f # v0.12.0
+  GITLEAKS: ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f # v8.30.1
+  SEMGREP: semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 # 1.189.0
+  ZIZMOR: ghcr.io/zizmorcore/zizmor@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 # 1.33.1
+  UBUNTU_26_04: ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+
+jobs:
+  pruebas:
+    name: Pruebas en ${{ matrix.sistema.nombre }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        sistema:
+          - { nombre: Debian 12, imagen: "debian@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6" }
+          - { nombre: Debian 13, imagen: "debian@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c" }
+          - { nombre: Ubuntu 24.04, imagen: "ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09" }
+          - { nombre: Ubuntu 26.04, imagen: "ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Pruebas con el Python del sistema
+        env:
+          IMAGEN: ${{ matrix.sistema.imagen }}
+        run: docker run --rm -v "$PWD:/r:ro" -w /r "$IMAGEN" ci/pruebas.sh
+
+  revisiones:
+    name: ShellCheck, cloud-init, Semgrep y zizmor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ShellCheck
+        run: git ls-files -z '*.sh' | xargs -0 docker run --rm --network none -v "$PWD:/r:ro" -w /r "$SHELLCHECK"
+      - name: Configuración de cloud-init del laboratorio
+        run: docker run --rm -v "$PWD:/r:ro" -w /r "$UBUNTU_26_04" ci/cloud-init.sh
+      - name: Semgrep
+        run: >-
+          docker run --rm -v "$PWD:/src:ro" -w /src "$SEMGREP"
+          semgrep scan --metrics off --error --disable-version-check
+          --config p/default --config p/github-actions
+      - name: zizmor (seguridad de los workflows)
+        run: docker run --rm --network none -v "$PWD:/r:ro" -w /r "$ZIZMOR" --offline --min-severity low .github/workflows
+
+  secretos:
+    name: gitleaks (todo el historial)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks
+        run: >-
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$PWD:/r:ro" -w /r "$GITLEAKS"
+          git --no-banner --redact --exit-code 1 .

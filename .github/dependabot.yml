@@ -1,0 +1,11 @@
+# Mantiene al día las Actions fijadas por SHA (ADR 0002). Las imágenes de los contenedores se revisan a mano.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci"

@@ -25,10 +25,10 @@ laboratorio de pruebas.
 
 - [x] Repositorio, licencia GPL-3.0, README, política de seguridad.
 - [x] ADR 0001: base del proyecto (lenguaje, sistemas, separación de privilegios, privacidad).
-- [ ] CI en GitHub Actions: pruebas en contenedores de Debian 12 y 13 y Ubuntu 24.04 y 26.04, gitleaks, ShellCheck,
-      Semgrep, revisión de dependencias de Actions fijadas por SHA.
+- [x] CI en GitHub Actions ([ADR 0002](adr/0002-integracion-continua.md)): pruebas en contenedores de Debian 12 y 13
+      y Ubuntu 24.04 y 26.04, gitleaks, ShellCheck, Semgrep y zizmor, todo fijado por SHA y digest.
 - [ ] Estructura del código: núcleo, fuentes, reglas, salidas.
-- [ ] Laboratorio en el Mac (ver abajo), con su [guía paso a paso](laboratorio.md).
+- [x] Laboratorio en el Mac (ver abajo), con su [guía paso a paso](laboratorio.md) y `laboratorio/crear.sh`.
 
 ### H1. El núcleo, portado del vigilante
 
