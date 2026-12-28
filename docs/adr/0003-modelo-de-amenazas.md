@@ -1,6 +1,6 @@
 # 0003. Modelo de amenazas
 
-Fecha: 2026-12-28 · Estado: propuesta · Modifica: [ADR 0001](0001-base-del-proyecto.md) (usuario del envío)
+Fecha: 2026-12-28 · Estado: aceptada · Modifica: [ADR 0001](0001-base-del-proyecto.md) (usuario del envío)
 
 Atalaya corre en servidores ajenos y una parte como root. Antes de escribir el código, este ADR fija qué protege,
 de quién y cómo. Cada medida es un requisito con número (**R1**, **R2**…) que el código tiene que cumplir y que se
