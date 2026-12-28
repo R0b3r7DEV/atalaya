@@ -44,6 +44,19 @@ laboratorio de pruebas.
 - [ ] Fuentes: SSH (auth.log y journald), fail2ban, nftables, usuarios y sudo, puertos, CPU y disco.
 - [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
 
+- [ ] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el
+      2026-12-28 se coló `//etc/shadow`), así que se hace imposible la clase entera de ataque:
+  1. Lista de **permitidas** (`/var/log` y unidades de journald); fuera de ella, solo con una excepción revisada.
+     Las prohibidas quedan como segunda capa.
+  2. Abrir carpeta a carpeta desde `/` con `dir_fd` y `O_NOFOLLOW` en cada paso: lo comprobado es lo abierto.
+  3. El núcleo de Linux lo impide aunque falle el código: en la unidad del recolector, `TemporaryFileSystem=` y
+     `BindReadOnlyPaths=` (o `InaccessiblePaths=`) para que `/home`, `/root` o `/etc/shadow` ni existan.
+  4. Enlaces duros: rechazar ficheros con `st_nlink > 1`; `atalaya comprobar` avisa si
+     `fs.protected_hardlinks` está desactivado.
+  5. Al día: un catálogo de ataques de rutas como pruebas de regresión, un generador de variantes en las pruebas
+     (barras, puntos, enlaces simbólicos y duros) y revisar en cada hito CWE-22, CWE-59, los avisos de
+     herramientas parecidas (fail2ban, logrotate) y lo que llegue por SECURITY.md.
+
 ### H2. El paquete
 
 - [ ] `.deb` construido en la CI, reproducible, firmado; usuario de sistema y carpetas creados por el paquete.
