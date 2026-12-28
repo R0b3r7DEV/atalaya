@@ -28,7 +28,7 @@ laboratorio de pruebas.
 - [ ] CI en GitHub Actions: pruebas en contenedores de Debian 12 y 13 y Ubuntu 24.04 y 26.04, gitleaks, ShellCheck,
       Semgrep, revisión de dependencias de Actions fijadas por SHA.
 - [ ] Estructura del código: núcleo, fuentes, reglas, salidas.
-- [ ] Laboratorio en el Mac (ver abajo) con su guía paso a paso.
+- [ ] Laboratorio en el Mac (ver abajo), con su [guía paso a paso](laboratorio.md).
 
 ### H1. El núcleo, portado del vigilante
 
@@ -64,6 +64,8 @@ reglas, el servidor de fireteanu.dev pasa a usar Atalaya y se publica la primera
 activo (con CrowdSec o propio, con su ADR).
 
 ## Laboratorio en el Mac
+
+Cómo montarlo: [laboratorio.md](laboratorio.md).
 
 - **Contenedores** para las pruebas rápidas y la CI (lo mismo en el Mac que en GitHub).
 - **Dos máquinas virtuales en UTM**, ARM64: Debian 13 y Ubuntu 26.04, con systemd, sshd, fail2ban, nftables y nginx
