@@ -38,7 +38,8 @@ laboratorio de pruebas.
 ### H1. El núcleo, portado del vigilante
 
 - [ ] Recolector genérico: sigue registros (con rotación), hace la foto del sistema y la deja en la carpeta
-      compartida sin abrir nada por nombre en ella (la lección del 2026-12-28).
+      compartida sin abrir nada por nombre en ella (la lección del 2026-12-28). R12 se vuelve a comprobar sobre la
+      ruta real al abrir (`os.path.realpath` y `config.prohibida_en`), para que un enlace en el camino no lo salte.
 - [ ] Analizador: estado, avisos con freno (1 h sin repetir, 10 al día), parte diario e informe semanal, sin IP.
 - [ ] Fuentes: SSH (auth.log y journald), fail2ban, nftables, usuarios y sudo, puertos, CPU y disco.
 - [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.

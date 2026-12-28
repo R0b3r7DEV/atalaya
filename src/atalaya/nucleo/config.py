@@ -138,15 +138,28 @@ class Ruta(Tipo):
         partes = texto.split("/")
         if ".." in partes or "." in partes:
             raise ValueError("no puede llevar «.» ni «..»")
-        normal = os.path.normpath(texto)
-        for prohibida in RUTAS_PROHIBIDAS:
-            if prohibida.endswith("_"):
-                choca = normal.startswith(prohibida)
-            else:
-                choca = normal == prohibida or normal.startswith(prohibida + "/")
-            if choca:
-                raise ValueError(f"no se puede vigilar nada en {prohibida} (secretos o datos personales, R12)")
+        # normpath deja «//» al principio (POSIX lo permite): sin juntarlas, «//etc/shadow» se saltaría la lista.
+        normal = "/" + os.path.normpath(texto).lstrip("/")
+        prohibida = prohibida_en(normal)
+        if prohibida:
+            raise ValueError(f"no se puede vigilar nada en {prohibida} (secretos o datos personales, R12)")
         return normal
+
+
+def prohibida_en(ruta: str) -> "str | None":
+    """R12: la ruta prohibida en la que cae «ruta» (ya absoluta y normalizada), o None.
+
+    El recolector la vuelve a aplicar a la ruta real (con los enlaces resueltos) al abrir el fichero, para que un
+    enlace simbólico en el camino no la salte.
+    """
+    for prohibida in RUTAS_PROHIBIDAS:
+        if prohibida.endswith("_"):
+            choca = ruta.startswith(prohibida)
+        else:
+            choca = ruta == prohibida or ruta.startswith(prohibida + "/")
+        if choca:
+            return prohibida
+    return None
 
 
 @dataclass(frozen=True)

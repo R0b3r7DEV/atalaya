@@ -21,11 +21,13 @@ class Tipos(unittest.TestCase):
 
     def test_r12_rutas_prohibidas(self):
         for prohibida in ("/home/ana/.bash_history", "/root/x", "/etc/shadow", "/etc/ssh/ssh_host_ed25519_key",
-                          "/proc/1/environ", "/var/log/../../etc/shadow", "var/log/auth.log"):
+                          "/proc/1/environ", "/var/log/../../etc/shadow", "var/log/auth.log",
+                          "//etc/shadow", "//root/x", "///home/ana", "/etc//shadow", "/etc/./shadow"):
             with self.subTest(ruta=prohibida), self.assertRaises(ValueError):
                 Ruta().convertir(prohibida)
         self.assertEqual(Ruta().convertir("/var/log/auth.log"), "/var/log/auth.log")
         self.assertEqual(Ruta().convertir("/homeless/x"), "/homeless/x")
+        self.assertEqual(Ruta().convertir("//var//log/auth.log"), "/var/log/auth.log")
 
     def test_texto_sin_caracteres_de_control(self):
         with self.assertRaises(ValueError):
