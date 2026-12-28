@@ -1,0 +1,17 @@
+# Parte común de los dos servidores del laboratorio (cloud-init). crear.sh la junta con la de cada sistema y pone
+# la clave pública del laboratorio en __CLAVE__. Nada de esto es real: es un laboratorio aislado.
+timezone: Europe/Madrid
+users:
+  - name: lab
+    gecos: Laboratorio
+    groups: [sudo]
+    shell: /bin/bash
+    lock_passwd: true
+    # Sin contraseña de sudo para que las pruebas se puedan automatizar. Solo en el laboratorio.
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - __CLAVE__
+disable_root: true
+ssh_pwauth: false
+package_update: true
+package_upgrade: true

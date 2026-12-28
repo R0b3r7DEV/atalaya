@@ -9,6 +9,11 @@ su aislamiento, la rotación de registros, fail2ban y el cortafuegos de verdad, 
 ## Índice
 
 0. [Qué vamos a montar](#0-qué-vamos-a-montar)
+
+   A. [Montaje automático (recomendado)](#a-montaje-automático-recomendado)
+
+   Montaje manual, paso a paso:
+
 1. [Descargar y verificar las imágenes](#1-descargar-y-verificar-las-imágenes)
 2. [Clave SSH del laboratorio](#2-clave-ssh-del-laboratorio)
 3. [Máquina Debian 13](#3-máquina-debian-13)
@@ -53,7 +58,92 @@ Los dos servidores son distintos a propósito, porque Atalaya tiene que funciona
 **Recursos.** La Kali usa 8 GB de RAM y 4 núcleos; cada servidor, 2 GB, 2 núcleos y 20 GB de disco. Con las tres
 encendidas son 12 GB: cabe en un Mac de 16 GB o más. Si vas justo, enciende solo el servidor que estés probando.
 
-**Tiempo:** unas dos horas la primera vez, casi todo esperando a las instalaciones.
+**Tiempo:** con el script (sección A), unos 5 minutos por máquina; a mano, unas dos horas la primera vez, casi todo
+esperando a las instalaciones.
+
+---
+
+## A. Montaje automático (recomendado)
+
+Los dos servidores se pueden crear sin instalar nada a mano con `laboratorio/crear.sh`. El script parte de la imagen
+*cloud* oficial de cada sistema y la configura con cloud-init (`laboratorio/comun.yaml` más `debian.yaml` o
+`ubuntu.yaml`). El resultado es el mismo que el de las secciones 1 a 6, en unos 5 minutos por máquina. El montaje
+manual se queda en esta guía para entender qué hace cada paso.
+
+**Requisitos:** UTM 5, Docker (solo para `qemu-img`, dentro de un contenedor) y unos 10 GB libres. Nada usa `sudo`
+en el Mac.
+
+### A.1. Descargar y verificar las imágenes cloud
+
+Cada imagen va a su propia carpeta, y no se usa hasta que la comprobación sale bien.
+
+**Debian 13** (`genericcloud`, arm64). Debian publica las sumas por HTTPS, pero **sin firmar**: la descarga se
+comprueba contra el certificado de `cloud.debian.org`, no contra una clave GPG. Es más débil que la firma de Ubuntu;
+para un laboratorio sin internet se acepta.
+
+```bash
+mkdir -p ~/Downloads/laboratorio/cloud-debian && cd ~/Downloads/laboratorio/cloud-debian
+B=https://cloud.debian.org/images/cloud/trixie/latest
+curl -fL --proto =https --proto-redir =https -O "$B/debian-13-genericcloud-arm64.qcow2" -O "$B/SHA512SUMS"
+grep ' debian-13-genericcloud-arm64.qcow2$' SHA512SUMS | shasum -a 512 -c -
+```
+
+El `-L` hace falta: el servidor redirige a un espejo. Sin él se descarga una página de 396 bytes y la comprobación
+falla (que es justo lo que tiene que pasar).
+
+**Ubuntu 26.04** (`server-cloudimg`, arm64). Las sumas van firmadas con la clave de las imágenes cloud de Canonical,
+*UEC Image Automatic Signing Key*, que **no es la misma** que firma las ISO del paso 1:
+
+```bash
+mkdir -p ~/Downloads/laboratorio/cloud-ubuntu && cd ~/Downloads/laboratorio/cloud-ubuntu
+B=https://cloud-images.ubuntu.com/releases/resolute/release
+for f in ubuntu-26.04-server-cloudimg-arm64.img SHA256SUMS SHA256SUMS.gpg; do
+  curl -fL --proto =https --proto-redir =https -O "$B/$f"
+done
+gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
+gpg --verify SHA256SUMS.gpg SHA256SUMS      # tiene que decir «Good signature»
+grep ' \*\?ubuntu-26.04-server-cloudimg-arm64.img$' SHA256SUMS | shasum -a 256 -c -
+```
+
+La huella `D2EB 4462 6FDD C30B 513D 5BB7 1A5D 6C4C 7DB8 7C81` está publicada en la documentación de Ubuntu sobre
+cómo verificar las imágenes.
+
+### A.2. Clave SSH
+
+La misma del [paso 2](#2-clave-ssh-del-laboratorio): `~/.ssh/laboratorio_atalaya`. El script la mete en las
+máquinas; sin ella no arranca.
+
+### A.3. Crear las máquinas
+
+Desde la carpeta del repositorio:
+
+```bash
+laboratorio/crear.sh debian      # crea lab-debian
+laboratorio/crear.sh ubuntu      # crea lab-ubuntu
+laboratorio/crear.sh debian --rehacer   # la borra y la crea de nuevo desde cero
+```
+
+Qué hace, en orden:
+
+1. Copia la imagen a un disco de 20 GB en `~/.local/share/laboratorio-atalaya/<máquina>/`. No usa Descargas porque
+   macOS la protege y Docker no puede abrirla.
+2. Prepara el disco de cloud-init (`CIDATA`) con la configuración y la clave pública.
+3. Crea la máquina en UTM (QEMU, 2 núcleos, 2 GB) en la red compartida, porque la instalación necesita internet.
+4. Espera a que cloud-init termine y comprueba que ssh, fail2ban, nginx y avahi están activos.
+5. La apaga, la pasa a la red «solo anfitrión», la enciende y pone la IP del Mac en el `ignoreip` de fail2ban.
+
+Al final dice la IP. Para entrar: `ssh -i ~/.ssh/laboratorio_atalaya lab@<IP>`, o con la entrada de `~/.ssh/config`
+del paso 6.
+
+### A.4. Lo que hay que saber
+
+- **El usuario `lab` tiene sudo sin contraseña**: no tiene contraseña (`lock_passwd`) y solo entra con la clave. Es
+  cómodo para automatizar y solo vale porque la máquina no sale a internet. En un servidor real, nunca.
+- **La clave del laboratorio no tiene contraseña**, por la misma razón. No sirve para nada fuera del laboratorio.
+- `lab-ubuntu` tiene además el usuario `victima` con contraseña débil y entrada por contraseña. Es a propósito: es
+  el servidor descuidado.
+- Después de crear las máquinas, sigue en el [paso 7](#7-copias-de-seguridad-de-las-máquinas) (plantillas) y el
+  [paso 8](#8-prueba-de-humo-desde-la-kali) (prueba de humo).
 
 ---
 
@@ -533,6 +623,10 @@ Si todo esto sale como se describe, el laboratorio está listo.
 | `lab-debian.local` no resuelve | avahi parado o bloqueado | `systemctl status avahi-daemon`; el cortafuegos tiene que dejar `udp 5353` |
 | `apt` no funciona | En *Host Only* no hay internet (es lo esperado) | Pasar a *Shared Network* para actualizar (paso 9) |
 | La Kali pierde internet tras añadir el adaptador | La red interna se quedó la ruta por defecto | `ipv4.never-default yes` en esa conexión (paso 6) |
+| `crear.sh`: la máquina arranca sin pantalla, se llama `localhost` y no coge IP | El disco de cloud-init iba como USB y el núcleo `genericcloud` de Debian no trae USB | El script ya lo pone como disco VirtIO; si lo cambias, no uses USB |
+| `crear.sh` se queda parado al preparar el disco | Docker no puede leer Descargas (protección de macOS) | El script ya trabaja en `~/.local/share/laboratorio-atalaya` |
+| `utmctl start --hide` da `OSStatus -10004` | UTM 5 no lo admite así | Arrancar sin `--hide` (el script ya lo hace) |
+| `cc_locale failed` en el registro de cloud-init | La imagen cloud no trae el idioma pedido | No se pide idioma en `comun.yaml`; solo la zona horaria |
 | `nmap` ve más puertos de la cuenta | Algún servicio extra escuchando | En el servidor, `sudo ss -tulpn` para ver cuál es |
 
 ---
