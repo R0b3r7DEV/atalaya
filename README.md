@@ -1,0 +1,41 @@
+# Atalaya
+
+> **En desarrollo. Todavía no está listo para instalarse en un servidor de verdad.**
+
+Atalaya vigila un servidor Linux y avisa en un lenguaje claro de lo que pasa: los ataques que se bloquean, los que
+no, las claves nuevas, los cambios en quién puede ser administrador, los puertos que se abren o un consumo de CPU
+que huele a minero. Manda un aviso al momento si algo es grave, y un parte diario con todo lo demás.
+
+*Atalaya watches a Linux server and explains, in plain language, what is happening: blocked and unblocked attacks,
+new SSH keys, admin changes, new open ports. Urgent alerts right away, a daily report for the rest. No IP address
+ever leaves the server. Documentation in Spanish for now.*
+
+## Para quién
+
+Servidores pequeños que nadie vigila: el VPS de una pyme, de un autónomo o de una asociación, con una web y poco
+más. Tienen como mucho fail2ban, que bloquea pero no cuenta nada. Los SIEM (Wazuh, Elastic) son demasiado para
+ellos: necesitan otro servidor y alguien que sepa leerlos.
+
+## Principios
+
+- **Se instala con un paquete y no necesita nada más:** ni otro servidor, ni una base de datos, ni una cuenta en
+  ningún sitio.
+- **Ninguna IP sale del servidor.** El país se calcula en local (DB-IP Lite). El aviso dice «desde Rusia», no desde
+  qué dirección.
+- **Privilegios mínimos:** solo un recolector corto corre como root, y no interpreta nada. El análisis corre como un
+  usuario sin privilegios y sin red.
+- **Pocos avisos y claros.** Si un aviso no sirve para actuar, va al parte, no al correo urgente.
+- **Código abierto** (GPL-3.0): un programa que corre en tu servidor tiene que poder auditarse.
+
+## Sistemas
+
+Primero, Debian 12 y 13 y Ubuntu 24.04 y 26.04, con systemd. Python 3.11 o superior, solo la biblioteca estándar.
+
+## Origen
+
+Nace del vigilante que se está poniendo en marcha en el servidor de [fireteanu.dev](https://fireteanu.dev): lo que
+allí funcione y demuestre ser útil pasa aquí. Ver [el plan](docs/plan.md) y [las decisiones](docs/adr/).
+
+## Licencia
+
+[GPL-3.0](LICENSE). Datos de país: [DB-IP](https://db-ip.com), CC BY 4.0.

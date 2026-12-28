@@ -1,0 +1,10 @@
+# Locales, nunca en el repositorio
+.env
+*.local
+CLAUDE.md
+__pycache__/
+*.pyc
+/build/
+/dist/
+*.deb
+.DS_Store

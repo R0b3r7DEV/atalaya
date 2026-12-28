@@ -1,0 +1,79 @@
+# Plan
+
+Documento vivo. Cada decisión técnica, con su ADR en [`adr/`](adr/).
+
+## Punto de partida
+
+El vigilante de fireteanu.dev (fase 1, diciembre de 2026) ya hace casi todo lo que tiene que hacer Atalaya, pero
+para un solo servidor: rutas, usuarios y servicios fijos. Atalaya es ese mismo diseño generalizado:
+
+| Pieza | En fireteanu.dev | En Atalaya |
+| --- | --- | --- |
+| Recolector (root) | `recoger.sh`, fijo para SSH y fail2ban | Fuentes configurables, mismo principio: solo copia |
+| Análisis (sin red) | `vigia.py` | Núcleo común y una regla por fichero |
+| Ataques web | El observatorio, con Caddy | Lee los registros de nginx, Caddy o Apache |
+| Instalación | `instalar.sh` a mano con sudo | Paquete `.deb` firmado, con modo «simular» |
+| Avisos | En el servidor (fase 2: correo) | Correo desde el primer día; otros canales después |
+
+**Regla del plan:** lo que decide qué es un ataque y qué merece un aviso (las reglas, los umbrales, el texto) viene
+del servidor de fireteanu.dev, medido. Aquí se construye antes todo lo demás: la base, el empaquetado y el
+laboratorio de pruebas.
+
+## Hitos
+
+### H0. La base (ahora)
+
+- [x] Repositorio, licencia GPL-3.0, README, política de seguridad.
+- [x] ADR 0001: base del proyecto (lenguaje, sistemas, separación de privilegios, privacidad).
+- [ ] CI en GitHub Actions: pruebas en contenedores de Debian 12 y 13 y Ubuntu 24.04 y 26.04, gitleaks, ShellCheck,
+      Semgrep, revisión de dependencias de Actions fijadas por SHA.
+- [ ] Estructura del código: núcleo, fuentes, reglas, salidas.
+- [ ] Laboratorio en el Mac (ver abajo) con su guía paso a paso.
+
+### H1. El núcleo, portado del vigilante
+
+- [ ] Recolector genérico: sigue registros (con rotación), hace la foto del sistema y la deja en la carpeta
+      compartida sin abrir nada por nombre en ella (la lección del 2026-12-28).
+- [ ] Analizador: estado, avisos con freno (1 h sin repetir, 10 al día), parte diario e informe semanal, sin IP.
+- [ ] Fuentes: SSH (auth.log y journald), fail2ban, nftables, usuarios y sudo, puertos, CPU y disco.
+- [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
+
+### H2. El paquete
+
+- [ ] `.deb` construido en la CI, reproducible, firmado; usuario de sistema y carpetas creados por el paquete.
+- [ ] `atalaya simular`: dice qué vigilaría y qué cambiaría, sin tocar nada.
+- [ ] Desinstalar deja el sistema como estaba (`apt purge`).
+- [ ] Unidades de systemd con el aislamiento del vigilante, comprobadas en las cuatro versiones.
+
+### H3. El laboratorio ataca
+
+- [ ] La Kali ataca a las máquinas de prueba: fuerza bruta por SSH, fuzzing web, una clave nueva a escondidas, un
+      puerto abierto, un minero de prueba. Cada ataque, con su prueba automática y el aviso que debe salir.
+
+### H4. Web y correo
+
+- [ ] Fuentes web: nginx, Caddy y Apache (formatos de registro por defecto y JSON).
+- [ ] Envío de correo por SMTP con TLS (cualquier proveedor), con la clave en un fichero 0400.
+
+### v0.1
+
+Cuando el vigilante de fireteanu.dev lleve semanas funcionando y se haya ajustado con lo medido: se pasan sus
+reglas, el servidor de fireteanu.dev pasa a usar Atalaya y se publica la primera versión.
+
+**Después, según lo que pida quien lo use:** trampas (señuelos), otros canales de aviso, RHEL y derivados, bloqueo
+activo (con CrowdSec o propio, con su ADR).
+
+## Laboratorio en el Mac
+
+- **Contenedores** para las pruebas rápidas y la CI (lo mismo en el Mac que en GitHub).
+- **Dos máquinas virtuales en UTM**, ARM64: Debian 13 y Ubuntu 26.04, con systemd, sshd, fail2ban, nftables y nginx
+  reales. Es lo que un contenedor no prueba: el aislamiento de systemd, la rotación de registros, los permisos.
+- **La Kali de HTB** como atacante, en la misma red interna de UTM. Nada sale a internet.
+
+## Riesgos
+
+- **Corre como root en servidores ajenos.** Una parte con privilegios mínima y revisada, pruebas de seguridad en
+  la CI y aviso privado de vulnerabilidades (SECURITY.md).
+- **La variedad de sistemas.** Se acota a Debian y Ubuntu con systemd hasta que funcione bien.
+- **El tiempo.** Es un proyecto en paralelo al curso: avanza por hitos pequeños, sin fechas que choquen con las
+  entregas.
