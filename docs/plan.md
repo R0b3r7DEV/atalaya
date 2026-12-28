@@ -28,7 +28,9 @@ laboratorio de pruebas.
 - [x] CI en GitHub Actions ([ADR 0002](adr/0002-integracion-continua.md)): pruebas en contenedores de Debian 12 y 13
       y Ubuntu 24.04 y 26.04, gitleaks, ShellCheck, Semgrep y zizmor, todo fijado por SHA y digest.
 - [x] [ADR 0003](adr/0003-modelo-de-amenazas.md): modelo de amenazas, con los requisitos R1 a R23.
-- [ ] Estructura del código: núcleo, fuentes, reglas, salidas.
+- [x] [ADR 0004](adr/0004-arquitectura.md): arquitectura con núcleo, fuentes, reglas y salidas, contratos y
+      configuración por capas.
+- [ ] Esqueleto del código con el núcleo, los contratos y las pruebas de contrato.
 - [x] Laboratorio en el Mac (ver abajo), con su [guía paso a paso](laboratorio.md) y `laboratorio/crear.sh`.
 
 ### H1. El núcleo, portado del vigilante
