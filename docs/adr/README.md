@@ -3,3 +3,4 @@
 Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descartadas y Compromiso.
 
 - [0001. Base del proyecto](0001-base-del-proyecto.md)
+- [0002. Integración continua](0002-integracion-continua.md)
