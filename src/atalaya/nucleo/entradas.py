@@ -7,7 +7,7 @@ Están aparte de esquema.py porque el recolector las necesita y no puede importa
 import re
 from typing import Mapping
 
-from .config import OBLIGATORIA, Elegir, Esquema, Opcion, Ruta, Texto
+from .config import OBLIGATORIA, Booleano, Duracion, Elegir, Esquema, Lista, Opcion, Ruta, Texto
 
 NOMBRE = r"[a-z][a-z0-9_]{0,39}"
 PERMITIDAS = ("/var/log",)  # capa 1 de R12 (ADR 0005); ampliarla para un cliente, con su propio ADR
@@ -16,6 +16,17 @@ CLAVES_RECOLECTOR = frozenset({"tipo", "fuente", "ruta", "unidad"})
 GENERAL: Mapping[str, Opcion] = {
     "servidor": Opcion(
         Texto(64, r"[A-Za-z0-9.-]{0,64}"), "", "Nombre del servidor en los avisos; vacío para usar el del sistema."
+    ),
+}
+
+FOTO: Mapping[str, Opcion] = {
+    "activa": Opcion(Booleano(), "sí", "Si es «no», no se hace la foto del sistema (ADR 0006)."),
+    "cada": Opcion(
+        Duracion(3600, 7 * 86400), "1d", "Cada cuánto se manda la foto aunque no cambie: sirve de latido (R23)."
+    ),
+    "ignorar_tablas": Opcion(
+        Lista(Texto(40, r"[A-Za-z0-9_.*-]{1,40}"), 20), "f2b-*",
+        "Tablas de nftables que cambian solas (fail2ban, crowdsec…) y no cuentan en la foto.",
     ),
 }
 
@@ -44,11 +55,12 @@ def propias(tipo: "str | None", permitidas: "tuple[str, ...]" = PERMITIDAS) -> M
 
 
 def esquema_recolector(permitidas: "tuple[str, ...]" = PERMITIDAS) -> Esquema:
-    """Lo que valida el recolector: solo las entradas y solo sus claves (las demás se quitan antes, ADR 0005)."""
+    """Lo que valida el recolector: la foto y las entradas, y de estas solo sus claves (las demás se quitan antes,
+    ADR 0005)."""
     def variables(seccion: str, crudo: Mapping[str, str]) -> "Mapping[str, Opcion] | None":
         prefijo, _, nombre = seccion.partition(".")
         if prefijo != "entrada" or not re.fullmatch(NOMBRE, nombre):
             return None
         return propias(crudo.get("tipo"), permitidas)
 
-    return Esquema({}, variables)
+    return Esquema({"foto": FOTO}, variables)

@@ -4,8 +4,10 @@ La posición de cada fichero solo se guarda después de mover el lote a la carpe
 la siguiente pasada vuelve a leer lo mismo: no se pierde nada.
 """
 
+import hashlib
 import json
 import os
+import re
 import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -14,7 +16,7 @@ from atalaya.nucleo import entradas
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas, escribir_atomico
 from atalaya.nucleo.texto import limpiar
 
-from . import ajustes, journald, lote, seguir
+from . import ajustes, foto, journald, lote, seguir
 
 CARPETA_CONFIG = "/etc/atalaya"
 CARPETA_DATOS = "/var/lib/atalaya"
@@ -29,6 +31,7 @@ class Resumen:
     lote: "str | None" = None
     bytes: int = 0
     atrasado: bool = False  # hay demasiados lotes sin leer: no se ha recogido nada
+    foto: bool = False  # el lote lleva la foto del sistema
     problemas: list = field(default_factory=list)
 
 
@@ -44,15 +47,23 @@ def _valida(valor: object) -> bool:
     return False
 
 
-def _leer_estado(recogida_fd: int) -> "tuple[dict[str, dict], list[str]]":
-    """El estado de la pasada anterior, por entrada. Si está roto, se empieza de cero."""
+def _foto_valida(valor: object) -> bool:
+    return (
+        isinstance(valor, dict) and set(valor) == {"huella", "momento"} and isinstance(valor["huella"], str)
+        and re.fullmatch(r"[0-9a-f]{64}", valor["huella"]) is not None
+        and type(valor["momento"]) is int and valor["momento"] >= 0
+    )
+
+
+def _leer_estado(recogida_fd: int) -> "tuple[dict[str, dict], dict | None, list[str]]":
+    """El estado de la pasada anterior: por entrada, y la última foto mandada. Si está roto, se empieza de cero."""
     try:
         fd = os.open(ESTADO, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=recogida_fd)
     except FileNotFoundError:
-        return {}, []
+        return {}, None, []
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return {}, ["el estado del recolector no es un fichero normal; se empieza de cero"]
+            return {}, None, ["el estado del recolector no es un fichero normal; se empieza de cero"]
         datos = os.read(fd, MAXIMO_ESTADO + 1)
     finally:
         os.close(fd)
@@ -61,13 +72,18 @@ def _leer_estado(recogida_fd: int) -> "tuple[dict[str, dict], list[str]]":
         entradas_ = crudo["entradas"]
         if not isinstance(entradas_, dict) or not all(_valida(v) for v in entradas_.values()):
             raise ValueError("estado")
-        return dict(entradas_), []
-    except (TypeError, KeyError, ValueError, RecursionError):
-        return {}, ["el estado del recolector estaba roto; se empieza de cero (desde el final de cada entrada)"]
+        ultima = crudo.get("foto")
+        if ultima is not None and not _foto_valida(ultima):
+            raise ValueError("estado")
+        return dict(entradas_), ultima, []
+    except (TypeError, KeyError, ValueError, RecursionError, AttributeError):
+        return {}, None, ["el estado del recolector estaba roto; se empieza de cero (desde el final de cada entrada)"]
 
 
-def _guardar_estado(recogida: str, estado: "dict[str, dict]") -> None:
-    datos = {"version": 1, "entradas": dict(sorted(estado.items()))}
+def _guardar_estado(recogida: str, estado: "dict[str, dict]", ultima: "dict | None" = None) -> None:
+    datos: dict = {"version": 1, "entradas": dict(sorted(estado.items()))}
+    if ultima is not None:
+        datos["foto"] = ultima
     escribir_atomico(os.path.join(recogida, ESTADO), (json.dumps(datos, indent=1) + "\n").encode("utf-8"), 0o600)
 
 
@@ -80,29 +96,33 @@ def pasada(
     hasta: str = "/",
     permitidas: "tuple[str, ...]" = entradas.PERMITIDAS,
     journalctl: str = journald.JOURNALCTL,
+    hacer_foto=foto.hacer,
 ) -> Resumen:
     """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras."""
     momento = momento or datetime.now(timezone.utc).astimezone()
-    lista = ajustes.leer(carpeta_config, dueno, hasta, permitidas)
+    leidos = ajustes.leer_todo(carpeta_config, dueno, hasta, permitidas)
+    if not leidos.foto.activa:
+        hacer_foto = None
     recogida = os.path.join(datos, "recogida")
     comprobar_carpetas(recogida, dueno, hasta)  # la carpeta propia: de root y nadie más escribe (R10)
     recogida_fd = abrir_carpeta_sin_enlaces(recogida)
     try:
         compartida_fd = lote.comprobar_compartida(os.path.join(datos, "entrada"), dueno, grupo)
         try:
-            return _pasada(lista, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl)
+            return _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto)
         finally:
             os.close(compartida_fd)
     finally:
         os.close(recogida_fd)
 
 
-def _pasada(lista, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl) -> Resumen:
+def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto) -> Resumen:
     resumen = Resumen()
     if lote.pendientes(compartida_fd) >= lote.MAXIMO_PENDIENTES:
         resumen.atrasado = True  # no se avanza: los registros esperan en su sitio (ADR 0005)
         return resumen
-    anterior, resumen.problemas = _leer_estado(recogida_fd)
+    anterior, ultima, resumen.problemas = _leer_estado(recogida_fd)
+    lista = leidos.entradas
     nuevo: dict[str, dict] = {}
     cursores = []  # cursores de journald que se hacen buenos después del lote
     partes = []
@@ -126,13 +146,36 @@ def _pasada(lista, recogida, recogida_fd, compartida_fd, grupo, momento, journal
         if datos or set(notas) - {"primera vez", "cortado"}:
             partes.append((entrada.nombre, entrada.fuente, datos, notas))
             resumen.bytes += len(datos)
-    if partes or resumen.problemas:
-        resumen.lote = lote.escribir(recogida_fd, compartida_fd, grupo, momento, partes, resumen.problemas)
+    datos_foto, ultima = _foto(hacer_foto, leidos.foto, ultima, momento, resumen)
+    if partes or resumen.problemas or datos_foto is not None:
+        resumen.lote = lote.escribir(
+            recogida_fd, compartida_fd, grupo, momento, partes, resumen.problemas, datos_foto
+        )
+        resumen.foto = datos_foto is not None
     # Después del lote: si algo falla antes, se vuelve a leer lo mismo.
     for nuevo_cursor, cursor in cursores:
         os.replace(nuevo_cursor, cursor)
-    _guardar_estado(recogida, nuevo)
+    _guardar_estado(recogida, nuevo, ultima)
     return resumen
+
+
+def _foto(hacer_foto, ajustes_foto, ultima, momento, resumen) -> "tuple[bytes | None, dict | None]":
+    """La foto, si ha cambiado desde la última mandada o si toca el latido (ADR 0006). Si no, None.
+
+    Devuelve también lo que se guarda en el estado: la huella y el momento de la última foto mandada.
+    """
+    if hacer_foto is None:
+        return None, ultima
+    try:
+        datos = hacer_foto(ajustes_foto.ignorar_tablas)
+    except (OSError, ValueError) as error:
+        resumen.problemas.append(limpiar(f"foto del sistema: {error}", 300))
+        return None, ultima
+    huella = hashlib.sha256(datos).hexdigest()
+    ahora = int(momento.timestamp())
+    if ultima and ultima["huella"] == huella and 0 <= ahora - ultima["momento"] < ajustes_foto.cada:
+        return None, ultima
+    return datos, {"huella": huella, "momento": ahora}
 
 
 def _fichero(entrada, previa, maximo, resumen):

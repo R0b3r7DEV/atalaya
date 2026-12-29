@@ -11,6 +11,19 @@ from atalaya.nucleo import config, entradas
 
 
 @dataclass(frozen=True)
+class Foto:
+    activa: bool = True
+    cada: int = 86400
+    ignorar_tablas: "tuple[str, ...]" = ("f2b-*",)
+
+
+@dataclass(frozen=True)
+class Ajustes:
+    entradas: "list[Entrada]"
+    foto: Foto
+
+
+@dataclass(frozen=True)
 class Entrada:
     nombre: str
     tipo: str
@@ -22,14 +35,24 @@ class Entrada:
 def leer(
     carpeta: str, dueno: int = 0, hasta: str = "/", permitidas: "tuple[str, ...]" = entradas.PERMITIDAS
 ) -> list[Entrada]:
+    return leer_todo(carpeta, dueno, hasta, permitidas).entradas
+
+
+def leer_todo(
+    carpeta: str, dueno: int = 0, hasta: str = "/", permitidas: "tuple[str, ...]" = entradas.PERMITIDAS
+) -> Ajustes:
     capas = config.leer_capas(config.ficheros_de(carpeta), dueno, hasta)
-    capas.valores = {
-        seccion: {clave: valor for clave, valor in claves.items() if clave in entradas.CLAVES_RECOLECTOR}
-        for seccion, claves in capas.valores.items()
-        if seccion.startswith("entrada.")
-    }
+    valores = {}
+    for seccion, claves in capas.valores.items():
+        if seccion == "foto":
+            valores[seccion] = dict(claves)
+        elif seccion.startswith("entrada."):
+            valores[seccion] = {clave: valor for clave, valor in claves.items() if clave in entradas.CLAVES_RECOLECTOR}
+    capas.valores = valores
     final = config.validar(capas, entradas.esquema_recolector(permitidas))
-    return [
+    lista = [
         Entrada(nombre, v["tipo"], v["fuente"], v.get("ruta"), v.get("unidad"))
         for nombre, v in final.con_prefijo("entrada").items()
     ]
+    foto = final["foto"]
+    return Ajustes(lista, Foto(foto["activa"], foto["cada"], tuple(foto["ignorar_tablas"])))

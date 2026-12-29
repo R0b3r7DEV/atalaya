@@ -29,7 +29,7 @@ class Pasada(ConCarpeta):
     def pasar(self):
         return pasada.pasada(
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo, self.carpeta,
-            (os.path.join(self.carpeta, "log"),),
+            (os.path.join(self.carpeta, "log"),), hacer_foto=None,
         )
 
     def añadir(self, texto: str) -> None:

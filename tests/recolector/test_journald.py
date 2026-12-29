@@ -117,7 +117,7 @@ class PasadaConJournald(ConJournalctl):
 
     def pasar(self):
         return pasada.pasada(os.getgid(), os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo,
-                             self.carpeta, (os.path.join(self.carpeta, "log"),), self.journalctl)
+                             self.carpeta, (os.path.join(self.carpeta, "log"),), self.journalctl, None)
 
     def contenido(self, resumen) -> bytes:
         with open(os.path.join(self.compartida, resumen.lote, "ssh.log"), "rb") as fichero:

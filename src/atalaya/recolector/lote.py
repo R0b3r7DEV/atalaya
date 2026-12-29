@@ -5,6 +5,7 @@ descriptor, y se mueve de una vez con os.rename a la compartida, con dir_fd de l
 adivinar. En la compartida solo se cuentan los lotes; nunca se abre ni se lee nada de dentro.
 """
 
+import hashlib
 import json
 import os
 import secrets
@@ -57,11 +58,13 @@ def escribir(
     momento: datetime,
     partes: "list[tuple[str, str, bytes, list]]",
     problemas: "list[str] | None" = None,
+    foto: "bytes | None" = None,
 ) -> str:
     """Monta el lote en la carpeta propia y lo mueve a la compartida. Devuelve su nombre.
 
     partes: (entrada, fuente, datos, notas) por cada entrada que tiene algo. problemas: lo que no se pudo leer, para
-    que el analizador avise (un registro que deja de leerse es también una señal).
+    que el analizador avise (un registro que deja de leerse es también una señal). foto: la foto del sistema, si
+    toca mandarla (ADR 0006).
     """
     nombre = f"lote-{momento.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(8)}"
     temporal = "." + nombre
@@ -79,6 +82,9 @@ def escribir(
             manifiesto["entradas"][entrada] = {
                 "fuente": fuente, "bytes": len(datos), "lineas": datos.count(b"\n"), "notas": notas,
             }
+        if foto is not None:
+            _escribir(carpeta, "foto.txt", foto, grupo)
+            manifiesto["foto"] = {"bytes": len(foto), "huella": hashlib.sha256(foto).hexdigest()}
         texto = json.dumps(manifiesto, ensure_ascii=False, sort_keys=True, indent=1) + "\n"
         _escribir(carpeta, "lote.json", texto.encode("utf-8"), grupo)
         os.fchown(carpeta, -1, grupo)
