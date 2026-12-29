@@ -11,25 +11,10 @@ El nombre de una regla o una salida es el de su módulo. El de una entrada lo el
 import re
 from typing import Mapping
 
-from . import modulos
-from .config import OBLIGATORIA, Booleano, Elegir, Esquema, Opcion, Ruta, SeccionInvalida, Texto
+from . import entradas, modulos
+from .config import Booleano, Esquema, Opcion, SeccionInvalida
+from .entradas import GENERAL, NOMBRE
 
-NOMBRE = r"[a-z][a-z0-9_]{0,39}"
-
-GENERAL: Mapping[str, Opcion] = {
-    "servidor": Opcion(
-        Texto(64, r"[A-Za-z0-9.-]{0,64}"), "", "Nombre del servidor en los avisos; vacío para usar el del sistema."
-    ),
-}
-
-ENTRADA_COMUN: Mapping[str, Opcion] = {
-    "tipo": Opcion(Elegir(("fichero", "journald")), OBLIGATORIA, "De dónde se leen las líneas."),
-    "fuente": Opcion(Texto(40, NOMBRE), OBLIGATORIA, "Módulo de fuentes que interpreta las líneas."),
-}
-ENTRADA_FICHERO = {"ruta": Opcion(Ruta(), OBLIGATORIA, "Fichero de registro (se sigue su rotación).")}
-ENTRADA_JOURNALD = {
-    "unidad": Opcion(Texto(100, r"[A-Za-z0-9@._-]+\.service"), OBLIGATORIA, "Unidad de systemd, p. ej. ssh.service.")
-}
 ACTIVA = {"activa": Opcion(Booleano(), "sí", "Si es «no», la regla o la salida no se usa.")}
 
 
@@ -55,11 +40,9 @@ def crear(carpeta_modulos: str = modulos.CARPETA_EXTERNOS, dueno: int = 0, hasta
         if not re.fullmatch(NOMBRE, nombre):
             return None
         if prefijo == "entrada":
-            tipo = crudo.get("tipo")
-            propias = ENTRADA_FICHERO if tipo == "fichero" else ENTRADA_JOURNALD if tipo == "journald" else {}
             fuente = crudo.get("fuente", "")
             extra = buscar("fuentes", fuente).opciones if re.fullmatch(NOMBRE, fuente) else {}
-            return _juntar(seccion, ENTRADA_COMUN, propias, extra)
+            return _juntar(seccion, entradas.propias(crudo.get("tipo")), extra)
         if prefijo == "regla":
             return _juntar(seccion, ACTIVA, buscar("reglas", nombre).opciones)
         if prefijo == "salida":

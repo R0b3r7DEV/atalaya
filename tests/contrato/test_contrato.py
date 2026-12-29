@@ -136,6 +136,24 @@ class Opciones(unittest.TestCase):
 
 
 class Recolector(unittest.TestCase):
+    def test_r19_la_orden_recoger_no_carga_ni_el_cargador(self):
+        """Lo que tiene cargado el proceso de root al recoger, en un intérprete limpio."""
+        import subprocess
+        import sys
+
+        raiz = os.path.dirname(os.path.dirname(atalaya.__file__))
+        codigo = (
+            "import sys; sys.path.insert(0, sys.argv[1]);"
+            "import atalaya.cli, atalaya.recolector.pasada;"
+            "print(sorted(m for m in sys.modules if m.startswith('atalaya')))"
+        )
+        salida = subprocess.run(
+            [sys.executable, "-I", "-c", codigo, raiz], capture_output=True, text=True, check=True, timeout=60
+        ).stdout
+        for prohibido in self.PROHIBIDOS:
+            if prohibido.startswith("atalaya"):
+                self.assertNotIn(f"'{prohibido}", salida)
+
     PROHIBIDOS = ("atalaya.fuentes", "atalaya.reglas", "atalaya.salidas", "atalaya.nucleo.modulos",
                   "atalaya.nucleo.esquema", "importlib", "pkgutil", "runpy")
 

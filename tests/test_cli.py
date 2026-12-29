@@ -9,16 +9,18 @@ class OrdenConfig(ConCarpeta):
     """En el servidor, la orden comprueba R11 hasta /. Aquí se prueba la salida con la carpeta de la prueba."""
 
     def ejecutar(self):
+        from atalaya.nucleo import config, esquema
+
         salida = io.StringIO()
-        original = cli.config.leer_capas
-        cli.config.leer_capas = lambda rutas: original(rutas, self.yo, self.carpeta)
-        crear = cli.esquema.crear
-        cli.esquema.crear = lambda carpeta: crear(carpeta, self.yo, self.carpeta)
+        original = config.leer_capas
+        config.leer_capas = lambda rutas: original(rutas, self.yo, self.carpeta)
+        crear = esquema.crear
+        esquema.crear = lambda carpeta: crear(carpeta, self.yo, self.carpeta)
         try:
             codigo = cli.orden_config(self.carpeta, salida)
         finally:
-            cli.config.leer_capas = original
-            cli.esquema.crear = crear
+            config.leer_capas = original
+            esquema.crear = crear
         return codigo, salida.getvalue()
 
     def test_enseña_cada_valor_con_su_origen(self):

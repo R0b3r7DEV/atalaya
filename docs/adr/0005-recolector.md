@@ -29,6 +29,11 @@ escape a la anterior:
    (`TemporaryFileSystem=` y `BindReadOnlyPaths=` para `/var/log`, `InaccessiblePaths=` para el resto). Si las tres
    primeras capas fallaran, `/home` o `/etc/shadow` ni siquiera existirían para el proceso.
 
+**Por qué importan las capas 2 y 3 aunque solo se vigile `/var/log`:** en Ubuntu 26.04, `/var/log` es
+`root:syslog 0775` (comprobado en el laboratorio el 2026-12-29). El usuario `syslog`, y quien comprometa rsyslog,
+puede crear ficheros y enlaces dentro. La lista de permitidas sola no basta: dentro de `/var/log` también puede haber
+un enlace a `/etc/shadow`.
+
 **Para estar al día:** cada técnica nueva de rutas o enlaces que aparezca se añade como prueba al catálogo
 (`tests/recolector/test_rutas.py`). Un generador de variantes en las pruebas combina barras, puntos, enlaces
 simbólicos y duros, y comprueba que ninguna da acceso a un fichero secreto. En cada hito se revisan CWE-22 y CWE-59,
@@ -73,6 +78,15 @@ El estado del recolector se guarda en su carpeta con `escribir_atomico`. Nunca l
 Esta primera parte hace las entradas de tipo `fichero`, las capas 1 a 3 y el catálogo de pruebas. Las entradas de
 `journald` (con `journalctl --cursor-file`) y las fotos del sistema (usuarios, claves, sudo, puertos, nftables)
 llegan en la siguiente PR. La capa 4 llega con las unidades de systemd (H2).
+
+### Probado en el laboratorio (2026-12-29, lab-ubuntu)
+
+- Primera pasada desde el final; después, intentos reales de SSH en el lote, leídos por `ssh_authlog` (OpenSSH 10,
+  `sshd-session`), sin el nombre de los usuarios inexistentes (R8).
+- Rotación real con logrotate (`delaycompress`): la línea de justo antes de rotar, del fichero viejo en
+  `auth.log.1`, y la de justo después, del nuevo, en el mismo lote, con la nota «rotado».
+- Un enlace a `/etc/shadow` dentro de `/var/log`: rechazado al abrir y anotado en el lote; `//etc/shadow` y
+  `/var/log/../etc/shadow` en la configuración: rechazados con su fichero y su línea.
 
 ## Por qué
 

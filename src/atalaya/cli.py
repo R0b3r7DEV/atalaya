@@ -1,6 +1,7 @@
-"""La orden «atalaya». Por ahora: version y config.
+"""La orden «atalaya»: version, config y recoger.
 
-Las demás (recoger, analizar, enviar, simular) llegan con los hitos H1 y H2.
+Las demás (analizar, enviar, simular) llegan con los hitos H1 y H2. Cada orden importa solo lo suyo: «recoger»
+corre como root y no puede tener cargado el cargador de módulos ni ningún módulo (R19).
 """
 
 import argparse
@@ -8,8 +9,6 @@ import os
 import sys
 
 from . import VERSION
-from .nucleo import config, esquema
-from .nucleo.modulos import CARPETA_EXTERNOS
 from .nucleo.texto import limpiar
 
 CARPETA = "/etc/atalaya"
@@ -25,6 +24,9 @@ def _mostrar(valor: object) -> str:
 
 def orden_config(carpeta: str, salida=sys.stdout) -> int:
     """Enseña la configuración final y de dónde sale cada valor; si hay errores, los enseña todos y devuelve 2."""
+    from .nucleo import config, esquema
+    from .nucleo.modulos import CARPETA_EXTERNOS
+
     modulos = CARPETA_EXTERNOS if carpeta == CARPETA else os.path.join(carpeta, "modulos")
     capas = config.leer_capas(config.ficheros_de(carpeta))
     try:
@@ -42,14 +44,54 @@ def orden_config(carpeta: str, salida=sys.stdout) -> int:
     return 0
 
 
+def orden_recoger(carpeta: str, datos: str, salida=sys.stdout) -> int:
+    """Una pasada del recolector. Devuelve 0 si ha ido bien, 1 si hubo problemas con alguna entrada y 2 si no pudo
+    ni empezar (configuración o carpetas inseguras)."""
+    import grp
+
+    from .nucleo.config import ErrorConfiguracion
+    from .nucleo.ficheros import FicheroInseguro
+    from .recolector import pasada
+
+    try:
+        grupo = grp.getgrnam("atalaya").gr_gid
+    except KeyError:
+        print("No existe el grupo «atalaya» (lo crea el paquete).", file=salida)
+        return 2
+    try:
+        resumen = pasada.pasada(grupo, carpeta, datos)
+    except ErrorConfiguracion as error:
+        print(f"La configuración de {carpeta} tiene {len(error.errores)} error(es):", file=salida)
+        for linea in error.errores:
+            print("  - " + limpiar(linea, 400), file=salida)
+        return 2
+    except (OSError, FicheroInseguro) as error:
+        print("No se puede recoger: " + limpiar(str(error), 400), file=salida)
+        return 2
+    if resumen.atrasado:
+        limite = pasada.lote.MAXIMO_PENDIENTES
+        print(f"Hay {limite} lotes o más sin analizar: no se recoge hasta que bajen.", file=salida)
+        return 1
+    if resumen.lote:
+        print(f"Lote {resumen.lote}: {resumen.bytes} bytes.", file=salida)
+    for problema in resumen.problemas:
+        print("  - " + limpiar(problema, 400), file=salida)
+    return 1 if resumen.problemas else 0
+
+
 def main(argumentos: "list[str] | None" = None) -> int:
     lector = argparse.ArgumentParser(prog="atalaya", description="Vigilante de ataques para Debian y Ubuntu.")
     ordenes = lector.add_subparsers(dest="orden", required=True)
     ordenes.add_parser("version", help="enseña la versión")
     orden = ordenes.add_parser("config", help="enseña la configuración final y de dónde sale cada valor")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
+    orden = ordenes.add_parser("recoger", help="una pasada del recolector (como root)")
+    orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
+    orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     args = lector.parse_args(argumentos)
     if args.orden == "version":
         print(f"atalaya {VERSION}")
         return 0
+    if args.orden == "recoger":
+        return orden_recoger(args.carpeta, args.datos)
     return orden_config(args.carpeta)

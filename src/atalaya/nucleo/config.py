@@ -126,8 +126,13 @@ class Elegir(Tipo):
 
 @dataclass(frozen=True)
 class Ruta(Tipo):
-    """Ruta absoluta, sin «..», fuera de las prohibidas (R12)."""
+    """Ruta absoluta, sin «..», fuera de las prohibidas (R12).
 
+    Con «permitidas», además tiene que estar dentro de una de esas carpetas (capa 1 de R12, ADR 0005): una lista de
+    permitidas no necesita conocer las variantes de ataque para frenarlas.
+    """
+
+    permitidas: tuple[str, ...] = ()
     descripcion = "ruta absoluta"
 
     def convertir(self, texto: str) -> str:
@@ -143,7 +148,14 @@ class Ruta(Tipo):
         prohibida = prohibida_en(normal)
         if prohibida:
             raise ValueError(f"no se puede vigilar nada en {prohibida} (secretos o datos personales, R12)")
+        if self.permitidas and not permitida_en(normal, self.permitidas):
+            raise ValueError("solo se puede vigilar dentro de " + ", ".join(self.permitidas) + " (R12, ADR 0005)")
         return normal
+
+
+def permitida_en(ruta: str, permitidas: "tuple[str, ...]") -> bool:
+    """Capa 1 de R12: «ruta» (absoluta y normalizada) está dentro de una de las carpetas permitidas."""
+    return any(ruta.startswith(carpeta.rstrip("/") + "/") for carpeta in permitidas)
 
 
 def prohibida_en(ruta: str) -> "str | None":
