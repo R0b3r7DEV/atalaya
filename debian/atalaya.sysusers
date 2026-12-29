@@ -1,0 +1,2 @@
+# El usuario del analizador y de la base de países (ADR 0007, ADR 0014). Sin shell; su carpeta la crea tmpfiles.
+u atalaya - "Atalaya, vigilante de ataques" /var/lib/atalaya /usr/sbin/nologin

@@ -1,0 +1,4 @@
+#!/bin/sh
+# La orden «atalaya» (ADR 0014). El código está en /usr/lib/python3/dist-packages/atalaya.
+# -I: Python aislado, sin las variables PYTHON*, ni la carpeta actual ni la del usuario entre los módulos (R19).
+exec /usr/bin/python3 -I -m atalaya "$@"

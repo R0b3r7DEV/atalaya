@@ -31,6 +31,20 @@ ellos: necesitan otro servidor y alguien que sepa leerlos.
 
 Primero, Debian 12 y 13 y Ubuntu 24.04 y 26.04, con systemd. Python 3.11 o superior, solo la biblioteca estándar.
 
+## Probarlo (solo en un servidor de pruebas)
+
+Cada cambio en `main` deja el paquete `atalaya_*_all.deb` en los artefactos de la
+[CI](https://github.com/R0b3r7DEV/atalaya/actions/workflows/ci.yml), con su procedencia firmada. Antes de instalarlo,
+comprueba que lo ha construido la CI de este repositorio y no otra persona:
+
+```sh
+gh attestation verify atalaya_0.0.1_all.deb --repo R0b3r7DEV/atalaya
+sudo apt install ./atalaya_0.0.1_all.deb
+sudo atalaya comprobar
+```
+
+`sudo apt purge atalaya` lo quita todo y deja el servidor como estaba. Ver el [ADR 0014](docs/adr/0014-paquete-deb.md).
+
 ## Origen
 
 Nace del vigilante que se está poniendo en marcha en el servidor de [fireteanu.dev](https://fireteanu.dev): lo que

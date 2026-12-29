@@ -1,0 +1,23 @@
+Source: atalaya
+Section: admin
+Priority: optional
+Maintainer: Ionut Robert Fireteanu <249334666+R0b3r7DEV@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), dh-python, python3
+X-Python3-Version: >= 3.11
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/R0b3r7DEV/atalaya
+Vcs-Browser: https://github.com/R0b3r7DEV/atalaya
+Vcs-Git: https://github.com/R0b3r7DEV/atalaya.git
+
+Package: atalaya
+Architecture: all
+Depends: ${misc:Depends}, ${python3:Depends}, systemd
+Description: vigilante de ataques para servidores Debian y Ubuntu
+ Lee los registros del servidor (SSH, fail2ban, nftables), hace una foto de lo
+ que un atacante cambia para quedarse (usuarios, claves, sudo, puertos) y mide
+ la CPU y los discos. Avisa de lo urgente y deja un parte diario y un informe
+ semanal, sin que ninguna IP salga del servidor.
+ .
+ Solo usa Python y su biblioteca estándar. El recolector corre como root con
+ lo justo, y el analizador, como el usuario atalaya, sin red.

@@ -1,0 +1,24 @@
+#!/usr/bin/make -f
+# Paquete de Atalaya (ADR 0014). No hay nada que compilar: el código se copia tal cual (debian/install) y dh_python3
+# lo compila al instalar y lo limpia al desinstalar.
+
+%:
+	dh $@ --with python3,installsysusers
+
+# Solo los temporizadores se activan y arrancan al instalar. Los servicios los lanzan ellos: si se arrancaran aquí,
+# apt esperaría a que acabaran (la descarga de países puede tardar minutos).
+override_dh_installsystemd:
+	dh_installsystemd --no-start --no-enable atalaya-recoger.service atalaya-sistema.service \
+		atalaya-analizar.service atalaya-paises.service
+	dh_installsystemd atalaya-recoger.timer atalaya-sistema.timer atalaya-analizar.timer atalaya-paises.timer
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	python3 -I -W error -m unittest discover -s tests -t .
+endif
+
+# Reproducible: todas las fechas dentro del paquete, la de debian/changelog (SOURCE_DATE_EPOCH, que pone
+# dpkg-buildpackage). Sin esto, cada construcción lleva la hora en que se hizo, y git no guarda las de los ficheros.
+override_dh_builddeb:
+	find debian/atalaya -print0 | xargs -0r touch --no-dereference --date="@$(SOURCE_DATE_EPOCH)"
+	dh_builddeb

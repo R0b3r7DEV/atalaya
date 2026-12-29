@@ -1,0 +1,60 @@
+.\" Página de manual de atalaya (ADR 0014).
+.TH ATALAYA 8 "2026-12-29" "atalaya 0.0.1" "Administración del sistema"
+.SH NOMBRE
+atalaya \- vigilante de ataques para servidores Debian y Ubuntu
+.SH SINOPSIS
+.B atalaya
+.RB { version | config | comprobar | recoger | analizar | paises }
+.RI [ opciones ]
+.SH DESCRIPCIÓN
+Atalaya lee los registros del servidor (SSH, fail2ban, nftables), hace una foto
+de lo que un atacante cambia para quedarse (usuarios, claves, sudo, puertos) y
+mide la CPU y los discos. Avisa de lo urgente y deja un parte diario y un
+informe semanal. Ninguna IP sale del servidor.
+.PP
+El trabajo lo hacen solos los temporizadores de systemd
+.RB ( atalaya\-recoger.timer ,
+.BR atalaya\-sistema.timer ,
+.BR atalaya\-analizar.timer
+y
+.BR atalaya\-paises.timer ).
+A mano solo hacen falta
+.B config
+y
+.BR comprobar .
+.SH ÓRDENES
+.TP
+.B version
+Enseña la versión.
+.TP
+.B config
+Enseña la configuración final y de dónde sale cada valor; si tiene errores, los
+enseña todos.
+.TP
+.B comprobar
+Como root. Dice si Atalaya está bien instalada y si vigila de verdad, y la orden
+que arregla cada fallo. No cambia nada. Sale con 0 si todo está bien, 1 si hay
+avisos y 2 si algo está mal.
+.TP
+.B recoger \fR[\fB\-\-parte\fR registros|sistema|todo]
+Como root. Una pasada del recolector.
+.TP
+.B analizar
+Como el usuario atalaya. Una pasada del analizador.
+.TP
+.B paises
+Como el usuario atalaya, con red. Descarga la base de países de DB-IP Lite.
+.SH FICHEROS
+.TP
+.I /etc/atalaya/atalaya.conf
+La configuración del paquete.
+.TP
+.I /etc/atalaya/conf.d/*.conf
+Los cambios propios; se leen después, por orden alfabético.
+.TP
+.I /var/lib/atalaya/
+Los lotes, el estado, los avisos y la base de países.
+.SH VÉASE TAMBIÉN
+.BR systemctl (1),
+.BR journalctl (1),
+https://github.com/R0b3r7DEV/atalaya

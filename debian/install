@@ -1,0 +1,5 @@
+src/atalaya usr/lib/python3/dist-packages/
+systemd/atalaya-*.service usr/lib/systemd/system/
+systemd/atalaya-*.timer usr/lib/systemd/system/
+paquete/atalaya usr/bin/
+paquete/atalaya.conf etc/atalaya/
