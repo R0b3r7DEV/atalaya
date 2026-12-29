@@ -1,4 +1,4 @@
-"""La orden «atalaya»: version, config, recoger y analizar.
+"""La orden «atalaya»: version, config, recoger, analizar y paises.
 
 Las demás (enviar, simular) llegan con los hitos H2 y H4. Cada orden importa solo lo suyo: «recoger»
 corre como root y no puede tener cargado el cargador de módulos ni ningún módulo (R19).
@@ -108,6 +108,22 @@ def orden_analizar(carpeta: str, datos: str, salida=sys.stdout) -> int:
     return 1 if resumen.problemas else 0
 
 
+def orden_paises(datos: str, salida=sys.stdout) -> int:
+    """Descarga la base de países de DB-IP Lite y deja el índice del analizador (como el usuario atalaya, con red)."""
+    from . import descarga_paises
+
+    carpeta = os.path.join(datos, "paises")
+    try:
+        mes, rangos = descarga_paises.actualizar(carpeta)
+    except (descarga_paises.BaseInvalida, OSError) as error:
+        print("No se ha actualizado la base de países (se sigue con la que había): " + limpiar(str(error), 400),
+              file=salida)
+        return 1
+    print(f"Base de países de {mes} con {rangos} rangos. {limpiar(descarga_paises.paises.ATRIBUCION, 100)}",
+          file=salida)
+    return 0
+
+
 def main(argumentos: "list[str] | None" = None) -> int:
     lector = argparse.ArgumentParser(prog="atalaya", description="Vigilante de ataques para Debian y Ubuntu.")
     ordenes = lector.add_subparsers(dest="orden", required=True)
@@ -120,6 +136,8 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden = ordenes.add_parser("analizar", help="una pasada del analizador (como el usuario atalaya)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
+    orden = ordenes.add_parser("paises", help="descarga la base de países de DB-IP Lite (una vez al mes, con red)")
+    orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     args = lector.parse_args(argumentos)
     if args.orden == "version":
         print(f"atalaya {VERSION}")
@@ -128,4 +146,6 @@ def main(argumentos: "list[str] | None" = None) -> int:
         return orden_recoger(args.carpeta, args.datos)
     if args.orden == "analizar":
         return orden_analizar(args.carpeta, args.datos)
+    if args.orden == "paises":
+        return orden_paises(args.datos)
     return orden_config(args.carpeta)

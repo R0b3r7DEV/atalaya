@@ -171,6 +171,23 @@ class Recolector(unittest.TestCase):
     PROHIBIDOS = ("atalaya.fuentes", "atalaya.reglas", "atalaya.salidas", "atalaya.nucleo.modulos",
                   "atalaya.nucleo.esquema", "importlib", "pkgutil", "runpy")
 
+    def test_r13_el_analizador_no_carga_nada_de_red(self):
+        """El analizador corre sin red (R13): ni siquiera tiene cargado el código para salir a internet."""
+        import subprocess
+        import sys
+
+        raiz = os.path.dirname(os.path.dirname(atalaya.__file__))
+        codigo = (
+            "import sys; sys.path.insert(0, sys.argv[1]);"
+            "import atalaya.cli, atalaya.analizador.pasada;"
+            "print(sorted(sys.modules))"
+        )
+        salida = subprocess.run(
+            [sys.executable, "-I", "-c", codigo, raiz], capture_output=True, text=True, check=True, timeout=60
+        ).stdout
+        for prohibido in ("urllib.request", "http.client", "ssl", "smtplib", "atalaya.descarga_paises"):
+            self.assertNotIn(f"'{prohibido}'", salida)
+
     def test_r19_el_recolector_no_importa_modulos_ni_cargadores(self):
         carpeta = os.path.join(os.path.dirname(atalaya.__file__), "recolector")
         ficheros = [os.path.join(raiz, f) for raiz, _, fs in os.walk(carpeta) for f in fs if f.endswith(".py")]

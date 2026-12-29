@@ -35,7 +35,7 @@ VACIO = {
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},
     "entradas": [], "paises": {}, "avisos": [], "enviados": {}, "en_parte": {}, "frenados": {}, "repetidos": 0,
-    "sin_enviar": 0, "problemas": [], "descartes": 0,
+    "sin_enviar": 0, "problemas": [], "descartes": 0, "sin_paises": 0,
 }
 
 

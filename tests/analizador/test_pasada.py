@@ -260,3 +260,31 @@ class ParteYLatido(ConAnalizador):
         self.analizar(AHORA + timedelta(days=1))
         for mensaje in self.mensajes():
             self.assertIsNone(re.search(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", json.dumps(mensaje)))
+
+
+class Paises(ConAnalizador):
+    def test_el_pais_sale_del_indice_y_la_ip_no(self):
+        from atalaya import descarga_paises
+        from tests.nucleo.test_paises import CSV, comprimir
+
+        os.makedirs(os.path.join(self.datos, "paises"))
+        with open(os.path.join(self.datos, "paises", "paises.idx"), "wb") as fichero:
+            fichero.write(descarga_paises.construir(comprimir(CSV), minimo=1))
+        self.lote("2026-12-28T11:59:20+01:00 h sshd-session[3]: Failed password for root from 203.0.113.7 port 3 ssh2\n"
+                  "2026-12-28T11:59:21+01:00 h sshd-session[3]: Failed password for root from 2001:db8::5 port 3 ssh2\n")
+        pasada.pasada(os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo, self.carpeta, self.yo,
+                      os.path.join(self.carpeta, "modulos"))
+        dia = self.estado()["dias"]["2026-12-28"]
+        self.assertEqual(dia["paises"], {"ES": 1, "DE": 1})
+        self.assertEqual(dia["sin_paises"], 0)
+        self.assertFalse(contiene_ip(json.dumps(self.estado())))
+
+    def test_sin_indice_se_cuenta_y_el_parte_lo_dice(self):
+        pasada.pasada(os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo, self.carpeta, self.yo,
+                      os.path.join(self.carpeta, "modulos"))
+        pasada.pasada(os.path.join(self.carpeta, "conf"), self.datos, AHORA + timedelta(hours=20), self.yo,
+                      self.carpeta, self.yo, os.path.join(self.carpeta, "modulos"))
+        (parte,) = [m for m in self.mensajes() if m["clase"] == "parte"]
+        self.assertIn("Sin base de países en 1 revisiones", parte["cuerpo"])
+        self.assertIn("DB-IP (db-ip.com), CC BY 4.0", parte["cuerpo"])
+        self.assertIn("CC BY 4.0", parte["atribucion"])
