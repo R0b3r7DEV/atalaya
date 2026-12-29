@@ -41,6 +41,8 @@ DIA = {
     "entradas": [], "paises": {}, "avisos": [], "enviados": {}, "en_parte": {}, "frenados": {}, "repetidos": 0,
     "sin_enviar": 0, "problemas": [], "descartes": 0, "sin_paises": 0, "baneos": {}, "paises_baneos": {},
     "paquetes": {}, "paises_paquetes": {}, "carga_max": 0, "discos": {},
+    # Por entrada de la configuración: lotes, bytes y eventos. Para que «atalaya comprobar» diga cuál no da nada.
+    "entrada_lotes": {}, "entrada_bytes": {}, "entrada_eventos": {},
 }
 
 

@@ -76,6 +76,22 @@ class Pasada(ConAnalizador):
         self.assertNotIn(MARCA, texto)        # R8
         self.assertNotIn("admin", texto)
 
+    def test_cuenta_lotes_bytes_y_eventos_de_cada_entrada(self):
+        # Para que «atalaya comprobar» diga qué entrada no da nada (ADR 0013). Solo las de la configuración.
+        self.configurar(
+            "[entrada.ssh]\ntipo = journald\nfuente = ssh_authlog\nunidad = ssh.service\n"
+            "[entrada.raro]\ntipo = journald\nfuente = ssh_authlog\nunidad = otro.service\n"
+            "[entrada.mudo]\ntipo = journald\nfuente = ssh_authlog\nunidad = mudo.service\n"
+        )
+        self.lote(LINEAS, otras=[("raro", "ssh_authlog", "formato que no entiende\n"), ("mudo", "ssh_authlog", ""),
+                                 ("viejo", "ssh_authlog", "x\n")])
+        self.lote("", otras=[("mudo", "ssh_authlog", "")])
+        self.analizar()
+        dia = self.estado()["dias"]["2026-12-28"]
+        self.assertEqual(dia["entrada_lotes"], {"ssh": 1, "raro": 1, "mudo": 2})
+        self.assertEqual(dia["entrada_bytes"], {"ssh": len(LINEAS), "raro": 24, "mudo": 0})
+        self.assertEqual(dia["entrada_eventos"], {"ssh": 4, "raro": 0, "mudo": 0})
+
     def test_la_foto_cambiada_avisa_y_la_primera_solo_se_guarda(self):
         self.lote(foto=FOTO)
         self.assertEqual(self.analizar().avisos, 0)
