@@ -151,6 +151,21 @@ class Actualizar(ConCarpeta):
         with self.assertRaises(urllib.error.URLError):
             manejador.redirect_request(None, None, 302, "Found", {}, "http://ejemplo.org/x")
 
+    def test_al_dia_solo_con_un_indice_bueno_y_reciente(self):
+        self.assertFalse(descarga_paises.al_dia(self.carpeta))  # no hay
+        original = descarga_paises.MINIMO_RANGOS
+        descarga_paises.MINIMO_RANGOS = 1
+        try:
+            descarga_paises.actualizar(self.carpeta, date(2027, 1, 2), lambda direccion: comprimir(CSV))
+        finally:
+            descarga_paises.MINIMO_RANGOS = original
+        ahora = os.stat(os.path.join(self.carpeta, paises.FICHERO)).st_mtime
+        self.assertTrue(descarga_paises.al_dia(self.carpeta, ahora + 86400))
+        self.assertFalse(descarga_paises.al_dia(self.carpeta, ahora + 21 * 86400))  # vieja
+        with open(os.path.join(self.carpeta, paises.FICHERO), "r+b") as fichero:
+            fichero.write(b"roto")
+        self.assertFalse(descarga_paises.al_dia(self.carpeta, ahora))  # no vale
+
     def test_meses(self):
         self.assertEqual(descarga_paises.meses(date(2027, 1, 2)), ["2027-01", "2026-12"])
         self.assertEqual(descarga_paises.meses(date(2027, 3, 31)), ["2027-03", "2027-02"])
