@@ -1,6 +1,6 @@
 # 0011. CPU y disco: medidas del recolector y la regla `recursos`
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 Dos señales de que algo va mal no salen en ningún registro. Una es un disco que se llena: el servidor deja de guardar
 registros, Atalaya se queda ciega, y es justo lo que busca quien inunda los registros para tapar lo que hace. La otra
