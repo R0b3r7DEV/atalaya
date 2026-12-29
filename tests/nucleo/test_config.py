@@ -86,6 +86,17 @@ class Capas(ConCarpeta):
         with self.assertRaisesRegex(ErrorConfiguracion, "falta la opción obligatoria «unidad»"):
             self.cargar()
 
+    def test_mensajes_del_nucleo_con_su_prefijo(self):
+        self.escribir("atalaya.conf", "[entrada.nf]\ntipo = journald\nfuente = nftables\nunidad = kernel\n"
+                                      "prefijo = vigia:\n")
+        final = self.cargar()["entrada.nf"]
+        self.assertEqual((final["unidad"], final["prefijo"]), ("kernel", "vigia:"))
+        for unidad, prefijo in (("kernelx", "atalaya:"), ("kernel", "con espacio"), ("kernel", "a;b")):
+            self.escribir("atalaya.conf", f"[entrada.nf]\ntipo = journald\nfuente = nftables\nunidad = {unidad}\n"
+                                          f"prefijo = {prefijo}\n")
+            with self.subTest(unidad=unidad, prefijo=prefijo), self.assertRaisesRegex(ErrorConfiguracion, "formato"):
+                self.cargar()
+
     def test_r12_desde_la_configuracion(self):
         self.escribir("atalaya.conf", "[entrada.x]\ntipo = fichero\nfuente = ssh_authlog\nruta = /root/.bash_history\n")
         with self.assertRaisesRegex(ErrorConfiguracion, "R12"):

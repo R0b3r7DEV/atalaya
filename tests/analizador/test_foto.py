@@ -124,3 +124,16 @@ class ParteFail2ban(unittest.TestCase):
         self.assertIn("fail2ban: 6 baneos nuevos (sshd (5), nginx (1)).", cuerpo)
         self.assertIn("Países más baneados: China (4), España (2).", cuerpo)
         self.assertIn("Otros eventos: arranques y paradas de fail2ban (2).", cuerpo)
+
+
+class ParteNftables(unittest.TestCase):
+    def test_paquetes_en_el_parte(self):
+        from atalaya.analizador import estado, parte
+
+        dia = estado.dia({"dias": {}}, "2026-12-28")
+        dia["paquetes"], dia["paises_paquetes"] = {"tcp/23": 3, "icmp": 1}, {"CN": 4}
+        dia["eventos"] = {"nftables.paquete": 4}
+        cuerpo = parte._cuerpo(dia, None, 10, {"CN": "China"}.get, 720)
+        self.assertIn("nftables: 4 paquetes apuntados. Puertos más probados: tcp/23 (3), icmp (1).", cuerpo)
+        self.assertIn("  Desde: China (4).", cuerpo)
+        self.assertNotIn("Otros eventos", cuerpo)

@@ -1,7 +1,9 @@
 """Recoger de journald con journalctl, sin interpretar nada (R1, ADR 0005).
 
 - Ruta fija, argumentos en lista y sin intérprete de órdenes. Cada opción va como «--opción=valor», así un valor
-  nunca se toma por otra opción.
+  nunca se toma por otra opción. La única excepción es el filtro de los mensajes del núcleo, «_TRANSPORT=kernel»,
+  que es fijo, del código, y no sale de la configuración.
+- «unidad = kernel» no es una unidad: son los mensajes del núcleo (los que apunta nftables con «log», ADR 0010).
 - Entorno mínimo, sin heredar nada: sin paginador, sin colores, con un límite de tiempo.
 - El cursor se guarda después del lote, como la posición de los ficheros: journalctl escribe en una copia
   (<cursor>.nuevo) y la pasada la hace buena con os.replace cuando el lote ya está en la carpeta compartida.
@@ -19,7 +21,10 @@ from atalaya.nucleo.ficheros import escribir_atomico, leer_seguro
 from atalaya.nucleo.texto import limpiar
 
 JOURNALCTL = "/usr/bin/journalctl"
-CAMPOS = "MESSAGE,_COMM,_UID,_PID,_SYSTEMD_UNIT"  # __REALTIME_TIMESTAMP y __CURSOR salen siempre
+# __REALTIME_TIMESTAMP y __CURSOR salen siempre.
+CAMPOS = "MESSAGE,_COMM,_UID,_PID,_SYSTEMD_UNIT,_TRANSPORT,SYSLOG_FACILITY"
+NUCLEO = "kernel"                    # el valor de «unidad» para los mensajes del núcleo
+FILTRO_NUCLEO = "_TRANSPORT=kernel"  # fijo: lo que escribe un programa en /dev/kmsg también va, y lo separa la fuente
 TIEMPO_MAXIMO = 60
 ENTORNO = {
     "PATH": "/usr/bin:/bin",
@@ -57,7 +62,7 @@ def leer_nuevo(
     previo = _cursor(cursor)
     argumentos = [
         journalctl, "--no-pager", "--quiet", "--output=json", f"--output-fields={CAMPOS}",
-        f"--unit={unidad}", f"--cursor-file={nuevo}",
+        FILTRO_NUCLEO if unidad == NUCLEO else f"--unit={unidad}", f"--cursor-file={nuevo}",
     ]
     notas = []
     if previo is not None:

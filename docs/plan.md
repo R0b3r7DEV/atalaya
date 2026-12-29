@@ -51,7 +51,9 @@ laboratorio de pruebas.
       deja un índice que el analizador lee sin red; probado con la base real.
 - [x] fail2ban ([ADR 0009](adr/0009-fail2ban.md)): baneos por jaula y país en el parte y regla `fail2ban_parado`
       (aviso si se para fail2ban o una jaula); probado en el laboratorio.
-- [ ] Fuentes: SSH (auth.log y journald) y fail2ban, hechas; faltan nftables, CPU y disco. Usuarios, sudo y puertos
+- [x] nftables ([ADR 0010](adr/0010-nftables.md)): fuente opcional con los paquetes que apunta una regla `log` del
+      administrador, leídos del journal del núcleo (`unidad = kernel`); probada en el laboratorio.
+- [ ] Fuentes: SSH (auth.log y journald), fail2ban y nftables, hechas; faltan CPU y disco. Usuarios, sudo y puertos
       van en la foto del sistema.
 - [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
 
