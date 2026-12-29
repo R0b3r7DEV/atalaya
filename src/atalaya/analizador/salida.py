@@ -9,6 +9,7 @@ import os
 import secrets
 from datetime import datetime
 
+from atalaya.nucleo import paises
 from atalaya.nucleo.contratos import Aviso
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces
 
@@ -43,6 +44,7 @@ def mensaje(aviso: Aviso, clase: str, momento: datetime, servidor: str) -> bytes
         "cuerpo": aviso.cuerpo,
         "momento": momento.isoformat(timespec="seconds"),
         "servidor": servidor,
+        "atribucion": paises.ATRIBUCION,  # CC BY 4.0: el envío la pone al pie de cada correo (ADR 0008)
     }
     return (json.dumps(datos, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8")
 

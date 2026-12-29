@@ -11,7 +11,7 @@ import socket
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from atalaya.nucleo import config, entradas, esquema, modulos
+from atalaya.nucleo import config, entradas, esquema, modulos, paises
 from atalaya.nucleo.contratos import Aviso, Contexto, ContratoRoto, Evento, Gravedad
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas
 from atalaya.nucleo.texto import cortar_linea, limpiar
@@ -45,8 +45,10 @@ def _existe(nombre: str) -> bool:
         return False
 
 
-def contexto_real(ahora: datetime) -> Contexto:
-    return Contexto(ahora=lambda: ahora, pais=lambda ip: "ZZ", usuario_existe=_existe)
+def contexto_real(ahora: datetime, indice: "paises.Indice | None") -> Contexto:
+    """El país sale del índice de DB-IP Lite (ADR 0008); sin índice, ZZ. La IP no sale de este proceso (R16)."""
+    pais = indice.pais if indice is not None else (lambda ip: paises.DESCONOCIDO)
+    return Contexto(ahora=lambda: ahora, pais=pais, usuario_existe=_existe, nombre_pais=paises.nombre)
 
 
 def _servidor(configurado: str) -> str:
@@ -93,7 +95,8 @@ def pasada(
 ) -> Resumen:
     """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras."""
     ahora = ahora or datetime.now(timezone.utc).astimezone()
-    contexto = contexto or contexto_real(ahora)
+    indice = paises.leer(os.path.join(datos, "paises"))
+    contexto = contexto or contexto_real(ahora, indice)
     if carpeta_modulos is None:
         carpeta_modulos = modulos.CARPETA_EXTERNOS if carpeta_config == CARPETA_CONFIG else os.path.join(
             carpeta_config, "modulos")
@@ -114,7 +117,8 @@ def pasada(
         try:
             salida_fd = salida.comprobar(os.path.join(datos, "salida"), os.getuid())
             try:
-                return _pasada(cfg, cargados, contexto, ahora, propia, propia_fd, entrada_fd, salida_fd, dueno_lotes)
+                return _pasada(cfg, cargados, contexto, ahora, propia, propia_fd, entrada_fd, salida_fd, dueno_lotes,
+                               indice is not None)
             finally:
                 os.close(salida_fd)
         finally:
@@ -123,12 +127,16 @@ def pasada(
         os.close(propia_fd)
 
 
-def _pasada(cfg, cargados, contexto, ahora, propia, propia_fd, entrada_fd, salida_fd, dueno_lotes) -> Resumen:
+def _pasada(
+    cfg, cargados, contexto, ahora, propia, propia_fd, entrada_fd, salida_fd, dueno_lotes, con_paises
+) -> Resumen:
     general, ajustes_foto = cfg["atalaya"], cfg["foto"]
     resumen = Resumen()
     estado, resumen.problemas = estados.leer(propia_fd)
     hoy = estados.dia(estado, ahora.date().isoformat())
     hoy["pasadas"] += 1
+    if not con_paises:
+        hoy["sin_paises"] += 1
     eventos: list[Evento] = []
     avisos: list[Aviso] = []
     presentes = lotes.nombres(entrada_fd)
@@ -181,7 +189,7 @@ def _pasada(cfg, cargados, contexto, ahora, propia, propia_fd, entrada_fd, salid
             resumen.avisos += 1
         else:
             control.sin_sitio()
-    resumen.parte = _parte(estado, general, ahora, servidor, propia_fd, salida_fd)
+    resumen.parte = _parte(estado, general, ahora, servidor, propia_fd, salida_fd, contexto.nombre_pais)
     for problema in resumen.problemas:
         if len(hoy["problemas"]) < estados.MAXIMO_PROBLEMAS:
             hoy["problemas"].append(limpiar(problema, 200))
@@ -301,7 +309,8 @@ def _latido(estado: dict, ajustes_foto: dict, ahora: datetime) -> list[Aviso]:
     )]
 
 
-def _parte(estado: dict, general: dict, ahora: datetime, servidor: str, propia_fd: int, salida_fd: int) -> bool:
+def _parte(estado: dict, general: dict, ahora: datetime, servidor: str, propia_fd: int, salida_fd: int,
+           nombre_pais) -> bool:
     if ahora.hour < general["hora_parte"]:
         return False
     ayer = (ahora.date() - timedelta(days=1)).isoformat()
@@ -314,6 +323,7 @@ def _parte(estado: dict, general: dict, ahora: datetime, servidor: str, propia_f
     aviso = parte.crear(
         estados.dia(estado, ayer), ayer, servidor,
         datetime.fromtimestamp(ultima, ahora.tzinfo) if ultima is not None else None, general["avisos_por_tipo"],
+        nombre_pais,
     )
     if not salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, "parte", ahora, servidor), ahora):
         return False  # el envío está lleno: se intenta en la siguiente pasada
