@@ -52,9 +52,12 @@ el recolector no está funcionando. El estado guarda solo la huella y el momento
 
 ```ini
 [foto]
-activa = sí              ; «no» para no hacerla
-cada = 1d                ; latido: de 1h a 7d
-ignorar_tablas = f2b-*   ; tablas de nftables que cambian solas (fail2ban, crowdsec…)
+; «no» para no hacerla
+activa = sí
+; latido: de 1h a 7d
+cada = 1d
+; tablas de nftables que cambian solas (fail2ban, crowdsec…)
+ignorar_tablas = f2b-*
 ```
 
 ### Probado en el laboratorio (2026-12-29, lab-debian)
