@@ -73,11 +73,24 @@ root nunca ejecuta código de un módulo, ni siquiera de uno de Atalaya.
 El estado del recolector se guarda en su carpeta con `escribir_atomico`. Nunca lee nada que escriba el analizador
 (R13).
 
-### En este hito y en los siguientes
+### Cómo recoge de journald
 
-Esta primera parte hace las entradas de tipo `fichero`, las capas 1 a 3 y el catálogo de pruebas. Las entradas de
-`journald` (con `journalctl --cursor-file`) y las fotos del sistema (usuarios, claves, sudo, puertos, nftables)
-llegan en la siguiente PR. La capa 4 llega con las unidades de systemd (H2).
+- `journalctl --output=json --output-fields=MESSAGE,_COMM,_UID,_PID,_SYSTEMD_UNIT --unit=<unidad>
+  --cursor-file=<cursor>.nuevo`, con ruta fija (`/usr/bin/journalctl`), argumentos en lista, sin intérprete de
+  órdenes y cada opción como `--opción=valor`. Entorno mínimo (sin paginador ni colores) y 60 s como mucho.
+- El recolector copia la salida tal cual (R1). Quien la interpreta es la fuente `ssh_journald`, en el analizador, y
+  solo cuenta un registro si lo dicen los campos que pone journald (`_COMM` sshd o sshd-session y `_UID` 0): un
+  `logger -t sshd` de un usuario tiene otro `_COMM` y otro `_UID` (R3).
+- **El cursor, después del lote:** journalctl escribe en una copia (`<cursor>.nuevo`), que pasa a ser la buena con
+  `os.replace` cuando el lote ya está en la carpeta compartida. La primera vez, `--lines=1` solo deja el cursor al
+  final. Si el cursor se pierde, se sigue desde la hora de la primera pasada (`--since=@<segundos>`).
+- **R6:** lo que pasa de 20 MB se cuenta («descartados N bytes») y se descarta por líneas enteras, pero journalctl
+  termina y el cursor avanza: un ataque enorme no atasca al recolector.
+
+### En los siguientes
+
+Las fotos del sistema (usuarios, claves, sudo, puertos, nftables) llegan en la siguiente PR. La capa 4 llega con las
+unidades de systemd (H2).
 
 ### Probado en el laboratorio (2026-12-29, lab-ubuntu)
 
@@ -87,6 +100,14 @@ llegan en la siguiente PR. La capa 4 llega con las unidades de systemd (H2).
   `auth.log.1`, y la de justo después, del nuevo, en el mismo lote, con la nota «rotado».
 - Un enlace a `/etc/shadow` dentro de `/var/log`: rechazado al abrir y anotado en el lote; `//etc/shadow` y
   `/var/log/../etc/shadow` en la configuración: rechazados con su fichero y su línea.
+
+### Probado en el laboratorio (2026-12-29, lab-debian)
+
+- Debian 13 sin `auth.log`, solo journald (systemd 257, OpenSSH 10): intentos reales de SSH en el lote, leídos por
+  `ssh_journald`.
+- Un `logger -t sshd "Accepted publickey for root…"` de un usuario normal no llega ni al lote (no es de la unidad),
+  y la fuente lo rechazaría igualmente por `_COMM` y `_UID`.
+- `journalctl --rotate`: el cursor sigue valiendo y no se pierde nada.
 
 ## Por qué
 

@@ -95,10 +95,6 @@ class Pasada(ConCarpeta):
         with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
             self.assertEqual(json.load(fichero)["problemas"], resumen.problemas)
 
-    def test_journald_aun_no(self):
-        self.configurar("[entrada.ssh]\ntipo = journald\nfuente = ssh_journald\nunidad = ssh.service\n")
-        self.assertIn("journald", self.pasar().problemas[0])
-
     def test_la_configuracion_ajena_al_recolector_no_carga_modulos(self):
         # Una regla que no existe: el recolector no la mira (es cosa del analizador), y no carga ningún módulo.
         self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = no_existe\nruta = {self.registro}\nraro = 1\n"

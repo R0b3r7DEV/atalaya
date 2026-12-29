@@ -5,6 +5,7 @@ alguna, no cumple un requisito del modelo de amenazas (ADR 0003), aunque sus pro
 """
 
 import ast
+import json
 import os
 import time
 import unittest
@@ -33,6 +34,9 @@ def lineas_hostiles() -> list[str]:
         cabecera + "Invalid user " + " from 1.1.1.1 port 1" * 200,
         "Dec 28 12:00:00 " * 260,
         '1.2.3.4 - - [28/Dec/2026:12:00:00 +0100] "GET /' + "%2e" * 1300 + '"',
+        "[" * MAXIMO_LINEA,  # json.loads: recursión
+        '{"a":' * 800,
+        '{"MESSAGE": "' + "Invalid user " + "x from " * 550 + '", "_COMM": "sshd", "_UID": "0"}',
     ]
     return [cortar_linea(t.encode("utf-8")) for t in trozos]
 
@@ -46,16 +50,26 @@ def lineas_falsificadas() -> list[str]:
         f"2026-12-28T12:00:00+01:00 h sshd[1]: Invalid user x\n2026-12-28T12:00:00+01:00 h sshd[2]: {falsa}",
         f"2026-12-28T12:00:00+01:00 h nginx[1]: GET /?q=sshd[1]: {falsa}",
         f'198.51.100.9 - - [28/Dec/2026:12:00:00 +0100] "GET /sshd[1]: {falsa} HTTP/1.1" 404 0',
+        _journal(falsa, comm="logger", uid="1000"),  # «logger -t sshd»: otro _COMM y otro _UID
+        _journal(falsa, comm="sshd-session", uid="1000"),  # un binario renombrado, sin ser root
+        _journal(falsa, comm="python3", uid="0"),  # root, pero no es sshd
+        _journal(f"Invalid user {falsa} from 198.51.100.9 port 4"),
     ]
+
+
+def _journal(mensaje: str, comm: str = "sshd-session", uid: str = "0") -> str:
+    return json.dumps({"MESSAGE": mensaje, "_COMM": comm, "_UID": uid, "_SYSTEMD_UNIT": "ssh.service",
+                       "__REALTIME_TIMESTAMP": "1798455600000000"})
 
 
 def lineas_con_marca() -> list[str]:
     cabecera = "2026-12-28T12:00:00+01:00 h sshd[1]: "
-    return [
-        cabecera + f"Invalid user {MARCA} from 198.51.100.9 port 4",
-        cabecera + f"Failed password for invalid user {MARCA} from 198.51.100.9 port 4 ssh2",
-        cabecera + f"Failed password for {MARCA} from 198.51.100.9 port 4 ssh2",
+    mensajes = [
+        f"Invalid user {MARCA} from 198.51.100.9 port 4",
+        f"Failed password for invalid user {MARCA} from 198.51.100.9 port 4 ssh2",
+        f"Failed password for {MARCA} from 198.51.100.9 port 4 ssh2",
     ]
+    return [cabecera + m for m in mensajes] + [_journal(m) for m in mensajes]
 
 
 def eventos_variados() -> list[Evento]:

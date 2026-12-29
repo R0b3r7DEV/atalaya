@@ -1,0 +1,130 @@
+"""Recoger de journald con journalctl, sin interpretar nada (R1, ADR 0005).
+
+- Ruta fija, argumentos en lista y sin intérprete de órdenes. Cada opción va como «--opción=valor», así un valor
+  nunca se toma por otra opción.
+- Entorno mínimo, sin heredar nada: sin paginador, sin colores, con un límite de tiempo.
+- El cursor se guarda después del lote, como la posición de los ficheros: journalctl escribe en una copia
+  (<cursor>.nuevo) y la pasada la hace buena con os.replace cuando el lote ya está en la carpeta compartida.
+- La primera vez, «--lines=1» solo para dejar el cursor al final (empezar por el final, como con los ficheros).
+- R6: lo que pasa del límite se cuenta y se descarta, pero journalctl termina y el cursor avanza: no se atasca.
+"""
+
+import os
+import selectors
+import subprocess
+import time
+from dataclasses import dataclass, field
+
+from atalaya.nucleo.ficheros import escribir_atomico, leer_seguro
+from atalaya.nucleo.texto import limpiar
+
+JOURNALCTL = "/usr/bin/journalctl"
+CAMPOS = "MESSAGE,_COMM,_UID,_PID,_SYSTEMD_UNIT"  # __REALTIME_TIMESTAMP y __CURSOR salen siempre
+TIEMPO_MAXIMO = 60
+ENTORNO = {
+    "PATH": "/usr/bin:/bin",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "TZ": "UTC",
+    "SYSTEMD_PAGER": "",
+    "SYSTEMD_COLORS": "0",
+    "SYSTEMD_LOG_LEVEL": "warning",
+}
+
+
+@dataclass
+class Leido:
+    datos: bytes
+    notas: list = field(default_factory=list)
+    error: "str | None" = None  # si no es None, no se guarda el cursor nuevo
+
+
+def _cursor(ruta: str) -> "bytes | None":
+    try:
+        return leer_seguro(ruta, 4096).datos
+    except FileNotFoundError:
+        return None
+
+
+def leer_nuevo(
+    unidad: str, cursor: str, inicio: "int | None", maximo: int, journalctl: str = JOURNALCTL
+) -> Leido:
+    """Lo nuevo de la unidad desde el cursor. journalctl deja el cursor nuevo en <cursor>.nuevo.
+
+    inicio: segundos desde 1970 de la primera pasada; si se ha perdido el cursor, se sigue desde ahí sin perder nada.
+    """
+    nuevo = cursor + ".nuevo"
+    previo = _cursor(cursor)
+    argumentos = [
+        journalctl, "--no-pager", "--quiet", "--output=json", f"--output-fields={CAMPOS}",
+        f"--unit={unidad}", f"--cursor-file={nuevo}",
+    ]
+    notas = []
+    if previo is not None:
+        escribir_atomico(nuevo, previo, 0o600)
+    else:
+        try:
+            os.unlink(nuevo)
+        except FileNotFoundError:
+            pass
+        if inicio is None:
+            argumentos.append("--lines=1")
+            notas.append("primera vez")
+        else:
+            argumentos.append(f"--since=@{int(inicio)}")
+            notas.append("sin cursor")
+    datos, descartados, error = _ejecutar(argumentos, maximo)
+    if error:
+        return Leido(b"", notas, error)
+    if "primera vez" in notas:
+        datos = b""  # solo servía para dejar el cursor al final
+    if descartados:
+        notas.append(f"descartados {descartados} bytes")
+    return Leido(datos, notas)
+
+
+def _ejecutar(argumentos: list, maximo: int) -> "tuple[bytes, int, str | None]":
+    """Lanza journalctl y lee su salida con límite de bytes y de tiempo. Devuelve (datos, descartados, error)."""
+    proceso = subprocess.Popen(  # noqa: S603 - ruta fija y argumentos en lista, sin intérprete de órdenes
+        argumentos, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=ENTORNO, cwd="/", close_fds=True,
+    )
+    datos = bytearray()
+    errores = bytearray()
+    descartados = 0
+    limite = time.monotonic() + TIEMPO_MAXIMO
+    with selectors.DefaultSelector() as selector:
+        selector.register(proceso.stdout, selectors.EVENT_READ)
+        selector.register(proceso.stderr, selectors.EVENT_READ)
+        try:
+            while selector.get_map():
+                queda = limite - time.monotonic()
+                if queda <= 0:
+                    proceso.kill()
+                    proceso.wait()
+                    return b"", 0, f"journalctl tardó más de {TIEMPO_MAXIMO} s"
+                for clave, _ in selector.select(queda):
+                    trozo = os.read(clave.fd, 65536)
+                    if not trozo:
+                        selector.unregister(clave.fileobj)
+                    elif clave.fileobj is proceso.stdout:
+                        cabe = max(maximo - len(datos), 0)
+                        datos += trozo[:cabe]
+                        descartados += len(trozo) - min(len(trozo), cabe)
+                    elif len(errores) < 2048:
+                        errores += trozo[: 2048 - len(errores)]
+            codigo = proceso.wait(timeout=10)
+        finally:
+            if proceso.poll() is None:
+                proceso.kill()
+                proceso.wait()
+            proceso.stdout.close()
+            proceso.stderr.close()
+    if codigo != 0:
+        texto = limpiar(errores.decode("utf-8", errors="replace"), 300)
+        return b"", 0, f"journalctl terminó con el código {codigo}: {texto}"
+    if descartados and not datos.endswith(b"\n"):
+        corte = datos.rfind(b"\n")
+        descartados += len(datos) - (corte + 1)
+        del datos[corte + 1 :]
+    return bytes(datos), descartados, None
