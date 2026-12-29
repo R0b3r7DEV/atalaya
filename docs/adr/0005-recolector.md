@@ -23,8 +23,9 @@ escape a la anterior:
    enlace simbólico en cualquier punto del camino hace fallar la apertura. No hace falta `realpath`, porque no se
    resuelve ningún enlace.
 3. **Enlaces duros.** Un fichero con más de un nombre (`st_nlink > 1`) se rechaza: podría ser `/etc/shadow` con otro
-   nombre dentro de `/var/log`. `atalaya comprobar` (H2) avisará si `fs.protected_hardlinks` está desactivado, que
-   es lo que impide a un usuario crear esos enlaces a ficheros que no son suyos.
+   nombre dentro de `/var/log`. `atalaya comprobar` ([ADR 0013](0013-atalaya-comprobar.md)) avisa si
+   `fs.protected_hardlinks` está desactivado, que es lo que impide a un usuario crear esos enlaces a ficheros que no
+   son suyos.
 4. **Que lo impida el núcleo de Linux.** La unidad de systemd del recolector solo ve lo que necesita
    (`TemporaryFileSystem=` y `BindReadOnlyPaths=` para `/var/log`, `InaccessiblePaths=` para el resto). Si las tres
    primeras capas fallaran, `/home` o `/etc/shadow` ni siquiera existirían para el proceso. Para que sea así, la foto

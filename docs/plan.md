@@ -75,6 +75,8 @@ laboratorio de pruebas.
 ### H2. El paquete
 
 - [ ] `.deb` construido en la CI, reproducible, firmado; usuario de sistema y carpetas creados por el paquete.
+- [x] `atalaya comprobar` (ADR 0013): si está bien instalada y si vigila de verdad (carpetas, enlaces, entradas,
+      regla de nftables, unidades, lo que da cada entrada), con la orden que lo arregla.
 - [ ] `atalaya simular`: dice qué vigilaría y qué cambiaría, sin tocar nada.
 - [ ] Desinstalar deja el sistema como estaba (`apt purge`).
 - [x] Unidades de systemd con el aislamiento del vigilante, comprobadas en las cuatro versiones (ADR 0012): la sintaxis

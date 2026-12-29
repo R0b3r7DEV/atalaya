@@ -160,7 +160,13 @@ def _pasada(
         for entrada, (fuente, datos, notas) in lote.entradas.items():
             if any(nota.startswith("descartados") for nota in notas):
                 hoy["descartes"] += 1
-            eventos.extend(_interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen))
+            interpretados = _interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen)
+            cabe = entrada in hoy["entrada_lotes"] or len(hoy["entrada_lotes"]) < lotes.MAXIMO_ENTRADAS  # R6
+            if entrada in cargados.fuentes and cabe:
+                estados.sumar(hoy["entrada_lotes"], entrada)
+                estados.sumar(hoy["entrada_bytes"], entrada, len(datos))
+                estados.sumar(hoy["entrada_eventos"], entrada, len(interpretados))
+            eventos.extend(interpretados)
         if lote.foto is not None:
             eventos.extend(_foto(lote, estado, hoy, resumen))
         if lote.medidas is not None:

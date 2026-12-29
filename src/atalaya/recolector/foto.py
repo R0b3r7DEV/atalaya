@@ -21,13 +21,11 @@ import hashlib
 import ipaddress
 import os
 import re
-import select
-import signal
 import stat
 import subprocess
 import sys
-import time
 
+from atalaya.nucleo import hijo
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, abrir_sin_enlaces
 
 VERSION = 1
@@ -216,65 +214,18 @@ def huella_clave(ruta: str) -> str:
 
 
 def como_usuario(uid: int, gid: int, rutas: "list[str]", leer=huella_clave, tiempo: float = TIEMPO_CLAVES) -> list[str]:
-    """Calcula leer(ruta) para cada ruta en un proceso hijo con el uid y el gid del usuario y sin grupos extra.
+    """Calcula leer(ruta) para cada ruta en un proceso hijo con el uid y el gid del usuario (nucleo/hijo.py).
 
-    El hijo deja de ser root antes de abrir nada: lo que consiga abrir, el usuario ya lo podía leer. Al cambiar de
-    usuario, el núcleo lo marca como no volcable, así que ese usuario tampoco puede depurarlo para cambiar su
-    respuesta. Aun así la respuesta se valida entera, y si no llega a tiempo el hijo se mata.
+    La respuesta se valida entera: una línea por ruta, y cada una, una huella o uno de los estados.
     """
-    lectura, escritura = os.pipe()
-    try:
-        pid = os.fork()
-    except OSError:
-        os.close(lectura)
-        os.close(escritura)
-        return ["error"] * len(rutas)
-    if pid == 0:  # pragma: no cover - corre en el hijo; las pruebas lo ven por su respuesta
-        codigo = 1
-        try:
-            os.close(lectura)
-            os.setgroups([])
-            os.setgid(gid)
-            os.setuid(uid)
-            if os.getuid() != uid or os.geteuid() != uid or (uid != 0 and os.getgroups() not in ([], [gid])):
-                raise PermissionError("no se ha podido dejar de ser root")
-            respuesta = "\n".join(leer(ruta) for ruta in rutas).encode("ascii", "replace")[:MAXIMO_RESPUESTA]
-            vista = memoryview(respuesta)
-            while vista:
-                vista = vista[os.write(escritura, vista):]
-            codigo = 0
-        finally:
-            os._exit(codigo)
-    os.close(escritura)
-    try:
-        datos, limite = b"", time.monotonic() + tiempo
-        while len(datos) <= MAXIMO_RESPUESTA:
-            quedan = limite - time.monotonic()
-            if quedan <= 0 or not select.select([lectura], [], [], quedan)[0]:
-                os.kill(pid, signal.SIGKILL)
-                datos = None
-                break
-            trozo = os.read(lectura, 65536)
-            if not trozo:
-                break
-            datos += trozo
-    finally:
-        os.close(lectura)
-        codigo = _esperar(pid)
-    respuesta = datos.decode("ascii", "replace").split("\n") if datos is not None and codigo == 0 else []
+    datos = hijo.como(
+        uid, gid, lambda: "\n".join(leer(ruta) for ruta in rutas).encode("ascii", "replace"), tiempo,
+        MAXIMO_RESPUESTA,
+    )
+    respuesta = datos.decode("ascii", "replace").split("\n") if datos is not None else []
     if len(respuesta) != len(rutas) or not all(HUELLA.fullmatch(r) or r in ESTADOS for r in respuesta):
         return ["error"] * len(rutas)
     return respuesta
-
-
-def _esperar(pid: int) -> "int | None":
-    """Recoge al hijo sin quedarse colgado si no termina (un proceso atascado en el disco no se puede matar)."""
-    for _ in range(100):
-        hecho, estado = os.waitpid(pid, os.WNOHANG)
-        if hecho:
-            return os.waitstatus_to_exitcode(estado)
-        time.sleep(0.01)
-    return None
 
 
 def _claves(lista: list, leer=huella_clave, tiempo: float = TIEMPO_CLAVES) -> list[str]:
