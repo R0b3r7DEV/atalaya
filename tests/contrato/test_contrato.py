@@ -43,6 +43,9 @@ def lineas_hostiles() -> list[str]:
         f2b + "NOTICE  [sshd] Ban " + "1." * 2000,
         f2b.replace("actions ", "actions" + " " * 4000),
         "2026-12-29 10:00:00,000 fail2ban.jail [1]: INFO    Jail '" + "'" * 4000,
+        _nucleo("atalaya: IN=e " + "A=1 " * 900),
+        _nucleo("atalaya: IN=" + "=" * 3900),
+        _nucleo("atalaya: IN=e SRC=" + "1:" * 1900),
     ]
     return [cortar_linea(t.encode("utf-8")) for t in trozos]
 
@@ -61,6 +64,11 @@ def lineas_falsificadas() -> list[str]:
         _journal(falsa, comm="python3", uid="0"),  # root, pero no es sshd
         _journal(f"Invalid user {falsa} from 198.51.100.9 port 4"),
     ]
+
+
+def _nucleo(mensaje: str) -> str:
+    return json.dumps({"MESSAGE": mensaje, "_TRANSPORT": "kernel", "SYSLOG_FACILITY": "0",
+                       "__REALTIME_TIMESTAMP": "1798455600000000"})
 
 
 def _journal(mensaje: str, comm: str = "sshd-session", uid: str = "0") -> str:

@@ -55,6 +55,15 @@ class LeerNuevo(ConJournalctl):
         self.assertIn("--unit=ssh.service", llamada)
         self.assertTrue(all(a.startswith("--") for a in llamada))
 
+    def test_los_mensajes_del_nucleo_con_un_filtro_fijo(self):
+        cursor = os.path.join(self.carpeta, "cursor")
+        journald.leer_nuevo("kernel", cursor, None, 10_000, self.journalctl)
+        llamada = self.llamadas()[0].split()
+        self.assertIn("_TRANSPORT=kernel", llamada)
+        self.assertFalse(any(a.startswith("--unit") for a in llamada))
+        self.assertTrue(all(a.startswith("--") for a in llamada if a != journald.FILTRO_NUCLEO))
+        self.assertIn("_TRANSPORT,SYSLOG_FACILITY", journald.CAMPOS)
+
     def test_sin_cursor_pero_con_inicio_sigue_desde_ahi(self):
         self.registros(["a", "b"])
         leido = self.leer(inicio=1798455000)

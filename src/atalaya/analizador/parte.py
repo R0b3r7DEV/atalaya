@@ -19,6 +19,7 @@ NOMBRES = {
     "sistema.grupo": "cambios en sudo, admin o wheel", "sistema.clave": "cambios en claves de SSH",
     "sistema.puerto": "cambios de puertos", "sistema.nftables": "cambios en nftables",
     "fail2ban.baneo": "baneos de fail2ban", "fail2ban.estado": "arranques y paradas de fail2ban",
+    "nftables.paquete": "paquetes apuntados por nftables",
 }
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 PASADAS_DIA = 24 * 60 // 2  # el temporizador del analizador va cada 2 minutos
@@ -76,7 +77,15 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
         for codigo, n in dia["paises_baneos"].items():
             estados.sumar(baneados, nombre_pais(codigo), n)
         lineas.append("  Países más baneados: " + _lista(baneados) + ".")
-    propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo")
+    if dia["paquetes"]:
+        # «apuntados»: los que la regla «log» del administrador apunta, con su límite de ritmo (ADR 0010).
+        lineas.append(f"nftables: {sum(dia['paquetes'].values())} paquetes apuntados. Puertos más probados: "
+                      + _lista(dia["paquetes"]) + ".")
+        origen: dict[str, int] = {}
+        for codigo, n in dia["paises_paquetes"].items():
+            estados.sumar(origen, nombre_pais(codigo), n)
+        lineas.append("  Desde: " + _lista(origen) + ".")
+    propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo", "nftables.paquete")
     otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in propios}
     if otros:
         lineas.append("Otros eventos: " + _lista(otros, 10) + ".")

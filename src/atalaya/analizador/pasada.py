@@ -268,6 +268,12 @@ def _contar(estado: dict, evento: Evento, ahora: datetime) -> None:
         clave = jaula if jaula in dia["baneos"] or len(dia["baneos"]) < estados.MAXIMO_JAULAS else "otras"
         estados.sumar(dia["baneos"], clave)
         estados.sumar(dia["paises_baneos"], evento.pais)
+    elif evento.tipo == "nftables.paquete":
+        protocolo, puerto = str(evento.datos.get("protocolo", "?")), evento.datos.get("puerto")
+        nombre = f"{protocolo}/{puerto}" if puerto is not None else protocolo
+        clave = nombre if nombre in dia["paquetes"] or len(dia["paquetes"]) < estados.MAXIMO_PUERTOS else "otros"
+        estados.sumar(dia["paquetes"], clave)
+        estados.sumar(dia["paises_paquetes"], evento.pais)
     elif evento.tipo == "ssh.entrada" and len(dia["entradas"]) < estados.MAXIMO_ENTRADAS:
         dia["entradas"].append({
             "hora": evento.momento.astimezone(ahora.tzinfo).strftime("%H:%M"),

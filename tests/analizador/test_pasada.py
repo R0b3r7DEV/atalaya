@@ -356,3 +356,18 @@ class Fail2ban(ConAnalizador):
         self.assertEqual(self.analizar().avisos, 1)
         (mensaje,) = self.mensajes()
         self.assertEqual((mensaje["tipo"], mensaje["gravedad"]), ("fail2ban.parado", "urgente"))
+
+
+class Nftables(ConAnalizador):
+    def test_paquetes_al_parte_sin_ip(self):
+        self.configurar("[entrada.nf]\ntipo = journald\nfuente = nftables\nunidad = kernel\n")
+        base = {"SYSLOG_FACILITY": "0", "_TRANSPORT": "kernel", "__REALTIME_TIMESTAMP": "1798455600000000"}
+        mensaje = "atalaya: IN=e OUT= SRC=198.51.100.9 DST=192.0.2.1 PROTO=TCP SPT=1 DPT={} SYN"
+        lineas = [json.dumps({**base, "MESSAGE": mensaje.format(p)}) for p in (23, 23, 3389)]
+        lineas.append(json.dumps({**base, "SYSLOG_FACILITY": "1", "MESSAGE": mensaje.format(22)}))  # de /dev/kmsg
+        self.lote(otras=[("nf", "nftables", "\n".join(lineas) + "\n")])
+        resumen = self.analizar()
+        self.assertEqual((resumen.eventos, resumen.avisos), (3, 0))
+        dia = self.estado()["dias"]["2026-12-28"]
+        self.assertEqual((dia["paquetes"], dia["paises_paquetes"]), ({"tcp/23": 2, "tcp/3389": 1}, {"CN": 3}))
+        self.assertFalse(contiene_ip(json.dumps(self.estado())))

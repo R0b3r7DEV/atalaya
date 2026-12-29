@@ -37,6 +37,9 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         # estado: cambio (arranca o para) de una jaula o, sin jaula, de todo fail2ban.
         "fail2ban.baneo": frozenset({"jaula", "restaurado"}),
         "fail2ban.estado": frozenset({"jaula", "cambio"}),
+        # Paquete que entra y apunta nftables con «log» (ADR 0010). protocolo: tcp, udp, icmp…; puerto de destino
+        # (número) solo en los que lo tienen. El origen va en el país; el destino es el servidor.
+        "nftables.paquete": frozenset({"protocolo", "puerto"}),
     }
 )
 

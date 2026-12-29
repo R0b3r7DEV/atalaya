@@ -39,7 +39,10 @@ COMUN: Mapping[str, Opcion] = {
     "fuente": Opcion(Texto(40, NOMBRE), OBLIGATORIA, "Módulo de fuentes que interpreta las líneas."),
 }
 JOURNALD: Mapping[str, Opcion] = {
-    "unidad": Opcion(Texto(100, r"[A-Za-z0-9@._-]+\.service"), OBLIGATORIA, "Unidad de systemd, p. ej. ssh.service.")
+    "unidad": Opcion(
+        Texto(100, r"[A-Za-z0-9@._-]+\.service|kernel"), OBLIGATORIA,
+        "Unidad de systemd, p. ej. ssh.service, o «kernel» para los mensajes del núcleo (nftables, ADR 0010).",
+    )
 }
 
 
