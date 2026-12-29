@@ -3,17 +3,22 @@
 Solo lee del núcleo; no abre ningún fichero de nadie:
 
 - La carga, de /proc/loadavg (las medias de 1, 5 y 15 minutos), y los núcleos, de os.cpu_count().
-- Los discos, de /proc/self/mounts, y de cada uno, os.statvfs. Solo los sistemas de ficheros locales de una lista
+- Los discos, de /proc/self/mountinfo, y de cada uno, os.statvfs. Solo los sistemas de ficheros locales de una lista
   cerrada (ext4, xfs, btrfs…). FUSE y los de red (nfs, cifs, sshfs) nunca: el de un usuario, o un servidor de red
   caído, pueden dejar a statvfs esperando para siempre, y el recolector es root. Los tmpfs y los de solo lectura
   (squashfs de los snaps) no se llenan con lo que hace un atacante, o no cuentan.
+- Desde la unidad de systemd (ADR 0012), cada montaje se ve de solo lectura (ProtectSystem=strict) y hay montajes
+  que no existen fuera (BindPaths=/var/lib/atalaya). Por eso mountinfo y no mounts: «solo lectura» se mira en las
+  opciones del sistema de ficheros, que son las de verdad, y entre los sitios donde está montado un mismo sistema de
+  ficheros se nombra el que lo monta entero (su raíz es «/»).
+- Un punto con otro montaje encima (InaccessiblePaths, TemporaryFileSystem) no se mide: statvfs daría el de encima.
 - R6: como mucho 4096 líneas de montajes y 20 discos. Un mismo sistema de ficheros montado en varios sitios
   (montajes «bind») cuenta una vez, por su f_fsid.
 """
 
 import os
 
-MONTAJES = "/proc/self/mounts"
+MONTAJES = "/proc/self/mountinfo"
 CARGA = "/proc/loadavg"
 LOCALES = frozenset({"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "jfs", "reiserfs", "zfs", "bcachefs"})
 MAXIMO_LINEAS = 4096
@@ -50,14 +55,31 @@ def carga(ruta: str = CARGA) -> "list[float]":
     return medias
 
 
+def _montajes(texto: str) -> "list[str]":
+    """Los puntos de los montajes que se pueden medir, los que montan el sistema de ficheros entero primero.
+
+    Cada línea de mountinfo es «id padre mayor:menor raíz punto opciones [etiquetas…] - tipo origen opciones-del-sf».
+    """
+    lineas = []
+    for linea in texto.splitlines()[:MAXIMO_LINEAS]:
+        izquierda, separador, derecha = linea.partition(" - ")
+        campos, finales = izquierda.split(" "), derecha.split(" ")
+        if not separador or len(campos) < 6 or len(finales) < 3:
+            continue
+        lineas.append((_punto(campos[4]), _punto(campos[3]), finales[0], finales[2].split(",")))
+    ultimo = {punto: n for n, (punto, *_resto) in enumerate(lineas)}
+    elegidos = [
+        (n, punto, raiz) for n, (punto, raiz, tipo, opciones) in enumerate(lineas)
+        if tipo in LOCALES and "ro" not in opciones and ultimo[punto] == n  # lo de encima es lo que se ve
+    ]
+    elegidos.sort(key=lambda e: (e[2] != "/", e[0]))
+    return [punto for _n, punto, _raiz in elegidos]
+
+
 def discos(ruta: str = MONTAJES, statvfs=os.statvfs) -> "list[dict]":
     resultado: list[dict] = []
     vistos = set()
-    for linea in _leer(ruta).splitlines()[:MAXIMO_LINEAS]:
-        campos = linea.split(" ")
-        if len(campos) < 4 or campos[2] not in LOCALES or "ro" in campos[3].split(","):
-            continue
-        punto = _punto(campos[1])
+    for punto in _montajes(_leer(ruta)):
         try:
             info = statvfs(punto)
         except OSError:

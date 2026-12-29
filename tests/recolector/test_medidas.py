@@ -11,9 +11,15 @@ def info(bloques=1000, libres=400, disponibles=300, ficheros=100, ficheros_libre
                            f_ffree=ficheros_libres, f_fsid=fsid)
 
 
+def linea(punto, tipo="ext4", raiz="/", opciones="rw,relatime", opciones_sf="rw", origen="/dev/vda1", n=[100]):
+    """Una línea de /proc/self/mountinfo."""
+    n[0] += 1
+    return f"{n[0]} 1 253:1 {raiz} {punto} {opciones} shared:1 - {tipo} {origen} {opciones_sf}\n"
+
+
 class Medidas(ConCarpeta):
     def montajes(self, texto: str, por_punto: dict):
-        ruta = self.escribir("mounts", texto)
+        ruta = self.escribir("mountinfo", texto)
         pedidos = []
 
         def statvfs(punto):
@@ -33,22 +39,40 @@ class Medidas(ConCarpeta):
 
     def test_solo_discos_locales_y_nunca_fuse_ni_red(self):
         texto = (
-            "/dev/vda1 / ext4 rw,relatime 0 0\n"
-            "proc /proc proc rw 0 0\n"
-            "tmpfs /run tmpfs rw 0 0\n"
-            "servidor:/x /mnt/nfs nfs4 rw 0 0\n"
-            "sshfs#u@h: /home/ana/remoto fuse.sshfs rw 0 0\n"
-            "/dev/loop0 /snap/core/1 squashfs ro 0 0\n"
-            "/dev/vda2 /var xfs ro,relatime 0 0\n"
-            "/dev/vdb1 /datos\\040de\\040ana btrfs rw 0 0\n"
+            linea("/")
+            + linea("/proc", "proc", origen="proc")
+            + linea("/run", "tmpfs", origen="tmpfs")
+            + linea("/mnt/nfs", "nfs4", origen="servidor:/x")
+            + linea("/home/ana/remoto", "fuse.sshfs", origen="u@h:")
+            + linea("/snap/core/1", "squashfs", opciones="ro", opciones_sf="ro", origen="/dev/loop0")
+            + linea("/var", "xfs", opciones="ro,relatime", opciones_sf="ro", origen="/dev/vda2")
+            + linea("/datos\\040de\\040ana", "btrfs", origen="/dev/vdb1")
+            + "corta\n" + "1 2 3 4 5 6 sin separador\n"
         )
         discos, pedidos = self.montajes(texto, {"/": info(), "/datos de ana": info(ficheros=0, fsid=2)})
         # statvfs ni se llama con los de red, FUSE, tmpfs o solo lectura: no pueden dejar colgado al recolector.
         self.assertEqual(pedidos, ["/", "/datos de ana"])
         self.assertEqual(discos, [{"punto": "/", "uso": 67, "inodos": 50}, {"punto": "/datos de ana", "uso": 67}])
 
+    def test_desde_la_unidad_de_systemd(self):
+        # Lo que se vio en el laboratorio (ADR 0012): con ProtectSystem=strict cada montaje sale «ro», pero el sistema
+        # de ficheros sigue «rw»; BindPaths=/var/lib/atalaya es el mismo disco que /, montado otra vez; y
+        # InaccessiblePaths=/var/log tapa un /var/log que aquí es un disco aparte.
+        texto = (
+            linea("/var/lib/atalaya", raiz="/var/lib/atalaya", opciones="rw,nosuid")
+            + linea("/", opciones="ro,nosuid")
+            + linea("/boot", opciones="ro,nosuid", origen="/dev/vda13")
+            + linea("/var/log", opciones="ro,nosuid", origen="/dev/vda3")
+            + linea("/var/log", "tmpfs", opciones="ro,nosuid", origen="tmpfs")
+        )
+        discos, pedidos = self.montajes(texto, {
+            "/": info(), "/boot": info(fsid=2), "/var/lib/atalaya": info(),
+        })
+        self.assertEqual(pedidos, ["/", "/boot", "/var/lib/atalaya"])
+        self.assertEqual([d["punto"] for d in discos], ["/", "/boot"])
+
     def test_redondea_como_df_y_salta_lo_raro(self):
-        texto = "a / ext4 rw 0 0\nb /bind ext4 rw 0 0\nc /vacio ext4 rw 0 0\nd /fuera ext4 rw 0 0\ncorta\n"
+        texto = linea("/") + linea("/bind") + linea("/vacio") + linea("/fuera")
         discos, _ = self.montajes(texto, {
             "/": info(bloques=1000, libres=1, disponibles=1),  # 999 de 1000: sale 100 %, no 99
             "/bind": info(),  # el mismo sistema de ficheros (fsid 1) montado otra vez
@@ -58,7 +82,7 @@ class Medidas(ConCarpeta):
         self.assertEqual(discos, [{"punto": "/", "uso": 100, "inodos": 50}])
 
     def test_r6_como_mucho_veinte_discos(self):
-        texto = "".join(f"d /d{i} ext4 rw 0 0\n" for i in range(30))
+        texto = "".join(linea(f"/d{i}") for i in range(30))
         discos, _ = self.montajes(texto, {f"/d{i}": info(fsid=i) for i in range(30)})
         self.assertEqual(len(discos), medidas.MAXIMO_DISCOS)
 
