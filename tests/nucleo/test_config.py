@@ -97,6 +97,14 @@ class Capas(ConCarpeta):
             with self.subTest(unidad=unidad, prefijo=prefijo), self.assertRaisesRegex(ErrorConfiguracion, "formato"):
                 self.cargar()
 
+    def test_medidas(self):
+        self.escribir("atalaya.conf", "[medidas]\ncada = 10m\n")
+        self.assertEqual(self.cargar()["medidas"], {"activa": True, "cada": 600})
+        for raro in ("30s", "2h"):
+            self.escribir("atalaya.conf", f"[medidas]\ncada = {raro}\n")
+            with self.subTest(cada=raro), self.assertRaises(ErrorConfiguracion):
+                self.cargar()
+
     def test_r12_desde_la_configuracion(self):
         self.escribir("atalaya.conf", "[entrada.x]\ntipo = fichero\nfuente = ssh_authlog\nruta = /root/.bash_history\n")
         with self.assertRaisesRegex(ErrorConfiguracion, "R12"):

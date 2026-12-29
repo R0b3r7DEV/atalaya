@@ -40,6 +40,10 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         # Paquete que entra y apunta nftables con «log» (ADR 0010). protocolo: tcp, udp, icmp…; puerto de destino
         # (número) solo en los que lo tienen. El origen va en el país; el destino es el servidor.
         "nftables.paquete": frozenset({"protocolo", "puerto"}),
+        # Medidas del recolector (ADR 0011). disco: punto de montaje y uso e inodos en %. carga: la media de 15 minutos
+        # por núcleo, en % (200 es el doble de trabajo del que pueden hacer los núcleos), y los núcleos.
+        "recursos.disco": frozenset({"punto", "uso", "inodos"}),
+        "recursos.carga": frozenset({"carga", "nucleos"}),
     }
 )
 

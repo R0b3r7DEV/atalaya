@@ -19,6 +19,7 @@ MAXIMO_LOTES = 30          # por pasada; los demás, en la siguiente
 MAXIMO_LOTE = 64 * 1024 * 1024
 MAXIMO_MANIFIESTO = 1024 * 1024
 MAXIMO_FOTO = 8 * 1024 * 1024
+MAXIMO_DISCOS = 20
 MAXIMO_ENTRADAS = 100
 MAXIMO_TEXTOS = 100        # notas por entrada y problemas por lote
 _LEER = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY
@@ -34,6 +35,7 @@ class Lote:
     momento: datetime
     entradas: "dict[str, tuple[str, bytes, list[str]]]" = field(default_factory=dict)  # fuente, datos, notas
     foto: "bytes | None" = None
+    medidas: "dict | None" = None  # validadas: carga, nucleos y discos (ADR 0011)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -69,6 +71,34 @@ def _textos(valor: object, que: str) -> list[str]:
     ):
         raise LoteInvalido(f"{que}: tiene que ser una lista corta de textos")
     return list(valor)
+
+
+def _numero(valor: object, minimo: float, maximo: float) -> bool:
+    return type(valor) in (int, float) and minimo <= valor <= maximo  # type() y no isinstance: True no es un número
+
+
+def _medidas(crudo: object) -> dict:
+    """Las medidas del lote, con su forma exacta. Lo que no la tenga invalida el lote entero (como la foto)."""
+    if not isinstance(crudo, dict) or set(crudo) != {"carga", "nucleos", "discos"}:
+        raise LoteInvalido("lote.json: medidas no válidas")
+    carga, nucleos, discos = crudo["carga"], crudo["nucleos"], crudo["discos"]
+    if not (isinstance(carga, list) and len(carga) == 3 and all(_numero(c, 0, 1_000_000) for c in carga)):
+        raise LoteInvalido("lote.json: medidas con una carga no válida")
+    if type(nucleos) is not int or not 1 <= nucleos <= 100_000:
+        raise LoteInvalido("lote.json: medidas con un número de núcleos no válido")
+    if not isinstance(discos, list) or len(discos) > MAXIMO_DISCOS:
+        raise LoteInvalido("lote.json: medidas con discos no válidos")
+    limpios = []
+    for disco in discos:
+        if (
+            not isinstance(disco, dict) or not {"punto", "uso"} <= set(disco) <= {"punto", "uso", "inodos"}
+            or not isinstance(disco["punto"], str) or not 0 < len(disco["punto"]) <= 200
+            or type(disco["uso"]) is not int or not 0 <= disco["uso"] <= 100
+            or ("inodos" in disco and (type(disco["inodos"]) is not int or not 0 <= disco["inodos"] <= 100))
+        ):
+            raise LoteInvalido("lote.json: medidas con un disco no válido")
+        limpios.append(dict(disco))
+    return {"carga": [float(c) for c in carga], "nucleos": nucleos, "discos": limpios}
 
 
 def leer(entrada_fd: int, nombre: str, dueno: int = 0) -> Lote:
@@ -124,6 +154,8 @@ def leer(entrada_fd: int, nombre: str, dueno: int = 0) -> Lote:
             if len(foto) != info["bytes"] or hashlib.sha256(foto).hexdigest() != info["huella"]:
                 raise LoteInvalido("foto.txt no coincide con su huella")
             lote.foto = foto
+        if "medidas" in manifiesto:
+            lote.medidas = _medidas(manifiesto["medidas"])
         return lote
     finally:
         os.close(carpeta)
