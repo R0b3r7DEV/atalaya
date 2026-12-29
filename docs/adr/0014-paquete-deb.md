@@ -1,6 +1,6 @@
 # 0014. El paquete `.deb`: reproducible, con procedencia firmada y sin dejar rastro
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 El [ADR 0001](0001-base-del-proyecto.md) decidió que Atalaya se distribuye como paquete `.deb` firmado, nunca con
 `curl | sudo bash`. Hasta ahora se instalaba a mano en el laboratorio: código copiado, unidades en `/etc/systemd`,
