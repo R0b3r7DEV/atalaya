@@ -4,7 +4,7 @@
 atalaya \- vigilante de ataques para servidores Debian y Ubuntu
 .SH SINOPSIS
 .B atalaya
-.RB { version | config | comprobar | recoger | analizar | paises }
+.RB { version | config | comprobar | simular | recoger | analizar | paises }
 .RI [ opciones ]
 .SH DESCRIPCIÓN
 Atalaya lee los registros del servidor (SSH, fail2ban, nftables), hace una foto
@@ -19,9 +19,10 @@ El trabajo lo hacen solos los temporizadores de systemd
 y
 .BR atalaya\-paises.timer ).
 A mano solo hacen falta
-.B config
+.BR config ,
+.B comprobar
 y
-.BR comprobar .
+.BR simular .
 .SH ÓRDENES
 .TP
 .B version
@@ -35,6 +36,12 @@ enseña todos.
 Como root. Dice si Atalaya está bien instalada y si vigila de verdad, y la orden
 que arregla cada fallo. No cambia nada. Sale con 0 si todo está bien, 1 si hay
 avisos y 2 si algo está mal.
+.TP
+.B simular \fR[\fB\-\-horas\fR N]
+Como root. Qué haría Atalaya con lo de las últimas N horas (24 si no se dice;
+hasta 168): qué lee, qué reglas aplica y qué avisos dejaría para el envío. Usa
+el estado real del analizador, pero no cambia nada. Sale con 0 si ha ido bien, 1
+si algo no se ha podido leer y 2 si no se ha podido simular.
 .TP
 .B recoger \fR[\fB\-\-parte\fR registros|sistema|todo]
 Como root. Una pasada del recolector.

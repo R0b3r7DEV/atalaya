@@ -1,6 +1,6 @@
-"""La orden «atalaya»: version, config, recoger, analizar, paises y comprobar.
+"""La orden «atalaya»: version, config, recoger, analizar, paises, comprobar y simular.
 
-Las demás (enviar, simular) llegan con los hitos H2 y H4. Cada orden importa solo lo suyo: «recoger»
+La que falta (enviar) llega con el hito H4. Cada orden importa solo lo suyo: «recoger»
 corre como root y no puede tener cargado el cargador de módulos ni ningún módulo (R19).
 """
 
@@ -144,6 +144,34 @@ def orden_comprobar(carpeta: str, datos: str, salida=sys.stdout) -> int:
     return comprobacion.codigo(resultados)
 
 
+def orden_simular(carpeta: str, datos: str, horas: int, salida=sys.stdout) -> int:
+    """Qué vigilaría y qué avisos dejaría con lo de las últimas horas, sin cambiar nada. 0 bien, 1 con problemas, 2
+    si no se ha podido simular."""
+    from . import simulacion
+
+    if os.geteuid() != 0:
+        print("atalaya simular tiene que leer lo mismo que el recolector: lánzalo como root (sudo).", file=salida)
+        return 2
+    lineas, codigo = simulacion.simular(carpeta, datos, horas)
+    print(f"Atalaya {VERSION}: simulación.", file=salida)
+    for linea in lineas:
+        sangria = len(linea) - len(linea.lstrip(" "))
+        print(" " * sangria + limpiar(linea, 500), file=salida)  # R5: ya viene limpio, pero todo lo que sale pasa
+    return codigo
+
+
+def _horas(texto: str) -> int:
+    from .simulacion import MAXIMO_HORAS
+
+    try:
+        horas = int(texto)
+    except ValueError:
+        raise argparse.ArgumentTypeError("tiene que ser un número de horas") from None
+    if not 1 <= horas <= MAXIMO_HORAS:
+        raise argparse.ArgumentTypeError(f"entre 1 y {MAXIMO_HORAS} horas")
+    return horas
+
+
 def main(argumentos: "list[str] | None" = None) -> int:
     lector = argparse.ArgumentParser(prog="atalaya", description="Vigilante de ataques para Debian y Ubuntu.")
     ordenes = lector.add_subparsers(dest="orden", required=True)
@@ -165,6 +193,10 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden = ordenes.add_parser("comprobar", help="dice si está bien instalada y si vigila de verdad (como root)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
+    orden = ordenes.add_parser("simular", help="qué vigilaría y qué avisos dejaría, sin cambiar nada (como root)")
+    orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
+    orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
+    orden.add_argument("--horas", type=_horas, default=24, help="horas hacia atrás (por defecto, 24; hasta 168)")
     args = lector.parse_args(argumentos)
     if args.orden == "version":
         print(f"atalaya {VERSION}")
@@ -177,4 +209,6 @@ def main(argumentos: "list[str] | None" = None) -> int:
         return orden_paises(args.datos)
     if args.orden == "comprobar":
         return orden_comprobar(args.carpeta, args.datos)
+    if args.orden == "simular":
+        return orden_simular(args.carpeta, args.datos, args.horas)
     return orden_config(args.carpeta)

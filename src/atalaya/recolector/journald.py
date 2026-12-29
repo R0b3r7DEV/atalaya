@@ -88,6 +88,18 @@ def leer_nuevo(
     return Leido(datos, notas)
 
 
+def leer_desde(unidad: str, desde: int, maximo: int, journalctl: str = JOURNALCTL) -> Leido:
+    """Lo de la unidad desde «desde» (segundos desde 1970), sin cursor: no deja nada escrito (`atalaya simular`)."""
+    argumentos = [
+        journalctl, "--no-pager", "--quiet", "--output=json", f"--output-fields={CAMPOS}",
+        FILTRO_NUCLEO if unidad == NUCLEO else f"--unit={unidad}", f"--since=@{int(desde)}",
+    ]
+    datos, descartados, error = _ejecutar(argumentos, maximo)
+    if error:
+        return Leido(b"", [], error)
+    return Leido(datos, [f"descartados {descartados} bytes"] if descartados else [])
+
+
 def _ejecutar(argumentos: list, maximo: int) -> "tuple[bytes, int, str | None]":
     """Lanza journalctl y lee su salida con límite de bytes y de tiempo. Devuelve (datos, descartados, error)."""
     proceso = subprocess.Popen(  # noqa: S603 - ruta fija y argumentos en lista, sin intérprete de órdenes

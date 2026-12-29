@@ -1,0 +1,160 @@
+import json
+import os
+from datetime import timedelta
+
+from atalaya import simulacion as s
+from atalaya.analizador import estado as estados
+from atalaya.analizador import lotes
+from atalaya.nucleo.contratos import contiene_ip
+from atalaya.nucleo.ficheros import FicheroInseguro
+from atalaya.recolector import seguir
+from tests.ayuda import AHORA, ConCarpeta
+from tests.recolector.test_journald import ConJournalctl
+
+ENTRADA = "2026-12-28T11:58:01+01:00 h sshd-session[1]: Accepted password for lab from 203.0.113.7 port 1 ssh2\n"
+FALLO = "2026-12-28T11:59:20+01:00 h sshd-session[3]: Failed password for root from 198.51.100.9 port 3 ssh2\n"
+FOTO = b"foto 1\nusuario root 0 0 shell\n"
+MEDIDAS = {"carga": (0.1, 0.2, 0.3), "nucleos": 2, "discos": [{"punto": "/", "uso": 40}]}
+
+
+def arbol(carpeta: str) -> dict:
+    """Cada fichero con su tamaño y su fecha: para ver que no se ha escrito nada."""
+    salida = {}
+    for raiz, _, ficheros in os.walk(carpeta):
+        for nombre in ficheros:
+            info = os.lstat(os.path.join(raiz, nombre))
+            salida[os.path.join(raiz, nombre)] = (info.st_size, info.st_mtime_ns)
+    return salida
+
+
+class LeerFinal(ConCarpeta):
+    def test_las_ultimas_lineas_enteras_y_sin_enlaces(self):
+        ruta = self.escribir("log/a.log", "uno\ndos\ntres\ncua")
+        self.assertEqual(seguir.leer_final(ruta, 100), (b"uno\ndos\ntres\n", []))
+        self.assertEqual(seguir.leer_final(ruta, 9), (b"tres\n", ["cortado"]))  # «dos» quedaba a medias
+        os.symlink(ruta, os.path.join(self.carpeta, "log", "enlace.log"))
+        with self.assertRaises(FicheroInseguro):
+            seguir.leer_final(os.path.join(self.carpeta, "log", "enlace.log"), 100)
+
+
+class Leer(ConJournalctl):
+    def test_lee_sin_cursor_ni_posicion_y_no_escribe_nada(self):
+        log = self.escribir("log/auth.log", ENTRADA + FALLO)
+        self.escribir("conf/atalaya.conf", (
+            f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {log}\n"
+            "[entrada.kern]\ntipo = journald\nfuente = nftables\nunidad = kernel\n"
+        ))
+        self.registros(["atalaya: IN=eth0 SRC=198.51.100.9 DST=192.0.2.1 PROTO=TCP DPT=23"])
+        antes = arbol(self.carpeta)
+        leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl,
+                             lambda ignorar: FOTO, lambda: MEDIDAS, self.yo, self.carpeta, (self.carpeta,))
+        self.assertEqual([e[0] for e in leido.entradas], ["kern", "ssh"])  # por orden de nombre
+        self.assertEqual(lote.entradas["ssh"][1], (ENTRADA + FALLO).encode())
+        llamada = self.llamadas()[0]
+        self.assertIn(f"--since=@{int((AHORA - timedelta(hours=24)).timestamp())}", llamada)
+        self.assertNotIn("--cursor-file", llamada)
+        self.assertEqual((lote.foto, lote.medidas["carga"], leido.problemas), (FOTO, [0.1, 0.2, 0.3], []))
+        despues = arbol(self.carpeta)
+        despues.pop(os.path.join(self.bin, "llamadas.txt"))  # lo apunta el journalctl de mentira
+        self.assertEqual(despues, antes)
+
+    def test_lo_que_no_se_puede_leer_es_un_problema(self):
+        self.escribir("conf/atalaya.conf", (
+            f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.carpeta}/log/no.log\n"
+            "[foto]\nactiva = no\n[medidas]\nactiva = no\n"
+        ))
+        leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl, None, None,
+                             self.yo, self.carpeta, (self.carpeta,))
+        self.assertEqual(len(leido.problemas), 1)
+        self.assertEqual(lote.problemas, leido.problemas)  # el analizador avisa de ellos, como en una pasada
+        self.assertIsNone(lote.foto)
+
+
+class ComoAtalaya(ConCarpeta):
+    def setUp(self) -> None:
+        super().setUp()
+        self.datos = os.path.join(self.carpeta, "datos")
+        for nombre in ("analizador", "salida"):
+            os.makedirs(os.path.join(self.datos, nombre), mode=0o700)
+        self.escribir("conf/atalaya.conf",
+                      "[entrada.ssh]\ntipo = journald\nfuente = ssh_authlog\nunidad = ssh.service\n")
+
+    def simular(self, lineas: str, horas: int = 24, ahora=AHORA, foto=None) -> dict:
+        lote = lotes.Lote("simulacion", ahora, {"ssh": ("ssh_authlog", lineas.encode(), [])}, foto=foto)
+        datos = s.como_atalaya(os.path.join(self.carpeta, "conf"), self.datos, lote, horas, ahora, self.yo,
+                               self.carpeta)
+        self.assertFalse(contiene_ip(datos.decode()))  # R16: ni en la respuesta del hijo
+        respuesta = s.leer_respuesta(datos)
+        self.assertIsNotNone(respuesta)
+        return respuesta
+
+    def test_dice_que_avisaria_sin_guardar_ni_dejar_nada(self):
+        antes = arbol(self.datos)
+        respuesta = self.simular(ENTRADA + FALLO)
+        self.assertEqual(respuesta["eventos"], {"ssh": 2})
+        self.assertEqual([(clase, a.gravedad.value) for clase, a in respuesta["avisos"]], [("aviso", "critico")])
+        self.assertIn("ssh_entrada", [nombre for nombre, _ in respuesta["reglas"]])
+        self.assertEqual((respuesta["estado"], respuesta["foto"]), ("ausente", "no"))
+        self.assertEqual(arbol(self.datos), antes)  # ni estado ni mensajes
+
+    def test_con_el_estado_de_verdad_frena_lo_ya_mandado(self):
+        estado = json.loads(json.dumps(estados.VACIO))
+        estado["foto"] = FOTO.decode()
+        self.escribir("datos/analizador/estado.json", json.dumps(estado), 0o600)
+        primera = self.simular(ENTRADA, foto=FOTO + b"usuario intruso 0 0 shell\n")
+        self.assertEqual((primera["estado"], primera["foto"]), ("bien", "comparada"))
+        self.assertIn("sistema.", " ".join(a.tipo for _, a in primera["avisos"]))  # la foto ha cambiado
+        guardado = os.path.join(self.datos, "analizador", "estado.json")
+        with open(guardado, encoding="utf-8") as fichero:
+            self.assertEqual(json.load(fichero), estado)  # la copia no se guarda
+
+    def test_solo_las_ultimas_horas(self):
+        respuesta = self.simular(ENTRADA + FALLO, horas=1, ahora=AHORA + timedelta(hours=2))
+        self.assertEqual((respuesta["eventos"], respuesta["avisos"]), ({"ssh": 0}, []))
+
+    def test_configuracion_mala(self):
+        self.escribir("conf/atalaya.conf", "[entrada.ssh]\ntipo = journald\nfuente = no_existe\nunidad = a\n")
+        respuesta = self.simular("")
+        self.assertTrue(respuesta["config"])
+        lineas, codigo = s.informe(s.Leido(), respuesta, 24, self.datos)
+        self.assertEqual(codigo, 2)
+
+
+class LeerRespuesta(ComoAtalaya):
+    def test_lo_que_no_cuadra_no_vale(self):
+        buena = json.loads(s.como_atalaya(
+            os.path.join(self.carpeta, "conf"), self.datos,
+            lotes.Lote("simulacion", AHORA, {"ssh": ("ssh_authlog", ENTRADA.encode(), [])}), 24, AHORA, self.yo,
+            self.carpeta,
+        ))
+        self.assertIsNotNone(s.leer_respuesta(json.dumps(buena).encode()))
+        self.assertIsNone(s.leer_respuesta(None))
+        self.assertIsNone(s.leer_respuesta(b"no es json"))
+        for cambio in (
+            lambda r: r.pop("avisos"),
+            lambda r: r.update(otra=1),
+            lambda r: r.update(estado="raro"),
+            lambda r: r.update(frenados=-1),
+            lambda r: r.update(frenados=True),
+            lambda r: r["avisos"][0].update(clase="otra"),
+            lambda r: r["avisos"][0].update(gravedad="enorme"),
+            lambda r: r["avisos"][0].update(cuerpo="Desde 198.51.100.9"),  # una IP: el contrato la rechaza (R16)
+            lambda r: r["eventos"].update(ssh="mucho"),
+            lambda r: r.update(problemas=["x"] * (s.MAXIMO_TEXTOS + 1)),
+        ):
+            mala = json.loads(json.dumps(buena))
+            cambio(mala)
+            self.assertIsNone(s.leer_respuesta(json.dumps(mala).encode()))
+
+    def test_el_informe_sale_limpio(self):
+        respuesta = self.simular(ENTRADA)
+        respuesta["problemas"] = ["algo \x1b[2J raro"]
+        leido = s.Leido([("ssh", "journald", "unidad ssh.service\x1b[31m", "ssh_authlog", 120)])
+        lineas, codigo = s.informe(leido, respuesta, 24, self.datos)
+        texto = "\n".join(lineas)
+        self.assertEqual(codigo, 1)
+        self.assertNotIn("\x1b", texto)
+        self.assertIn("ssh: journald, unidad ssh.service [31m, fuente ssh_authlog: 120 bytes y 1 evento.", texto)
+        self.assertIn("[critico]", texto)
+        self.assertIn("no salen del servidor", texto)
+        self.assertEqual(s.informe(leido, None, 24, self.datos)[1], 2)  # el hijo no ha contestado bien

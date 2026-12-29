@@ -78,6 +78,26 @@ def leer_nuevo(ruta: str, previa: "Posicion | None", maximo: int) -> Leido:
         os.close(fd)
 
 
+def leer_final(ruta: str, maximo: int) -> "tuple[bytes, list[str]]":
+    """Las últimas líneas enteras de «ruta», como mucho «maximo» bytes, sin seguir nada (`atalaya simular`).
+
+    Se abre igual que en las pasadas (abrir_sin_enlaces). Si no cabe entero, la primera línea, a medias, se quita.
+    """
+    fd = abrir_sin_enlaces(ruta)
+    try:
+        tamano = os.fstat(fd).st_size
+        desde = max(0, tamano - maximo)
+        datos, _ = _leer(fd, desde, tamano - desde, hasta_el_final=False)
+    finally:
+        os.close(fd)
+    notas = []
+    if desde > 0:
+        corte = datos.find(b"\n")
+        datos = datos[corte + 1:] if corte >= 0 else b""
+        notas.append("cortado")
+    return datos, notas
+
+
 def _acabar_rotado(ruta: str, previa: Posicion, maximo: int, notas: list) -> bytes:
     """Lo que faltaba del fichero viejo, si sigue en <ruta>.1 y es el mismo (mismo inodo)."""
     try:

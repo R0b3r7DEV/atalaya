@@ -41,7 +41,11 @@ comprueba que lo ha construido la CI de este repositorio y no otra persona:
 gh attestation verify atalaya_0.0.1_all.deb --repo R0b3r7DEV/atalaya
 sudo apt install ./atalaya_0.0.1_all.deb
 sudo atalaya comprobar
+sudo atalaya simular
 ```
+
+`comprobar` dice si está bien instalada. `simular` dice qué haría con lo de las últimas 24 horas: qué lee, qué reglas
+aplica y qué avisos dejaría. Ninguna de las dos cambia nada.
 
 `sudo apt purge atalaya` lo quita todo y deja el servidor como estaba. Ver el [ADR 0014](docs/adr/0014-paquete-deb.md).
 

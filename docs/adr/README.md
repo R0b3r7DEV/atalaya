@@ -16,3 +16,4 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0012. Las unidades de systemd y el recolector partido en dos](0012-unidades-de-systemd.md)
 - [0013. `atalaya comprobar`: si está bien instalada y si vigila de verdad](0013-atalaya-comprobar.md)
 - [0014. El paquete `.deb`: reproducible, con procedencia firmada y sin dejar rastro](0014-paquete-deb.md)
+- [0015. `atalaya simular`: qué haría ahora, con el mismo código y sin tocar nada](0015-atalaya-simular.md)

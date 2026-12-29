@@ -1,5 +1,7 @@
 """Un journalctl de mentira para las pruebas del recolector: imita --cursor-file, --lines=1 y --since.
 
+Sin --cursor-file (como en `atalaya simular`) da todo y no deja ningún cursor.
+
 Lee los registros de «registros.txt», al lado de este fichero, una por línea: «número<TAB>JSON». El cursor es el
 número del último registro dado. Si existe «codigo», sale con ese código; si existe «lento», tarda.
 """
@@ -21,8 +23,8 @@ def main() -> int:
             return int(fichero.read())
     with open(os.path.join(AQUI, "registros.txt"), encoding="utf-8") as fichero:
         registros = [(int(n), j) for n, j in (linea.rstrip("\n").split("\t", 1) for linea in fichero if linea.strip())]
-    ruta_cursor = opciones["--cursor-file"]
-    if os.path.exists(ruta_cursor):
+    ruta_cursor = opciones.get("--cursor-file")
+    if ruta_cursor and os.path.exists(ruta_cursor):
         with open(ruta_cursor) as fichero:
             desde = int(fichero.read())
         salida = [r for r in registros if r[0] > desde]
@@ -32,7 +34,7 @@ def main() -> int:
         salida = registros
     for _, texto in salida:
         sys.stdout.write(texto + "\n")
-    if salida:
+    if salida and ruta_cursor:
         with open(ruta_cursor, "w") as fichero:
             fichero.write(str(salida[-1][0]))
     with open(os.path.join(AQUI, "llamadas.txt"), "a") as fichero:
