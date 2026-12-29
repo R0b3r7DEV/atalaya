@@ -98,6 +98,7 @@ def orden_analizar(carpeta: str, datos: str, salida=sys.stdout) -> int:
         print("No se puede analizar: " + limpiar(str(error), 400), file=salida)
         return 2
     parte = ", parte diario dejado" if resumen.parte else ""
+    parte += ", informe semanal dejado" if resumen.semanal else ""
     print(
         f"{resumen.lotes} lotes, {resumen.eventos} eventos, {resumen.avisos} avisos para el envío "
         f"({resumen.frenados} frenados){parte}.",

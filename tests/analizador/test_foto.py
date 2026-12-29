@@ -92,3 +92,21 @@ class Diferencias(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Parte(unittest.TestCase):
+    def test_juntar_y_la_atribucion_siempre_al_final(self):
+        from atalaya.analizador import estado, parte
+
+        a, b = estado.dia({"dias": {}}, "a"), estado.dia({"dias": {}}, "b")
+        a["ssh_fallos"], b["ssh_fallos"] = 2, 3
+        a["usuarios"], b["usuarios"] = {"root": 1}, {"root": 2, "lab": 1}
+        total = parte.juntar([a, b])
+        self.assertEqual((total["ssh_fallos"], total["usuarios"]), (5, {"root": 3, "lab": 1}))
+        dias = {f"2027-01-{d:02d}": a for d in range(4, 11)}
+        aviso = parte.crear_semanal(dias, list(dias), "servidor", None, 10)
+        self.assertLessEqual(len(aviso.cuerpo.splitlines()), 40)
+        largo = parte._cuerpo(total, None, 10, str, 720, [f"  línea {i}" for i in range(60)])
+        lineas = largo.splitlines()
+        self.assertEqual(len(lineas), 40)
+        self.assertEqual(lineas[-2:], ["(Cortado: hay más en el servidor.)", "Datos de país: DB-IP (db-ip.com), CC BY 4.0."])

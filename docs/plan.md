@@ -46,7 +46,7 @@ laboratorio de pruebas.
       se comprueba abriendo carpeta a carpeta sin seguir enlaces (ADR 0005), que no deja carrera.
 - [x] Analizador ([ADR 0007](adr/0007-analizador.md)): lotes, fuentes línea a línea, foto como eventos, regla
       `sistema_cambios`, freno por tipo (R7), estado sin IP, parte diario y latido (R23); probado en el laboratorio.
-      Falta el informe semanal.
+      Con informe semanal los lunes.
 - [x] País de cada IP ([ADR 0008](adr/0008-pais-de-cada-ip.md)): `atalaya paises` descarga DB-IP Lite una vez al mes y
       deja un índice que el analizador lee sin red; probado con la base real.
 - [ ] Fuentes: SSH (auth.log y journald, hechas), fail2ban, nftables, CPU y disco. Usuarios, sudo y puertos van en la

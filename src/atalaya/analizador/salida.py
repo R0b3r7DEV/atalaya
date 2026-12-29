@@ -37,7 +37,7 @@ def pendientes(salida_fd: int) -> int:
 def mensaje(aviso: Aviso, clase: str, momento: datetime, servidor: str) -> bytes:
     datos = {
         "version": VERSION,
-        "clase": clase,  # aviso o parte
+        "clase": clase,  # aviso, parte o semanal
         "tipo": aviso.tipo,
         "gravedad": aviso.gravedad.value,
         "titulo": aviso.titulo,

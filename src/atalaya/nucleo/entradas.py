@@ -20,6 +20,7 @@ GENERAL: Mapping[str, Opcion] = {
     "hora_parte": Opcion(Entero(0, 23), "8", "Hora a partir de la que se deja el parte del día anterior (ADR 0007)."),
     "avisos_por_tipo": Opcion(Entero(1, 100), "10", "Cupo diario de avisos URGENTE de cada tipo (R7)."),
     "repetir_tras": Opcion(Duracion(600, 86400), "1h", "El mismo aviso no se manda otra vez antes de este tiempo."),
+    "informe_semanal": Opcion(Booleano(), "sí", "Si es «sí», cada lunes se deja el informe de la semana anterior."),
 }
 
 FOTO: Mapping[str, Opcion] = {

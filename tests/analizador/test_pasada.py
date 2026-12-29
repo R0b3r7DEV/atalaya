@@ -288,3 +288,44 @@ class Paises(ConAnalizador):
         self.assertIn("Sin base de países en 1 revisiones", parte["cuerpo"])
         self.assertIn("DB-IP (db-ip.com), CC BY 4.0", parte["cuerpo"])
         self.assertIn("CC BY 4.0", parte["atribucion"])
+
+
+class Semanal(ConAnalizador):
+    """AHORA es el lunes 28-12-2026 (semana 2026-S53): la primera semana no se vigila entera."""
+
+    def linea(self, dia: str) -> str:
+        return f"{dia}T10:00:00+01:00 h sshd-session[3]: Failed password for root from 198.51.100.9 port 3 ssh2\n"
+
+    def semanales(self) -> list[dict]:
+        return [m for m in self.mensajes() if m["clase"] == "semanal"]
+
+    def test_el_de_la_primera_semana_completa_y_una_sola_vez(self):
+        self.analizar()
+        self.analizar(AHORA + timedelta(days=7, hours=-4))  # lunes 04-01 a las 8: la semana 53 fue a medias
+        self.assertEqual(self.semanales(), [])
+        for dia in range(4, 11):  # de lunes 04-01 a domingo 10-01
+            momento = AHORA.replace(year=2027, month=1, day=dia)
+            self.lote(self.linea(f"2027-01-{dia:02d}") * (dia - 3), momento=momento)
+            self.analizar(momento)
+        lunes = AHORA.replace(year=2027, month=1, day=11, hour=8)
+        self.assertTrue(self.analizar(lunes).semanal)
+        self.assertFalse(self.analizar(lunes + timedelta(hours=1)).semanal)
+        (informe,) = self.semanales()
+        self.assertEqual(informe["titulo"].split(" · ")[1], "2027-S01 (2027-01-04 a 2027-01-10)")
+        self.assertIn("SSH: 28 intentos fallidos (0 con cuentas que no existen) y 0 entradas.", informe["cuerpo"])
+        # El contrato Aviso quita los espacios del principio. El lunes tuvo dos revisiones (a las 8 y a las 12).
+        self.assertIn("\nlun 04/01: 1 intentos, 0 entradas, 0 avisos, 2 revisiones\n", informe["cuerpo"])
+        self.assertIn("\ndom 10/01: 7 intentos, 0 entradas, 0 avisos, 1 revisiones\n", informe["cuerpo"])
+        self.assertTrue(informe["cuerpo"].endswith("CC BY 4.0."))
+        self.assertEqual(informe["tipo"], "atalaya.semanal")
+        self.assertFalse(contiene_ip(json.dumps(informe)))
+
+    def test_antes_de_la_hora_otro_dia_o_desactivado_no_hay(self):
+        self.analizar()
+        lunes = AHORA.replace(year=2027, month=1, day=11, hour=7)
+        self.assertFalse(self.analizar(lunes).semanal)                      # antes de las 8
+        self.assertFalse(self.analizar(lunes + timedelta(days=1, hours=2)).semanal)  # martes
+        self.configurar("[entrada.ssh]\ntipo = journald\nfuente = ssh_authlog\nunidad = ssh.service\n"
+                        "[atalaya]\ninforme_semanal = no\n")
+        self.assertFalse(self.analizar(lunes + timedelta(days=7, hours=2)).semanal)
+        self.assertEqual(self.semanales(), [])
