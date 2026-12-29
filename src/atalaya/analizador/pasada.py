@@ -263,6 +263,11 @@ def _contar(estado: dict, evento: Evento, ahora: datetime) -> None:
         else:
             clave = usuario if usuario in dia["usuarios"] or len(dia["usuarios"]) < estados.MAXIMO_USUARIOS else "otros"
             estados.sumar(dia["usuarios"], clave)
+    elif evento.tipo == "fail2ban.baneo" and evento.datos.get("restaurado") == 0:  # los restaurados ya se contaron
+        jaula = str(evento.datos.get("jaula", "?"))
+        clave = jaula if jaula in dia["baneos"] or len(dia["baneos"]) < estados.MAXIMO_JAULAS else "otras"
+        estados.sumar(dia["baneos"], clave)
+        estados.sumar(dia["paises_baneos"], evento.pais)
     elif evento.tipo == "ssh.entrada" and len(dia["entradas"]) < estados.MAXIMO_ENTRADAS:
         dia["entradas"].append({
             "hora": evento.momento.astimezone(ahora.tzinfo).strftime("%H:%M"),

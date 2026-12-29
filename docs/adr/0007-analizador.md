@@ -66,10 +66,14 @@ interpretada, cuándo llegó, los avisos de la última hora y los lotes ya conta
 
 ```ini
 [atalaya]
-hora_parte = 8          ; hora a partir de la que se deja el parte del día anterior
-avisos_por_tipo = 10    ; cupo diario de avisos URGENTE de cada tipo
-repetir_tras = 1h       ; el mismo aviso no se repite antes
-informe_semanal = sí    ; cada lunes, el informe de la semana anterior
+; hora a partir de la que se deja el parte del día anterior
+hora_parte = 8
+; cupo diario de avisos URGENTE de cada tipo
+avisos_por_tipo = 10
+; el mismo aviso no se repite antes
+repetir_tras = 1h
+; cada lunes, el informe de la semana anterior
+informe_semanal = sí
 ```
 
 ### El informe semanal (ampliación del 2026-12-29)

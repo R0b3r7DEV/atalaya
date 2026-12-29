@@ -18,6 +18,7 @@ NOMBRES = {
     "sistema.fichero": "cambios en ficheros vigilados", "sistema.usuario": "cambios de usuarios",
     "sistema.grupo": "cambios en sudo, admin o wheel", "sistema.clave": "cambios en claves de SSH",
     "sistema.puerto": "cambios de puertos", "sistema.nftables": "cambios en nftables",
+    "fail2ban.baneo": "baneos de fail2ban", "fail2ban.estado": "arranques y paradas de fail2ban",
 }
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 PASADAS_DIA = 24 * 60 // 2  # el temporizador del analizador va cada 2 minutos
@@ -69,7 +70,14 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
         for codigo, n in dia["paises"].items():
             estados.sumar(nombres, nombre_pais(codigo), n)
         lineas.append("Países que más lo han intentado: " + _lista(nombres) + ".")
-    otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in ("ssh.entrada", "ssh.fallo")}
+    if dia["baneos"]:
+        lineas.append(f"fail2ban: {sum(dia['baneos'].values())} baneos nuevos (" + _lista(dia["baneos"]) + ").")
+        baneados: dict[str, int] = {}
+        for codigo, n in dia["paises_baneos"].items():
+            estados.sumar(baneados, nombre_pais(codigo), n)
+        lineas.append("  Países más baneados: " + _lista(baneados) + ".")
+    propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo")
+    otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in propios}
     if otros:
         lineas.append("Otros eventos: " + _lista(otros, 10) + ".")
     if por_dia:
@@ -141,7 +149,8 @@ def crear_semanal(dias: "dict[str, dict]", fechas: "list[str]", servidor: str, u
         nombre = DIAS_SEMANA[date.fromisoformat(fecha).weekday()]
         por_dia.append(
             f"  {nombre} {fecha[8:10]}/{fecha[5:7]}: {dia['ssh_fallos']} intentos, "
-            f"{dia['eventos'].get('ssh.entrada', 0)} entradas, {sum(dia['enviados'].values())} avisos, "
+            f"{sum(dia['baneos'].values())} baneos, {dia['eventos'].get('ssh.entrada', 0)} entradas, "
+            f"{sum(dia['enviados'].values())} avisos, "
             f"{dia['pasadas']} revisiones"
         )
     semana = semana_de(date.fromisoformat(fechas[0]))

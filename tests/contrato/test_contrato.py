@@ -25,6 +25,7 @@ MARCA = "zz_usuario_inexistente_zz"  # nombre de usuario que no existe; no puede
 def lineas_hostiles() -> list[str]:
     """Líneas de 4 KB pensadas para que una expresión regular tarde (R2) o para colar otra línea (R3)."""
     cabecera = "2026-12-28T12:00:00+01:00 h sshd[1]: "
+    f2b = "2026-12-29 10:00:00,000 fail2ban.actions        [1]: "
     trozos = [
         "a" * MAXIMO_LINEA,
         " " * MAXIMO_LINEA,
@@ -37,6 +38,11 @@ def lineas_hostiles() -> list[str]:
         "[" * MAXIMO_LINEA,  # json.loads: recursión
         '{"a":' * 800,
         '{"MESSAGE": "' + "Invalid user " + "x from " * 550 + '", "_COMM": "sshd", "_UID": "0"}',
+        f2b + "NOTICE " + " " * 4000,
+        f2b + "NOTICE  [" + "a" * 4000,
+        f2b + "NOTICE  [sshd] Ban " + "1." * 2000,
+        f2b.replace("actions ", "actions" + " " * 4000),
+        "2026-12-29 10:00:00,000 fail2ban.jail [1]: INFO    Jail '" + "'" * 4000,
     ]
     return [cortar_linea(t.encode("utf-8")) for t in trozos]
 

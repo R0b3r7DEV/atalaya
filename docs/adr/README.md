@@ -7,3 +7,7 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0003. Modelo de amenazas](0003-modelo-de-amenazas.md)
 - [0004. Arquitectura: núcleo, fuentes, reglas y salidas](0004-arquitectura.md)
 - [0005. El recolector y las rutas que no se escapan](0005-recolector.md)
+- [0006. La foto del sistema](0006-foto-del-sistema.md)
+- [0007. El analizador](0007-analizador.md)
+- [0008. El país de cada IP](0008-pais-de-cada-ip.md)
+- [0009. fail2ban: baneos en el parte y aviso si se para](0009-fail2ban.md)
