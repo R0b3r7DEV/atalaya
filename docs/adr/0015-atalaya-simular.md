@@ -1,6 +1,6 @@
 # 0015. `atalaya simular`: qué haría ahora, con el mismo código y sin tocar nada
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 R22 pide que el administrador pueda ver qué vigila Atalaya de verdad: «con la configuración real, qué fuentes lee, qué
 reglas aplica y a quién avisaría, sin tocar nada». `atalaya config` enseña la configuración, y `atalaya comprobar`
