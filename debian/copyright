@@ -1,0 +1,21 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: atalaya
+Upstream-Contact: https://github.com/R0b3r7DEV/atalaya/issues
+Source: https://github.com/R0b3r7DEV/atalaya
+
+Files: *
+Copyright: 2026 Ionut Robert Fireteanu
+License: GPL-3
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License version 3 as published by the Free
+ Software Foundation.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT ANY
+ WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+ PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public License version 3
+ can be found in "/usr/share/common-licenses/GPL-3".
+Comment:
+ The country database (DB-IP Lite, CC BY 4.0, db-ip.com) is not shipped: the
+ atalaya-paises service downloads it once a month.

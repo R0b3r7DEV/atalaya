@@ -1,0 +1,22 @@
+#!/bin/sh
+# Al purgar (apt purge), el sistema queda como estaba antes de instalar (ADR 0014): ni datos, ni configuración, ni
+# usuario. Al solo desinstalar (apt remove), se quedan, como manda Debian.
+set -e
+
+if [ "$1" = "purge" ]; then
+	# --one-file-system: si algo estuviera montado dentro, no se entra.
+	rm -rf --one-file-system /var/lib/atalaya /etc/atalaya
+	rm -f /var/lib/systemd/timers/stamp-atalaya-recoger.timer /var/lib/systemd/timers/stamp-atalaya-sistema.timer \
+		/var/lib/systemd/timers/stamp-atalaya-analizar.timer /var/lib/systemd/timers/stamp-atalaya-paises.timer
+	# Con algún proceso suyo todavía en marcha, userdel falla: el usuario se queda y se dice.
+	if getent passwd atalaya >/dev/null; then
+		userdel atalaya || echo "atalaya: no se ha podido borrar el usuario atalaya (¿algún proceso suyo?)" >&2
+	fi
+	if getent group atalaya >/dev/null; then
+		groupdel atalaya || echo "atalaya: no se ha podido borrar el grupo atalaya" >&2
+	fi
+fi
+
+#DEBHELPER#
+
+exit 0

@@ -46,7 +46,7 @@ DIAS = 7               # lo que mira del estado del analizador
 LOTE_VIEJO = 15 * 60   # un lote sin analizar más viejo que esto: el analizador no pasa
 PAISES_VIEJA = 62      # días: la base se baja cada mes
 PARTE_VIEJO = 2        # días sin parte diario
-DIAS_PARA_AVISAR = 2   # días con pasadas del analizador antes de avisar de una entrada que no da nada
+DIAS_PARA_AVISAR = 2   # días con pasadas del analizador antes de avisar de una entrada sin datos o sin eventos
 NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 PREFIJO = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
 FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -407,10 +407,11 @@ def lo_del_analizador(respuesta: "dict | None", hoy: date) -> "list[Resultado]":
         resultados.append(Resultado(NOTA, "El analizador no ha pasado todavía: no se sabe qué da cada entrada."))
     activos = respuesta["activos"]
     for nombre, (_dias, _lotes, bytes_, eventos) in sorted(respuesta["entradas"].items()):
-        if bytes_ == 0 and activos < DIAS_PARA_AVISAR:
+        if eventos == 0 and activos < DIAS_PARA_AVISAR:  # recién instalado: poco tiempo para saberlo
+            que = "nada" if bytes_ == 0 else f"{_veces(bytes_, 'byte')} y ningún evento"
             resultados.append(Resultado(NOTA, (
-                f"Entrada {nombre}: todavía no ha dado nada (el analizador lleva {_veces(activos, 'día')}; se avisa "
-                f"a partir de {DIAS_PARA_AVISAR})."
+                f"Entrada {nombre}: todavía {que} (el analizador lleva {_veces(activos, 'día')}; se avisa a partir "
+                f"de {DIAS_PARA_AVISAR})."
             )))
         elif bytes_ == 0:
             resultados.append(Resultado(AVISO, (

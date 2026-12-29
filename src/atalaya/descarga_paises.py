@@ -19,6 +19,7 @@ import re
 import ssl
 import struct
 import sys
+import time
 import urllib.error
 import urllib.request
 from array import array
@@ -28,6 +29,7 @@ from .nucleo import paises
 from .nucleo.ficheros import escribir_atomico
 
 DIRECCION = "https://download.db-ip.com/free/dbip-country-lite-{mes}.csv.gz"
+AL_DIA = 20 * 86400  # una base más nueva que esto no se baja otra vez (el temporizador también salta al arrancar)
 MAXIMO_DESCARGA = 100 * 1024 * 1024
 MAXIMO_DESCOMPRIMIDO = 1024 * 1024 * 1024
 MINIMO_RANGOS = 100_000
@@ -127,6 +129,16 @@ def meses(hoy: date) -> list[str]:
     """El mes de hoy y el anterior (la base del mes sale unos días después de empezar)."""
     anterior = hoy.replace(day=1) - timedelta(days=1)
     return [hoy.strftime("%Y-%m"), anterior.strftime("%Y-%m")]
+
+
+def al_dia(carpeta: str, ahora: "float | None" = None) -> bool:
+    """Si ya hay un índice que vale y tiene menos de 20 días: entonces no hace falta bajar otro."""
+    ahora = time.time() if ahora is None else ahora
+    try:
+        edad = ahora - os.stat(os.path.join(carpeta, paises.FICHERO), follow_symlinks=False).st_mtime
+    except OSError:
+        return False
+    return 0 <= edad < AL_DIA and paises.leer(carpeta) is not None
 
 
 def actualizar(carpeta: str, hoy: "date | None" = None, descargar=descargar) -> "tuple[str, int]":

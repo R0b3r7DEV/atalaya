@@ -1,0 +1,8 @@
+# Las carpetas de Atalaya (ADR 0005, 0007, 0008, 0014). systemd-tmpfiles las crea al instalar y, en cada arranque,
+# les vuelve a poner este dueño y estos permisos. «-»: nunca se borra nada por viejo.
+d /var/lib/atalaya             0755 root     root     -
+d /var/lib/atalaya/recogida    0700 root     root     -
+d /var/lib/atalaya/entrada     2770 root     atalaya  -
+d /var/lib/atalaya/analizador  0700 atalaya  atalaya  -
+d /var/lib/atalaya/salida      2770 atalaya  atalaya  -
+d /var/lib/atalaya/paises      0755 atalaya  atalaya  -

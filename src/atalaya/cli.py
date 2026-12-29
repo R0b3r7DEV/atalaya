@@ -114,6 +114,9 @@ def orden_paises(datos: str, salida=sys.stdout) -> int:
     from . import descarga_paises
 
     carpeta = os.path.join(datos, "paises")
+    if descarga_paises.al_dia(carpeta):
+        print("La base de países tiene menos de 20 días: no se baja otra vez.", file=salida)
+        return 0
     try:
         mes, rangos = descarga_paises.actualizar(carpeta)
     except (descarga_paises.BaseInvalida, OSError) as error:

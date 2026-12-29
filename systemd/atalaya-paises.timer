@@ -5,6 +5,9 @@ Documentation=https://github.com/R0b3r7DEV/atalaya
 [Timer]
 # DB-IP publica la base a principios de mes; si no ha salido, se usa la del anterior (ADR 0008).
 OnCalendar=*-*-03 04:00
+# Y poco después de arrancar el temporizador (al instalar y en cada arranque): sin esto, la primera base no llegaría
+# hasta el día 3 del mes siguiente. Si la que hay tiene menos de 20 días, atalaya paises no la baja otra vez.
+OnActiveSec=10min
 RandomizedDelaySec=6h
 Persistent=true
 

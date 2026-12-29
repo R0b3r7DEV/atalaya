@@ -15,10 +15,10 @@ apt-get install -qq -y --no-install-recommends python3 systemd >/dev/null
 echo "Sistema: $PRETTY_NAME · $(systemctl --version | head -n 1)"
 
 # Las unidades se copian donde las pondrá el paquete, para que «verify» encuentre los temporizadores con su servicio.
-install -m 0644 systemd/atalaya-* /etc/systemd/system/
+install -m 0644 systemd/atalaya-* /usr/lib/systemd/system/
 
 fallos=0
-for unidad in /etc/systemd/system/atalaya-*; do
+for unidad in /usr/lib/systemd/system/atalaya-*; do
   salida=$(systemd-analyze verify --man=no "$unidad" 2>&1 | grep -F "$unidad" || true)
   if [ -n "$salida" ]; then
     printf '%s\n' "$salida"
