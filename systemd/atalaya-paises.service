@@ -1,0 +1,51 @@
+# Atalaya: la base de países de DB-IP Lite (ADR 0008). Usuario atalaya, con red solo hacia fuera, y solo puede
+# escribir en su carpeta. El analizador no tiene red: la base le llega como un índice ya hecho.
+[Unit]
+Description=Atalaya: descargar la base de países (DB-IP Lite)
+Documentation=https://github.com/R0b3r7DEV/atalaya
+After=network-online.target
+Wants=network-online.target
+ConditionPathIsDirectory=/var/lib/atalaya/paises
+
+[Service]
+Type=oneshot
+User=atalaya
+Group=atalaya
+ExecStart=/usr/bin/python3 -I -m atalaya paises
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/var:ro
+BindPaths=/var/lib/atalaya/paises
+InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/ssh -/etc/ssl/private -/etc/atalaya -/boot -/srv -/opt -/mnt -/media
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+# Construir el índice de 711 000 rangos usa unos 75 MB (ADR 0008).
+MemoryMax=512M
+CPUQuota=50%
+TasksMax=8
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=10min

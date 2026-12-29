@@ -44,7 +44,7 @@ def orden_config(carpeta: str, salida=sys.stdout) -> int:
     return 0
 
 
-def orden_recoger(carpeta: str, datos: str, salida=sys.stdout) -> int:
+def orden_recoger(carpeta: str, datos: str, salida=sys.stdout, parte: str = "todo") -> int:
     """Una pasada del recolector. Devuelve 0 si ha ido bien, 1 si hubo problemas con alguna entrada y 2 si no pudo
     ni empezar (configuración o carpetas inseguras)."""
     import grp
@@ -59,7 +59,7 @@ def orden_recoger(carpeta: str, datos: str, salida=sys.stdout) -> int:
         print("No existe el grupo «atalaya» (lo crea el paquete).", file=salida)
         return 2
     try:
-        resumen = pasada.pasada(grupo, carpeta, datos)
+        resumen = pasada.pasada(grupo, carpeta, datos, parte=parte)
     except ErrorConfiguracion as error:
         print(f"La configuración de {carpeta} tiene {len(error.errores)} error(es):", file=salida)
         for linea in error.errores:
@@ -133,6 +133,10 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
     orden = ordenes.add_parser("recoger", help="una pasada del recolector (como root)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
+    orden.add_argument(
+        "--parte", choices=("todo", "registros", "sistema"), default="todo",
+        help="registros (las entradas), sistema (la foto y las medidas) o todo; cada unidad de systemd hace una",
+    )
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     orden = ordenes.add_parser("analizar", help="una pasada del analizador (como el usuario atalaya)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
@@ -144,7 +148,7 @@ def main(argumentos: "list[str] | None" = None) -> int:
         print(f"atalaya {VERSION}")
         return 0
     if args.orden == "recoger":
-        return orden_recoger(args.carpeta, args.datos)
+        return orden_recoger(args.carpeta, args.datos, parte=args.parte)
     if args.orden == "analizar":
         return orden_analizar(args.carpeta, args.datos)
     if args.orden == "paises":

@@ -1,0 +1,55 @@
+# Atalaya: el recolector de registros (ADR 0005, ADR 0012). Root, pero casi sin nada más.
+# Es la parte que abre las rutas de la configuración: capa 4 de R12, el núcleo hace que lo demás no exista.
+[Unit]
+Description=Atalaya: recoger los registros
+Documentation=https://github.com/R0b3r7DEV/atalaya
+ConditionPathIsDirectory=/var/lib/atalaya/recogida
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -m atalaya recoger --parte registros
+# Solo leer registros de otros dueños (nginx, www-data) y poner el grupo atalaya a los lotes.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN
+AmbientCapabilities=
+NoNewPrivileges=yes
+# Lo que ve: el sistema de solo lectura, sin /home, /root ni /run/user, y de /var solo los registros y sus dos
+# carpetas. Los secretos de /etc no existen para él.
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/var:ro
+BindReadOnlyPaths=/var/log
+# /var/lib/atalaya entera y no sus dos carpetas: cada BindPaths es un montaje aparte, y el lote se mueve de
+# recogida/ a entrada/ con rename, que no cruza montajes (EXDEV). Lo demás de dentro, tapado.
+BindPaths=/var/lib/atalaya
+InaccessiblePaths=-/var/lib/atalaya/analizador -/var/lib/atalaya/salida -/var/lib/atalaya/paises
+InaccessiblePaths=/etc/shadow /etc/gshadow -/etc/shadow- -/etc/gshadow- /etc/sudoers /etc/sudoers.d /etc/ssh -/etc/ssl/private -/boot -/srv -/opt -/mnt -/media
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @swap @reboot @raw-io @module @debug @obsolete @cpu-emulation @clock
+SystemCallErrorNumber=EPERM
+UMask=0077
+# R6: un registro enorme no puede tumbar el servidor.
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=16
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min

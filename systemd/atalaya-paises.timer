@@ -1,0 +1,12 @@
+[Unit]
+Description=Atalaya: descargar la base de países, una vez al mes
+Documentation=https://github.com/R0b3r7DEV/atalaya
+
+[Timer]
+# DB-IP publica la base a principios de mes; si no ha salido, se usa la del anterior (ADR 0008).
+OnCalendar=*-*-03 04:00
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

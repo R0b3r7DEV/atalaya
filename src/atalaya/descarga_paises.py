@@ -136,6 +136,8 @@ def actualizar(carpeta: str, hoy: "date | None" = None, descargar=descargar) -> 
         try:
             comprimido = descargar(DIRECCION.format(mes=mes))
         except (urllib.error.URLError, OSError, BaseInvalida, ValueError) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()  # lleva dentro la respuesta del servidor, con su conexión abierta
             errores.append(f"{mes}: {getattr(error, 'reason', error)}")
             continue
         indice = construir(comprimido, MAXIMO_DESCOMPRIMIDO, MINIMO_RANGOS)

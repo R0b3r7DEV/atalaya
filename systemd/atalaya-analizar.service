@@ -1,0 +1,55 @@
+# Atalaya: el analizador (ADR 0007, R13). Usuario atalaya, sin capacidades y sin red.
+[Unit]
+Description=Atalaya: analizar los lotes
+Documentation=https://github.com/R0b3r7DEV/atalaya
+ConditionPathIsDirectory=/var/lib/atalaya/analizador
+
+[Service]
+Type=oneshot
+User=atalaya
+Group=atalaya
+ExecStart=/usr/bin/python3 -I -m atalaya analizar
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+# De /var solo ve sus carpetas y la base de países; ni los registros (los recibe en los lotes) ni /home.
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/var:ro
+# /var/lib/atalaya entera: los avisos se mueven de analizador/ a salida/ con rename, que no cruza montajes
+# (EXDEV). La carpeta propia del recolector, tapada; la base de países, de solo lectura.
+BindPaths=/var/lib/atalaya
+InaccessiblePaths=-/var/lib/atalaya/recogida
+ReadOnlyPaths=-/var/lib/atalaya/paises
+InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/ssh -/etc/ssl/private -/boot -/srv -/opt -/mnt -/media
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+# AF_UNIX: para saber si un usuario existe (nss-systemd habla por un socket local).
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=8
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min

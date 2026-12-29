@@ -13,3 +13,4 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0009. fail2ban: baneos en el parte y aviso si se para](0009-fail2ban.md)
 - [0010. nftables: los paquetes que apunta el cortafuegos](0010-nftables.md)
 - [0011. CPU y disco: medidas del recolector y la regla `recursos`](0011-cpu-y-disco.md)
+- [0012. Las unidades de systemd y el recolector partido en dos](0012-unidades-de-systemd.md)

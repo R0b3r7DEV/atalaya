@@ -160,3 +160,36 @@ class ConMedidas(Pasada):
         self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.registro}\n"
                         "[medidas]\nactiva = no\n")
         self.assertIsNone(self.pasar_con(AHORA, lambda: {"carga": [0, 0, 0], "nucleos": 1, "discos": []}).lote)
+
+
+class Partes(Pasada):
+    def pasar_parte(self, parte, momento=AHORA):
+        medida = {"carga": [0.1, 0.2, 0.3], "nucleos": 2, "discos": []}
+        return pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
+            (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: b"foto\n",
+            hacer_medidas=lambda: medida, parte=parte,
+        )
+
+    def test_registros_y_sistema_por_separado_y_con_su_estado(self):
+        from datetime import timedelta
+
+        self.pasar_parte("registros")  # la primera vez, desde el final
+        self.añadir("nueva\n")
+        registros = self.pasar_parte("registros", AHORA + timedelta(minutes=1))
+        self.assertFalse(registros.foto or registros.medidas)
+        with open(os.path.join(self.compartida, registros.lote, "lote.json"), encoding="utf-8") as fichero:
+            self.assertEqual(list(json.load(fichero)["entradas"]), ["ssh"])
+        sistema = self.pasar_parte("sistema", AHORA + timedelta(minutes=1))
+        self.assertTrue(sistema.foto and sistema.medidas)
+        with open(os.path.join(self.compartida, sistema.lote, "lote.json"), encoding="utf-8") as fichero:
+            self.assertEqual(json.load(fichero)["entradas"], {})
+        recogida = os.path.join(self.datos, "recogida")
+        self.assertEqual(sorted(n for n in os.listdir(recogida) if n.startswith("estado")),
+                         ["estado-sistema.json", "estado.json"])
+        with open(os.path.join(recogida, "estado.json"), encoding="utf-8") as fichero:
+            self.assertNotIn("foto", json.load(fichero))  # la foto es del estado de «sistema»
+
+    def test_parte_desconocida(self):
+        with self.assertRaises(ValueError):
+            self.pasar_parte("otra")

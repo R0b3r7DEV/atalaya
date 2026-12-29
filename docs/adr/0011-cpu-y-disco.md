@@ -18,7 +18,7 @@ El recolector (`recolector/medidas.py`) mide y deja las medidas en el `lote.json
 ```
 
 - **La carga** sale de `/proc/loadavg` (medias de 1, 5 y 15 minutos) y los núcleos, de `os.cpu_count()`.
-- **Los discos** salen de `/proc/self/mounts`, y de cada uno se pide `os.statvfs`. El uso es como en `df`, redondeado
+- **Los discos** salen de `/proc/self/mountinfo`, y de cada uno se pide `os.statvfs`. El uso es como en `df`, redondeado
   hacia arriba, y también los inodos (btrfs no tiene un número fijo y va sin ellos).
 - **Solo sistemas de ficheros locales de una lista cerrada:** ext2/3/4, xfs, btrfs, f2fs, jfs, reiserfs, zfs y
   bcachefs. Nunca FUSE ni los de red (nfs, cifs, sshfs): el de un usuario, o un servidor de red caído, pueden dejar
@@ -37,8 +37,10 @@ activa = sí
 cada = 5m
 ```
 
-Mide el recolector y no el analizador porque el analizador correrá aislado por systemd, con carpetas tapadas
-(`ProtectHome`, `InaccessiblePaths`): desde dentro, `statvfs` daría el tamaño de lo que tapa, no el del disco.
+Mide el recolector y no el analizador porque el analizador corre aislado por systemd, con carpetas tapadas
+(`ProtectHome`, `InaccessiblePaths`): desde dentro, `statvfs` daría el tamaño de lo que tapa, no el del disco. La
+unidad que mide (`atalaya-sistema`) también está aislada, y por eso se lee `mountinfo` y no `mounts`
+([ADR 0012](0012-unidades-de-systemd.md)).
 
 ### El analizador las valida y las cuenta
 
