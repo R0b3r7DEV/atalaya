@@ -1,6 +1,6 @@
 # 0010. nftables: los paquetes que apunta el cortafuegos
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 La foto del sistema ya avisa cuando alguien cambia las reglas de nftables ([ADR 0006](0006-foto-del-sistema.md)). Lo
 que falta es saber qué llama a la puerta: cuántos paquetes rechaza el cortafuegos, a qué puertos y desde qué países.
