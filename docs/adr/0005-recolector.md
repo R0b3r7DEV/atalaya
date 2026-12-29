@@ -1,6 +1,6 @@
 # 0005. El recolector y las rutas que no se escapan
 
-Fecha: 2026-12-28 · Estado: propuesta
+Fecha: 2026-12-28 · Estado: aceptada
 
 El recolector es la única pieza que corre como root. Lee los registros, los copia tal cual en un lote para el
 analizador y no interpreta nada (R1). Este ADR fija cómo sigue los ficheros, cómo deja los lotes y cómo se asegura
