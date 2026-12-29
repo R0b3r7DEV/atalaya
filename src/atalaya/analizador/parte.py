@@ -1,13 +1,17 @@
-"""El parte diario (R7, R23, ADR 0007): qué ha pasado el día anterior y si Atalaya ha funcionado.
+"""El parte diario y el informe semanal (R7, R23, ADR 0007).
 
-Es también el latido: si un día no llega, el analizador no está funcionando. Sale del estado, que no tiene IPs, y
-pasa por el contrato Aviso como cualquier otro mensaje.
+El parte dice qué ha pasado el día anterior y si Atalaya ha funcionado; es también el latido: si un día no llega, el
+analizador no está funcionando. El informe semanal junta los siete días de la semana anterior y añade cómo fue cada
+uno, para ver de un vistazo si algo ha cambiado. Los dos salen del estado, que no tiene IPs, y pasan por el contrato
+Aviso como cualquier otro mensaje.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 
 from atalaya.nucleo import paises
 from atalaya.nucleo.contratos import Aviso, Gravedad
+
+from . import estado as estados
 
 NOMBRES = {
     "ssh.entrada": "entradas por SSH", "ssh.fallo": "intentos fallidos de SSH",
@@ -15,15 +19,32 @@ NOMBRES = {
     "sistema.grupo": "cambios en sudo, admin o wheel", "sistema.clave": "cambios en claves de SSH",
     "sistema.puerto": "cambios de puertos", "sistema.nftables": "cambios en nftables",
 }
+DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 PASADAS_DIA = 24 * 60 // 2  # el temporizador del analizador va cada 2 minutos
+MAXIMO_LINEAS = 40          # las del contrato Aviso
 
 
 def _lista(contador: dict, cuantos: int = 5) -> str:
     return ", ".join(f"{clave} ({n})" for clave, n in sorted(contador.items(), key=lambda x: (-x[1], x[0]))[:cuantos])
 
 
-def crear(dia: dict, fecha: str, servidor: str, ultima_foto: "datetime | None", cupo: int,
-          nombre_pais=paises.nombre) -> Aviso:
+def juntar(dias: "list[dict]") -> dict:
+    """Suma varios días del estado en uno (para el informe semanal)."""
+    total = estados.dia({"dias": {}}, "total")
+    for dia in dias:
+        for clave, valor in dia.items():
+            if isinstance(valor, int):
+                total[clave] += valor
+            elif isinstance(valor, dict):
+                for nombre, n in valor.items():
+                    estados.sumar(total[clave], nombre, n)
+            elif isinstance(valor, list):
+                total[clave].extend(valor)
+    return total
+
+
+def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, pasadas_esperadas: int,
+            por_dia: "list[str] | None" = None) -> str:
     lineas = []
     entradas = dia["entradas"]
     lineas.append(
@@ -32,26 +53,38 @@ def crear(dia: dict, fecha: str, servidor: str, ultima_foto: "datetime | None", 
     )
     if dia["usuarios"]:
         lineas.append("  Cuentas que existen más probadas: " + _lista(dia["usuarios"]) + ".")
-    for entrada in entradas[:8]:
-        desde = nombre_pais(entrada["pais"])
-        lineas.append(f"  {entrada['hora']} entra {entrada['usuario']} ({entrada['metodo']}) desde {desde}")
-    if len(entradas) > 8:
-        lineas.append(f"  Y {len(entradas) - 8} entradas más.")
+    if por_dia is None:  # en el parte diario, cada entrada; en el semanal no caben
+        for entrada in entradas[:8]:
+            desde = nombre_pais(entrada["pais"])
+            lineas.append(f"  {entrada['hora']} entra {entrada['usuario']} ({entrada['metodo']}) desde {desde}")
+        if len(entradas) > 8:
+            lineas.append(f"  Y {len(entradas) - 8} entradas más.")
+    elif entradas:
+        quien: dict[str, int] = {}
+        for entrada in entradas:
+            estados.sumar(quien, f"{entrada['usuario']} desde {nombre_pais(entrada['pais'])}")
+        lineas.append("  Quién ha entrado: " + _lista(quien) + ".")
     if dia["paises"]:
         nombres: dict[str, int] = {}
         for codigo, n in dia["paises"].items():
-            nombres[nombre_pais(codigo)] = nombres.get(nombre_pais(codigo), 0) + n
+            estados.sumar(nombres, nombre_pais(codigo), n)
         lineas.append("Países que más lo han intentado: " + _lista(nombres) + ".")
     otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in ("ssh.entrada", "ssh.fallo")}
     if otros:
         lineas.append("Otros eventos: " + _lista(otros, 10) + ".")
+    if por_dia:
+        lineas.append("")
+        lineas.append("Día a día:")
+        lineas.extend(por_dia)
     lineas.append("")
-    enviados = sum(dia["enviados"].values())
-    lineas.append(f"Avisos mandados: {enviados}.")
-    for aviso in dia["avisos"][:10]:
-        lineas.append(f"  {aviso['hora']} {aviso['titulo']}")
-    if len(dia["avisos"]) > 10:
-        lineas.append(f"  Y {len(dia['avisos']) - 10} más.")
+    lineas.append(f"Avisos mandados: {sum(dia['enviados'].values())}.")
+    if por_dia is None:
+        for aviso in dia["avisos"][:10]:
+            lineas.append(f"  {aviso['hora']} {aviso['titulo']}")
+        if len(dia["avisos"]) > 10:
+            lineas.append(f"  Y {len(dia['avisos']) - 10} más.")
+    elif dia["enviados"]:
+        lineas.append("  Por tipo: " + _lista(dia["enviados"], 10) + ".")
     if dia["repetidos"]:
         lineas.append(f"Avisos repetidos que no se volvieron a mandar: {dia['repetidos']}.")
     if dia["frenados"]:
@@ -65,7 +98,7 @@ def crear(dia: dict, fecha: str, servidor: str, ultima_foto: "datetime | None", 
         lineas.append(f"Problemas: {len(dia['problemas'])}.")
         lineas.extend(f"  - {problema}" for problema in dia["problemas"][:5])
     lineas.append("")
-    salud = "funcionando" if dia["pasadas"] >= PASADAS_DIA * 0.9 else "con huecos: revisa el servidor"
+    salud = "funcionando" if dia["pasadas"] >= pasadas_esperadas * 0.9 else "con huecos: revisa el servidor"
     lineas.append(f"Atalaya: {dia['pasadas']} revisiones ({salud}), {dia['lotes']} lotes del recolector.")
     if dia["descartes"]:
         lineas.append(f"  El recolector descartó registros por exceso {dia['descartes']} veces (¿una inundación?).")
@@ -74,11 +107,48 @@ def crear(dia: dict, fecha: str, servidor: str, ultima_foto: "datetime | None", 
     if dia["sin_paises"]:
         lineas.append(f"  Sin base de países en {dia['sin_paises']} revisiones: los países salen como desconocidos "
                       "(atalaya paises).")
+    # La atribución de DB-IP (CC BY 4.0, ADR 0008) va siempre, aunque haya que cortar lo de antes.
+    if len(lineas) > MAXIMO_LINEAS - 1:
+        lineas = lineas[: MAXIMO_LINEAS - 2] + ["(Cortado: hay más en el servidor.)"]
     lineas.append(paises.ATRIBUCION)
+    return "\n".join(lineas)
+
+
+def crear(dia: dict, fecha: str, servidor: str, ultima_foto: "datetime | None", cupo: int,
+          nombre_pais=paises.nombre) -> Aviso:
     return Aviso(
         tipo="atalaya.parte",
         gravedad=Gravedad.PARTE,
         titulo=f"Parte diario de {servidor} · {fecha}",
-        cuerpo="\n".join(lineas[:40]),
+        cuerpo=_cuerpo(dia, ultima_foto, cupo, nombre_pais, PASADAS_DIA),
         clave=f"atalaya.parte:{fecha}",
+    )
+
+
+def semana_de(dia: date) -> str:
+    """La semana ISO de un día, como «2026-S52»."""
+    anio, semana, _ = dia.isocalendar()
+    return f"{anio}-S{semana:02d}"
+
+
+def crear_semanal(dias: "dict[str, dict]", fechas: "list[str]", servidor: str, ultima_foto: "datetime | None",
+                  cupo: int, nombre_pais=paises.nombre) -> Aviso:
+    """El informe de los siete días de «fechas» (de lunes a domingo). Un día sin datos cuenta como vacío."""
+    vacio = estados.dia({"dias": {}}, "vacio")
+    lista = [dias.get(fecha, vacio) for fecha in fechas]
+    por_dia = []
+    for fecha, dia in zip(fechas, lista):
+        nombre = DIAS_SEMANA[date.fromisoformat(fecha).weekday()]
+        por_dia.append(
+            f"  {nombre} {fecha[8:10]}/{fecha[5:7]}: {dia['ssh_fallos']} intentos, "
+            f"{dia['eventos'].get('ssh.entrada', 0)} entradas, {sum(dia['enviados'].values())} avisos, "
+            f"{dia['pasadas']} revisiones"
+        )
+    semana = semana_de(date.fromisoformat(fechas[0]))
+    return Aviso(
+        tipo="atalaya.semanal",
+        gravedad=Gravedad.PARTE,
+        titulo=f"Informe semanal de {servidor} · {semana} ({fechas[0]} a {fechas[-1]})",
+        cuerpo=_cuerpo(juntar(lista), ultima_foto, cupo, nombre_pais, PASADAS_DIA * len(fechas), por_dia),
+        clave=f"atalaya.semanal:{semana}",
     )

@@ -31,6 +31,7 @@ VACIO = {
     "repetidos": {},          # clave de aviso -> veces que se ha repetido sin mandarse
     "procesados": [],         # lotes ya contados que quizá no se pudieron borrar
     "parte": "",              # fecha del último parte dejado
+    "semanal": "",            # semana ISO («2026-S52») del último informe semanal dejado
 }
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},

@@ -69,13 +69,21 @@ interpretada, cuándo llegó, los avisos de la última hora y los lotes ya conta
 hora_parte = 8          ; hora a partir de la que se deja el parte del día anterior
 avisos_por_tipo = 10    ; cupo diario de avisos URGENTE de cada tipo
 repetir_tras = 1h       ; el mismo aviso no se repite antes
+informe_semanal = sí    ; cada lunes, el informe de la semana anterior
 ```
+
+### El informe semanal (ampliación del 2026-12-29)
+
+Los lunes, a partir de `hora_parte`, el analizador deja el informe de la semana anterior, de lunes a domingo: los
+siete días sumados, una línea por día (intentos, entradas, avisos y revisiones) para ver de un vistazo qué día fue
+raro, y la salud de Atalaya en la semana. Sale una sola vez por semana (el estado guarda la última, «2026-S53»), con
+`clase` «semanal». Como con el parte, la primera semana no se vigila entera y no tiene informe. Si el cuerpo no cabe
+en las 40 líneas del contrato, se corta, pero la atribución de DB-IP (ADR 0008) va siempre al final.
 
 ### Lo que queda para después
 
-- **El país de cada IP** (DB-IP Lite, en local) llega con su propia PR: mientras tanto, `contexto.pais` da «ZZ».
-- **El informe semanal** y el estado propio de cada regla (para `ssh_fuerza_bruta`, que necesita contar en una
-  ventana de tiempo) llegan con las reglas que los usan.
+- **El estado propio de cada regla** (para `ssh_fuerza_bruta`, que necesita contar en una ventana de tiempo) llega
+  con las reglas que lo usan. El país de cada IP ya llegó con el [ADR 0008](0008-pais-de-cada-ip.md).
 
 ### Probado en el laboratorio (2026-12-29, lab-debian)
 

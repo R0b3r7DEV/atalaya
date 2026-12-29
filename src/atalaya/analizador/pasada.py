@@ -34,6 +34,7 @@ class Resumen:
     avisos: int = 0
     frenados: int = 0
     parte: bool = False
+    semanal: bool = False
     problemas: list = field(default_factory=list)
 
 
@@ -190,6 +191,7 @@ def _pasada(
         else:
             control.sin_sitio()
     resumen.parte = _parte(estado, general, ahora, servidor, propia_fd, salida_fd, contexto.nombre_pais)
+    resumen.semanal = _semanal(estado, general, ahora, servidor, propia_fd, salida_fd, contexto.nombre_pais)
     for problema in resumen.problemas:
         if len(hoy["problemas"]) < estados.MAXIMO_PROBLEMAS:
             hoy["problemas"].append(limpiar(problema, 200))
@@ -328,4 +330,33 @@ def _parte(estado: dict, general: dict, ahora: datetime, servidor: str, propia_f
     if not salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, "parte", ahora, servidor), ahora):
         return False  # el envío está lleno: se intenta en la siguiente pasada
     estado["parte"] = ayer
+    return True
+
+
+def _semanal(estado: dict, general: dict, ahora: datetime, servidor: str, propia_fd: int, salida_fd: int,
+             nombre_pais) -> bool:
+    """Los lunes, a partir de hora_parte, el informe de la semana anterior (de lunes a domingo), una sola vez.
+
+    La primera vez que corre el analizador apunta la semana en curso como hecha: esa semana no se vigila entera, así
+    que su informe daría números falsos. El primero llega el lunes de la semana siguiente a la primera completa.
+    """
+    if not estado["semanal"]:
+        estado["semanal"] = parte.semana_de(ahora.date())
+        return False
+    if not general["informe_semanal"] or ahora.weekday() != 0 or ahora.hour < general["hora_parte"]:
+        return False
+    lunes = ahora.date() - timedelta(days=7)
+    semana = parte.semana_de(lunes)
+    if estado["semanal"] >= semana:
+        return False
+    fechas = [(lunes + timedelta(days=i)).isoformat() for i in range(7)]
+    ultima = estado["ultima_foto"]
+    aviso = parte.crear_semanal(
+        estado["dias"], fechas, servidor,
+        datetime.fromtimestamp(ultima, ahora.tzinfo) if ultima is not None else None, general["avisos_por_tipo"],
+        nombre_pais,
+    )
+    if not salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, "semanal", ahora, servidor), ahora):
+        return False
+    estado["semanal"] = semana
     return True
