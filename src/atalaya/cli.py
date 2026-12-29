@@ -73,7 +73,8 @@ def orden_recoger(carpeta: str, datos: str, salida=sys.stdout) -> int:
         print(f"Hay {limite} lotes o más sin analizar: no se recoge hasta que bajen.", file=salida)
         return 1
     if resumen.lote:
-        print(f"Lote {resumen.lote}: {resumen.bytes} bytes.", file=salida)
+        con_foto = " y la foto del sistema" if resumen.foto else ""
+        print(f"Lote {resumen.lote}: {resumen.bytes} bytes de registros{con_foto}.", file=salida)
     for problema in resumen.problemas:
         print("  - " + limpiar(problema, 400), file=salida)
     return 1 if resumen.problemas else 0

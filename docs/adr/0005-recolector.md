@@ -89,8 +89,8 @@ El estado del recolector se guarda en su carpeta con `escribir_atomico`. Nunca l
 
 ### En los siguientes
 
-Las fotos del sistema (usuarios, claves, sudo, puertos, nftables) llegan en la siguiente PR. La capa 4 llega con las
-unidades de systemd (H2).
+La foto del sistema (usuarios, claves, sudo, puertos, nftables) tiene su propio [ADR 0006](0006-foto-del-sistema.md).
+La capa 4 llega con las unidades de systemd (H2).
 
 ### Probado en el laboratorio (2026-12-29, lab-ubuntu)
 

@@ -1,6 +1,7 @@
 """Qué se puede configurar: la sección general, las entradas y una sección por regla y por salida (ADR 0004).
 
   [atalaya]                 opciones generales
+  [foto]                    la foto del sistema que hace el recolector (ADR 0006)
   [entrada.<nombre>]        qué lee el recolector (tipo fichero o journald) y con qué fuente se interpreta
   [regla.<nombre>]          activa = sí/no y las opciones de esa regla
   [salida.<nombre>]         activa = sí/no y las opciones de esa salida
@@ -13,7 +14,7 @@ from typing import Mapping
 
 from . import entradas, modulos
 from .config import Booleano, Esquema, Opcion, SeccionInvalida
-from .entradas import GENERAL, NOMBRE
+from .entradas import FOTO, GENERAL, NOMBRE
 
 ACTIVA = {"activa": Opcion(Booleano(), "sí", "Si es «no», la regla o la salida no se usa.")}
 
@@ -49,4 +50,4 @@ def crear(carpeta_modulos: str = modulos.CARPETA_EXTERNOS, dueno: int = 0, hasta
             return _juntar(seccion, ACTIVA, buscar("salidas", nombre).opciones)
         return None
 
-    return Esquema({"atalaya": GENERAL}, variables)
+    return Esquema({"atalaya": GENERAL, "foto": FOTO}, variables)

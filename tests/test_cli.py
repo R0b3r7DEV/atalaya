@@ -31,6 +31,14 @@ class OrdenConfig(ConCarpeta):
         self.assertIn("10-cliente.conf:2", texto)
         self.assertIn("activa = sí    # por defecto", texto)
 
+    def test_la_seccion_de_la_foto(self):
+        self.escribir("conf.d/20-foto.conf", "[foto]\nignorar_tablas = f2b-*, crowdsec*\n")
+        codigo, texto = self.ejecutar()
+        self.assertEqual(codigo, 0)
+        self.assertIn("[foto]", texto)
+        self.assertIn("ignorar_tablas = f2b-*, crowdsec*    # ", texto)
+        self.assertIn("cada = ", texto)
+
     def test_con_errores_devuelve_2_y_los_limpia(self):
         self.escribir("atalaya.conf", "[atalaya]\nservidor = mal\x1b[2J\n")
         codigo, texto = self.ejecutar()
