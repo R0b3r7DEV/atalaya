@@ -1,4 +1,4 @@
-"""La orden «atalaya»: version, config, recoger, analizar y paises.
+"""La orden «atalaya»: version, config, recoger, analizar, paises y comprobar.
 
 Las demás (enviar, simular) llegan con los hitos H2 y H4. Cada orden importa solo lo suyo: «recoger»
 corre como root y no puede tener cargado el cargador de módulos ni ningún módulo (R19).
@@ -125,6 +125,22 @@ def orden_paises(datos: str, salida=sys.stdout) -> int:
     return 0
 
 
+def orden_comprobar(carpeta: str, datos: str, salida=sys.stdout) -> int:
+    """Dice si Atalaya está bien instalada y si vigila de verdad, sin cambiar nada. 0 bien, 1 avisos, 2 algo mal."""
+    from . import comprobacion
+
+    if os.geteuid() != 0:
+        print("atalaya comprobar tiene que ver lo mismo que el recolector: lánzalo como root (sudo).", file=salida)
+        return 2
+    resultados = comprobacion.comprobar(carpeta, datos)
+    print(f"Atalaya {VERSION}: comprobación (no cambia nada).", file=salida)
+    for resultado in resultados:
+        print(f"  {resultado.nivel:<5}  {limpiar(resultado.texto, 400)}", file=salida)
+    cuenta = {nivel: sum(1 for r in resultados if r.nivel == nivel) for nivel in ("bien", "aviso", "mal")}
+    print(f"{cuenta['bien']} bien, {cuenta['aviso']} avisos y {cuenta['mal']} mal.", file=salida)
+    return comprobacion.codigo(resultados)
+
+
 def main(argumentos: "list[str] | None" = None) -> int:
     lector = argparse.ArgumentParser(prog="atalaya", description="Vigilante de ataques para Debian y Ubuntu.")
     ordenes = lector.add_subparsers(dest="orden", required=True)
@@ -143,6 +159,9 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     orden = ordenes.add_parser("paises", help="descarga la base de países de DB-IP Lite (una vez al mes, con red)")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
+    orden = ordenes.add_parser("comprobar", help="dice si está bien instalada y si vigila de verdad (como root)")
+    orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
+    orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     args = lector.parse_args(argumentos)
     if args.orden == "version":
         print(f"atalaya {VERSION}")
@@ -153,4 +172,6 @@ def main(argumentos: "list[str] | None" = None) -> int:
         return orden_analizar(args.carpeta, args.datos)
     if args.orden == "paises":
         return orden_paises(args.datos)
+    if args.orden == "comprobar":
+        return orden_comprobar(args.carpeta, args.datos)
     return orden_config(args.carpeta)

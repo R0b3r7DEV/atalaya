@@ -1,0 +1,256 @@
+import grp
+import json
+import os
+import pwd
+import time
+import unittest
+from datetime import date
+
+from atalaya import comprobacion as c
+from atalaya.analizador import estado as estados
+from atalaya.nucleo import hijo
+from atalaya.recolector.ajustes import Entrada
+from tests.ayuda import ConCarpeta
+
+COMO_ROOT = unittest.skipUnless(os.geteuid() == 0, "hace falta root (en la CI, dentro del contenedor)")
+OTRO = 54321  # un uid que no es de nadie en el contenedor
+HOY = date(2026, 12, 29)
+YO = pwd.getpwuid(os.getuid()).pw_name
+MI_GRUPO = grp.getgrgid(os.getgid()).gr_name
+
+
+def niveles(resultados) -> list[str]:
+    return [r.nivel for r in resultados]
+
+
+class Hijo(unittest.TestCase):
+    def test_respuesta_demasiado_larga_lenta_o_con_error_no_vale(self):
+        self.assertIsNone(hijo.como(os.getuid(), os.getgid(), lambda: b"x" * 101, 5, 100))
+        inicio = time.monotonic()
+        self.assertIsNone(hijo.como(os.getuid(), os.getgid(), lambda: time.sleep(30) or b"", 0.5, 100))
+        self.assertLess(time.monotonic() - inicio, 5)
+        self.assertIsNone(hijo.como(os.getuid(), os.getgid(), lambda: 1 / 0, 5, 100))
+        self.assertEqual(hijo.como(os.getuid(), os.getgid(), lambda: b"hola", 5, 100), b"hola")
+
+    @COMO_ROOT
+    def test_el_hijo_de_verdad_deja_de_ser_root(self):
+        quien = lambda: json.dumps([os.getuid(), os.geteuid(), os.getgid(), os.getgroups()]).encode()  # noqa: E731
+        self.assertEqual(json.loads(hijo.como(OTRO, OTRO, quien, 5, 100)), [OTRO, OTRO, OTRO, []])
+
+
+class Carpetas(ConCarpeta):
+    def esperadas(self, modo_b=0o2770):
+        return (("", YO, MI_GRUPO, 0o755), ("a", YO, MI_GRUPO, 0o700), ("b", YO, MI_GRUPO, modo_b),
+                ("paises", YO, MI_GRUPO, 0o755))
+
+    def test_bien_de_mas_de_menos_enlace_y_falta(self):
+        os.makedirs(os.path.join(self.carpeta, "a"))
+        os.chmod(os.path.join(self.carpeta, "a"), 0o700)
+        os.symlink("/etc", os.path.join(self.carpeta, "b"))
+        resultados = c.carpetas(self.carpeta, self.esperadas())
+        self.assertEqual(niveles(resultados), ["bien", "bien", "mal", "aviso"])  # paises falta: solo aviso
+        os.unlink(os.path.join(self.carpeta, "b"))
+        os.makedirs(os.path.join(self.carpeta, "b"))
+        os.chmod(os.path.join(self.carpeta, "b"), 0o777)
+        os.chmod(os.path.join(self.carpeta, "a"), 0o750)
+        resultados = c.carpetas(self.carpeta, self.esperadas())
+        self.assertEqual(niveles(resultados)[1:3], ["mal", "mal"])  # más permisos de la cuenta
+        self.assertIn("chmod 0700", resultados[1].texto)
+        os.chmod(os.path.join(self.carpeta, "b"), 0o770)
+        self.assertEqual(niveles(c.carpetas(self.carpeta, self.esperadas()))[2], "aviso")  # le falta el setgid
+        os.rmdir(os.path.join(self.carpeta, "a"))
+        self.assertEqual(niveles(c.carpetas(self.carpeta, self.esperadas()))[1], "mal")
+
+    @COMO_ROOT
+    def test_otro_dueno_es_mal(self):
+        os.makedirs(os.path.join(self.carpeta, "a"))
+        os.chmod(os.path.join(self.carpeta, "a"), 0o700)
+        os.chown(os.path.join(self.carpeta, "a"), OTRO, OTRO)
+        self.assertEqual(niveles(c.carpetas(self.carpeta, self.esperadas()))[1], "mal")
+
+
+class Protecciones(ConCarpeta):
+    def test_activadas_o_no(self):
+        self.escribir("fs/protected_hardlinks", "1\n")
+        self.escribir("fs/protected_symlinks", "0\n")
+        resultados = c.protecciones(os.path.join(self.carpeta, "fs"))
+        self.assertEqual(niveles(resultados), ["bien", "aviso"])
+        self.assertIn("sysctl -w fs.protected_symlinks=1", resultados[1].texto)
+
+
+class Entradas(ConCarpeta):
+    def test_ficheros_como_los_abre_el_recolector(self):
+        bueno = self.escribir("log/bueno.log", "SECRETO de un registro\n")
+        os.symlink("/etc/passwd", os.path.join(self.carpeta, "log", "enlace.log"))
+        os.link(bueno, os.path.join(self.carpeta, "log", "duro.log"))
+        lista = [Entrada(n, "fichero", "fail2ban", os.path.join(self.carpeta, "log", f"{n}.log"))
+                 for n in ("bueno", "enlace", "falta")]
+        resultados = c.entradas(lista)
+        self.assertEqual(niveles(resultados), ["mal", "mal", "aviso"])  # bueno tiene dos nombres (enlace duro)
+        os.unlink(os.path.join(self.carpeta, "log", "duro.log"))
+        resultados = c.entradas(lista[:1])
+        self.assertEqual(niveles(resultados), ["bien"])
+        self.assertNotIn("SECRETO", resultados[0].texto)  # nunca enseña lo de dentro
+
+    def test_journald(self):
+        pedidos = []
+
+        def ejecutar(argumentos):
+            pedidos.append(argumentos[-1])
+            return {"--unit=ssh.service": b'{"_TRANSPORT":"syslog"}\n', "--unit=nada.service": b"",
+                    "_TRANSPORT=kernel": None}[argumentos[-1]]
+
+        lista = [Entrada("ssh", "journald", "ssh_journald", unidad="ssh.service"),
+                 Entrada("nada", "journald", "ssh_journald", unidad="nada.service"),
+                 Entrada("nf", "journald", "nftables", unidad="kernel")]
+        self.assertEqual(niveles(c.entradas(lista, ejecutar)), ["bien", "aviso", "mal"])
+        self.assertEqual(pedidos, ["--unit=ssh.service", "--unit=nada.service", "_TRANSPORT=kernel"])
+
+
+class Nftables(unittest.TestCase):
+    def test_la_regla_con_el_prefijo(self):
+        reglas = b'table inet filter {\n chain input {\n  log prefix "atalaya: " limit rate 10/second\n }\n}\n'
+        resultados = c.nftables({"nf": "atalaya:", "otra": "otro:"}, lambda a: reglas)
+        self.assertEqual(niveles(resultados), ["bien", "aviso"])
+        self.assertEqual(niveles(c.nftables({"nf": "atalaya:"}, lambda a: None)), ["mal"])
+        self.assertEqual(c.nftables({}, lambda a: None), [])  # sin entradas de nftables, ni se pregunta
+
+
+class Unidades(unittest.TestCase):
+    def test_temporizadores_y_ultima_pasada(self):
+        def ejecutar(argumentos):
+            unidad = argumentos[-1]
+            if unidad == "atalaya-analizar.timer":
+                return b"LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n"
+            if unidad == "atalaya-sistema.service":
+                return b"LoadState=loaded\nActiveState=failed\nResult=exit-code\n"
+            if unidad == "atalaya-paises.timer":
+                return b"LoadState=not-found\n"
+            if unidad.endswith(".timer"):
+                return b"LoadState=loaded\nUnitFileState=enabled\nActiveState=active\nResult=success\n"
+            return b"LoadState=loaded\nActiveState=inactive\nResult=success\nRaro=$(rm -rf /)\n"
+
+        resultados = c.unidades(ejecutar)
+        self.assertEqual(niveles(resultados), ["bien", "mal", "mal", "aviso"])
+        self.assertIn("systemctl enable --now atalaya-analizar.timer", resultados[2].texto)
+        self.assertIn("journalctl -u atalaya-sistema.service", resultados[1].texto)
+
+
+class Lotes(ConCarpeta):
+    def test_pendientes_y_viejos(self):
+        entrada = os.path.join(self.carpeta, "entrada")
+        os.makedirs(os.path.join(entrada, "lote-1"))
+        self.assertEqual(niveles(c.lotes(self.carpeta)), ["bien"])
+        viejo = time.time() - 3600
+        os.utime(os.path.join(entrada, "lote-1"), (viejo, viejo))
+        self.assertEqual(niveles(c.lotes(self.carpeta)), ["mal"])
+        for n in range(2, 31):
+            os.makedirs(os.path.join(entrada, f"lote-{n}"))
+        self.assertIn("ha parado", c.lotes(self.carpeta)[0].texto)
+
+
+class DeAtalaya(ConCarpeta):
+    def setUp(self) -> None:
+        super().setUp()
+        self.datos = os.path.join(self.carpeta, "datos")
+        os.makedirs(os.path.join(self.datos, "analizador"))
+        self.escribir("conf/atalaya.conf", (
+            "[entrada.ssh]\ntipo = journald\nfuente = ssh_journald\nunidad = ssh.service\n"
+            "[entrada.nf]\ntipo = journald\nfuente = nftables\nunidad = kernel\nprefijo = cortafuegos:\n"
+            "[entrada.f2b]\ntipo = fichero\nfuente = fail2ban\nruta = /var/log/fail2ban.log\n"
+            "[entrada.nueva]\ntipo = fichero\nfuente = fail2ban\nruta = /var/log/nueva.log\n"
+        ))
+
+    def preguntar(self) -> dict:
+        datos = c.de_atalaya(os.path.join(self.carpeta, "conf"), self.datos, HOY, self.yo, self.carpeta)
+        respuesta = c.leer_respuesta(datos)
+        self.assertIsNotNone(respuesta)
+        return respuesta
+
+    def test_sin_estado_ni_base_de_paises(self):
+        respuesta = self.preguntar()
+        self.assertEqual((respuesta["config"], respuesta["estado"], respuesta["paises"]), ([], "ausente", None))
+        self.assertEqual(respuesta["prefijos"], {"nf": "cortafuegos:"})
+
+    def test_lo_que_da_cada_entrada(self):
+        estado = dict(estados.VACIO, parte="2026-12-28")
+        # nf no aparece en ningún lote: el recolector no la mete si no trae nada.
+        dia = dict(estados.DIA, pasadas=700, entrada_lotes={"ssh": 5, "f2b": 5},
+                   entrada_bytes={"ssh": 900, "f2b": 300}, entrada_eventos={"ssh": 7, "f2b": 0})
+        ayer = dict(estados.DIA, pasadas=720)
+        viejo = dict(estados.DIA, pasadas=9, entrada_lotes={"nf": 9}, entrada_bytes={"nf": 9},
+                     entrada_eventos={"nf": 9})
+        estado["dias"] = {"2026-12-29": dia, "2026-12-28": ayer, "2026-12-01": viejo}  # el día 1, fuera de los 7
+        self.escribir("datos/analizador/estado.json", json.dumps(estado))
+        respuesta = self.preguntar()
+        self.assertEqual((respuesta["estado"], respuesta["activos"]), ("bien", 2))
+        self.assertEqual(respuesta["entradas"], {
+            "ssh": [1, 5, 900, 7], "nf": [0, 0, 0, 0], "f2b": [1, 5, 300, 0], "nueva": [0, 0, 0, 0],
+        })
+        textos = {r.texto.split(":")[0]: r.nivel for r in c.lo_del_analizador(respuesta, HOY)}
+        self.assertEqual(
+            (textos["Entrada ssh"], textos["Entrada nf"], textos["Entrada f2b"]), ("bien", "aviso", "aviso")
+        )
+        # Recién instalado (un solo día con pasadas): lo que no da nada es una nota, no un aviso.
+        respuesta["activos"] = 1
+        textos = {r.texto.split(":")[0]: r.nivel for r in c.lo_del_analizador(respuesta, HOY)}
+        self.assertEqual((textos["Entrada nf"], textos["Entrada f2b"]), ("nota", "aviso"))
+
+    def test_estado_roto_y_configuracion_mala(self):
+        self.escribir("datos/analizador/estado.json", "{roto")
+        self.escribir("conf/atalaya.conf", "[entrada.x]\ntipo = fichero\nfuente = fail2ban\nruta = /etc/shadow\n")
+        respuesta = self.preguntar()
+        self.assertEqual(respuesta["estado"], "roto")
+        self.assertTrue(respuesta["config"])
+        self.assertEqual(niveles(c.lo_del_analizador(respuesta, HOY))[0], "mal")
+
+
+class LeerRespuesta(unittest.TestCase):
+    BUENA = {"config": [], "prefijos": {"nf": "atalaya:"}, "estado": "bien", "entradas": {"ssh": [1, 2, 3, 4]},
+             "activos": 2, "parte": "2026-12-28", "paises": 3}
+
+    def test_buena_y_todas_las_que_no_valen(self):
+        self.assertEqual(c.leer_respuesta(json.dumps(self.BUENA).encode())["paises"], 3)
+        malas = [
+            None, b"", b"[]", b"{roto",
+            {**self.BUENA, "otra": 1},
+            {**self.BUENA, "prefijos": {"nf": 'x"; rm -rf /'}},
+            {**self.BUENA, "prefijos": {"Nf/..": "a"}},
+            {**self.BUENA, "estado": "perfecto"},
+            {**self.BUENA, "entradas": {"ssh": [1, 2, 3]}},
+            {**self.BUENA, "entradas": {"ssh": [1, 2, -3, 4]}},
+            {**self.BUENA, "entradas": {"ssh": [1, 2, True, 4]}},
+            {**self.BUENA, "parte": "ayer"},
+            {**self.BUENA, "paises": "3"},
+            {**self.BUENA, "activos": 8},
+            {**self.BUENA, "config": ["x"] * 21},
+        ]
+        for mala in malas:
+            with self.subTest(mala=mala):
+                datos = mala if mala is None or isinstance(mala, bytes) else json.dumps(mala).encode()
+                self.assertIsNone(c.leer_respuesta(datos))
+
+    def test_los_errores_de_la_configuracion_salen_limpios(self):
+        respuesta = c.leer_respuesta(json.dumps({**self.BUENA, "config": ["mal\x1b[31m rojo\notra"]}).encode())
+        self.assertNotIn("\x1b", respuesta["config"][0])
+        self.assertNotIn("\n", respuesta["config"][0])
+
+
+class LoDelAnalizador(unittest.TestCase):
+    def test_parte_viejo_y_base_de_paises(self):
+        respuesta = dict(LeerRespuesta.BUENA, parte="2026-12-20", paises=90, entradas={})
+        textos = [r.texto for r in c.lo_del_analizador(respuesta, HOY) if r.nivel == "aviso"]
+        self.assertEqual(len(textos), 2)
+        self.assertEqual(niveles(c.lo_del_analizador(None, HOY)), ["mal"])
+        sin_base = dict(LeerRespuesta.BUENA, paises=None, entradas={})
+        self.assertIn("systemctl start atalaya-paises.service", c.lo_del_analizador(sin_base, HOY)[-1].texto)
+
+    def test_codigo_de_salida(self):
+        r = c.Resultado
+        self.assertEqual(c.codigo([r("bien", ""), r("nota", "")]), 0)
+        self.assertEqual(c.codigo([r("bien", ""), r("aviso", "")]), 1)
+        self.assertEqual(c.codigo([r("aviso", ""), r("mal", "")]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

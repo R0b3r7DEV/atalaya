@@ -103,4 +103,4 @@ avisó del cambio en la tabla `inet filter` al poner la regla.
 - **Si rsyslog está instalado,** los mismos mensajes van también a `kern.log` y ocupan disco dos veces. El límite de
   ritmo lo acota.
 - **Sin la regla no hay datos:** la fuente no da eventos y el parte no dice nada de nftables. `atalaya comprobar`
-  (H2) avisará de una entrada que nunca da nada.
+  avisa si no hay ninguna regla con el prefijo, y de una entrada que no da nada ([ADR 0013](0013-atalaya-comprobar.md)).

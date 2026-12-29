@@ -110,4 +110,5 @@ ignorar_jaulas = recidive
 - **Si fail2ban muere sin escribir `Exiting Fail2ban`** (`kill -9`, falta de memoria), no hay línea y no hay aviso.
   Eso lo cubrirá la vigilancia de servicios de H2 (que systemd diga que una unidad ha fallado).
 - **Solo el formato de registro por defecto:** si un cliente cambia `logtarget` o el formato, la fuente no entiende
-  sus líneas y no da eventos. `atalaya comprobar` (H2) avisará de una entrada que nunca da nada.
+  sus líneas y no da eventos. `atalaya comprobar` avisa de una entrada que da datos y ningún evento
+  ([ADR 0013](0013-atalaya-comprobar.md)).

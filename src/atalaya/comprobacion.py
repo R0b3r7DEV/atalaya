@@ -1,0 +1,477 @@
+"""`atalaya comprobar`: dice si Atalaya está bien instalada y si vigila de verdad (ADR 0013). No cambia nada.
+
+Corre como root, porque tiene que ver lo mismo que el recolector, pero solo lee:
+
+- Como root: el usuario y las carpetas, fs.protected_hardlinks y fs.protected_symlinks, cada entrada de la
+  configuración (que el fichero se puede abrir como lo abre el recolector, o que journald tiene algo de la unidad),
+  la regla de nftables de las entradas de nftables, las unidades de systemd y los lotes sin analizar.
+- Como el usuario atalaya, en un proceso hijo (nucleo/hijo.py): la configuración entera, con los módulos, y lo que
+  es del analizador (su estado y la base de países). Así root no carga ningún módulo (R19) ni abre por nombre nada
+  de una carpeta en la que escribe otro usuario. Lo que contesta el hijo se valida entero.
+
+Nada de lo que enseña sale de un registro: solo nombres de la configuración, números y estados.
+"""
+
+import grp
+import json
+import os
+import pwd
+import re
+import stat
+import subprocess
+import time
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from .nucleo import hijo
+from .nucleo.config import ErrorConfiguracion
+from .nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, abrir_sin_enlaces
+from .nucleo.texto import limpiar
+
+BIEN, NOTA, AVISO, MAL = "bien", "nota", "aviso", "mal"
+USUARIO = "atalaya"
+CONFIG = "/etc/atalaya"
+DATOS = "/var/lib/atalaya"
+SYSCTL = "/proc/sys/fs"
+SYSTEMCTL = "/usr/bin/systemctl"
+JOURNALCTL = "/usr/bin/journalctl"
+NFT = "/usr/sbin/nft"
+ENTORNO = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "SYSTEMD_PAGER": "",
+           "SYSTEMD_COLORS": "0", "SYSTEMD_LOG_LEVEL": "warning"}
+TIEMPO = 30            # segundos por programa lanzado
+TIEMPO_HIJO = 120      # el hijo lee la base de países entera (unos segundos)
+MAXIMO_SALIDA = 64 * 1024 * 1024
+MAXIMO_RESPUESTA = 256 * 1024
+DIAS = 7               # lo que mira del estado del analizador
+LOTE_VIEJO = 15 * 60   # un lote sin analizar más viejo que esto: el analizador no pasa
+PAISES_VIEJA = 62      # días: la base se baja cada mes
+PARTE_VIEJO = 2        # días sin parte diario
+DIAS_PARA_AVISAR = 2   # días con pasadas del analizador antes de avisar de una entrada que no da nada
+NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
+PREFIJO = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
+FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
+VALOR_SYSTEMD = re.compile(r"[a-z-]{1,40}")
+PARTES = ("recoger", "sistema", "analizar", "paises")
+# (carpeta, dueño, grupo, modo): lo que crea el paquete (ADR 0005, 0007, 0008).
+CARPETAS = (
+    ("", "root", "root", 0o755),
+    ("recogida", "root", "root", 0o700),
+    ("entrada", "root", USUARIO, 0o2770),
+    ("analizador", USUARIO, USUARIO, 0o700),
+    ("salida", USUARIO, USUARIO, 0o2770),
+    ("paises", USUARIO, USUARIO, 0o755),
+)
+
+
+@dataclass(frozen=True)
+class Resultado:
+    nivel: str
+    texto: str
+
+
+# --- Como root ---------------------------------------------------------------------------------------------------
+
+
+def usuario() -> "list[Resultado]":
+    try:
+        cuenta = pwd.getpwnam(USUARIO)
+        grp.getgrnam(USUARIO)
+    except KeyError:
+        return [Resultado(MAL, f"No existe el usuario o el grupo «{USUARIO}» (los crea el paquete).")]
+    if cuenta.pw_uid == 0 or cuenta.pw_gid == 0:
+        return [Resultado(MAL, f"El usuario «{USUARIO}» no puede ser root ni del grupo root.")]
+    if os.path.basename(cuenta.pw_shell) not in ("nologin", "false"):
+        return [Resultado(AVISO, f"El usuario «{USUARIO}» tiene un shell ({limpiar(cuenta.pw_shell, 100)}); no lo "
+                                 f"necesita: usermod -s /usr/sbin/nologin {USUARIO}")]
+    return [Resultado(BIEN, f"Usuario y grupo «{USUARIO}», sin shell.")]
+
+
+def _id(nombre: str, de_grupo: bool) -> "int | None":
+    try:
+        return grp.getgrnam(nombre).gr_gid if de_grupo else pwd.getpwnam(nombre).pw_uid
+    except KeyError:
+        return None
+
+
+def carpetas(datos: str = DATOS, esperadas=CARPETAS) -> "list[Resultado]":
+    """Cada carpeta, con su dueño, su grupo y sus permisos. Más permisos de la cuenta, o otro dueño, es «mal»."""
+    resultados = []
+    for nombre, dueno, grupo, modo in esperadas:
+        ruta = os.path.join(datos, nombre) if nombre else datos
+        try:
+            info = os.lstat(ruta)
+        except FileNotFoundError:
+            nivel = AVISO if nombre == "paises" else MAL
+            resultados.append(Resultado(nivel, f"Falta la carpeta {ruta} (la crea el paquete)."))
+            continue
+        except OSError as error:
+            resultados.append(Resultado(MAL, f"No se puede ver {ruta}: {limpiar(error.strerror or '', 100)}."))
+            continue
+        tiene = stat.S_IMODE(info.st_mode)
+        if not stat.S_ISDIR(info.st_mode):
+            resultados.append(Resultado(MAL, f"{ruta} no es una carpeta (o es un enlace)."))
+        elif info.st_uid != _id(dueno, False) or info.st_gid != _id(grupo, True):
+            resultados.append(Resultado(MAL, f"{ruta} tiene que ser de {dueno}:{grupo}: chown {dueno}:{grupo} {ruta}"))
+        elif tiene & ~modo:
+            resultados.append(Resultado(MAL, f"{ruta} tiene más permisos de la cuenta ({tiene:04o}; debe ser "
+                                             f"{modo:04o}): chmod {modo:04o} {ruta}"))
+        elif tiene != modo:
+            texto = f"{ruta} tiene {tiene:04o} y debe ser {modo:04o}: chmod {modo:04o} {ruta}"
+            resultados.append(Resultado(AVISO, texto))
+        else:
+            resultados.append(Resultado(BIEN, f"{ruta}: {dueno}:{grupo} {modo:04o}."))
+    return resultados
+
+
+def protecciones(carpeta: str = SYSCTL) -> "list[Resultado]":
+    """fs.protected_hardlinks y fs.protected_symlinks: que un usuario no pueda crear enlaces a ficheros ajenos en
+    carpetas compartidas (capa 4 de R12, ADR 0005). El recolector ya rechaza los enlaces, pero es otra capa."""
+    resultados = []
+    for nombre in ("protected_hardlinks", "protected_symlinks"):
+        try:
+            with open(os.path.join(carpeta, nombre), encoding="ascii") as fichero:
+                valor = fichero.read(16).strip()
+        except (OSError, UnicodeDecodeError):
+            valor = "?"
+        if valor == "1":
+            resultados.append(Resultado(BIEN, f"fs.{nombre} = 1."))
+        else:
+            resultados.append(Resultado(AVISO, (
+                f"fs.{nombre} = {limpiar(valor, 10)}: un usuario puede crear enlaces a ficheros que no son suyos. "
+                f"Actívalo: sysctl -w fs.{nombre}=1, y en /etc/sysctl.d para que dure."
+            )))
+    return resultados
+
+
+def _ejecutar(argumentos: "list[str]") -> "bytes | None":
+    """Salida de un programa de ruta fija, sin intérprete de órdenes; None si no está, falla o tarda."""
+    if not os.path.isfile(argumentos[0]):
+        return None
+    try:
+        hecho = subprocess.run(  # noqa: S603 - ruta fija y argumentos en lista, sin intérprete de órdenes
+            argumentos, stdin=subprocess.DEVNULL, capture_output=True, env=ENTORNO, timeout=TIEMPO, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if hecho.returncode != 0 or len(hecho.stdout) > MAXIMO_SALIDA:
+        return None
+    return hecho.stdout
+
+
+def entradas(lista, ejecutar=_ejecutar) -> "list[Resultado]":
+    """Que cada entrada se pueda leer como la lee el recolector. Nunca enseña lo que tiene dentro."""
+    resultados = []
+    for entrada in lista:
+        if entrada.tipo == "fichero":
+            resultados.append(_fichero(entrada.nombre, entrada.ruta))
+            continue
+        filtro = "_TRANSPORT=kernel" if entrada.unidad == "kernel" else f"--unit={entrada.unidad}"
+        salida = ejecutar([JOURNALCTL, "--no-pager", "--quiet", "--lines=1", "--output=json",
+                           "--output-fields=_TRANSPORT", filtro])
+        if salida is None:
+            resultados.append(Resultado(MAL, f"Entrada {entrada.nombre}: no se puede leer journald."))
+        elif not salida.strip():
+            resultados.append(Resultado(AVISO, (
+                f"Entrada {entrada.nombre}: journald no tiene nada de {entrada.unidad}. ¿Es ese el nombre de la "
+                "unidad? (systemctl list-units)"
+            )))
+        else:
+            texto = f"Entrada {entrada.nombre}: journald tiene registros de {entrada.unidad}."
+            resultados.append(Resultado(BIEN, texto))
+    return resultados
+
+
+def _fichero(nombre: str, ruta: str) -> Resultado:
+    try:
+        fd = abrir_sin_enlaces(ruta)  # como el recolector: capas 2 y 3 de R12
+    except FileNotFoundError:
+        return Resultado(AVISO, f"Entrada {nombre}: {ruta} no existe (¿el programa escribe en otro sitio?).")
+    except FicheroInseguro as error:
+        return Resultado(MAL, f"Entrada {nombre}: el recolector no la leerá: {limpiar(str(error), 200)}")
+    except OSError as error:
+        return Resultado(MAL, f"Entrada {nombre}: no se puede abrir {ruta}: {limpiar(error.strerror or '', 100)}.")
+    try:
+        tamano = os.fstat(fd).st_size
+    finally:
+        os.close(fd)
+    return Resultado(BIEN, f"Entrada {nombre}: {ruta} se puede leer ({tamano} bytes).")
+
+
+def nftables(prefijos: "dict[str, str]", ejecutar=_ejecutar) -> "list[Resultado]":
+    """Que haya una regla con el «log prefix» de cada entrada de nftables; sin ella, no da nada (ADR 0010)."""
+    if not prefijos:
+        return []
+    salida = ejecutar([NFT, "-s", "list", "ruleset"])
+    if salida is None:
+        return [Resultado(MAL, "No se pueden leer las reglas de nftables (nft list ruleset).")]
+    reglas = salida.decode("utf-8", "replace")
+    resultados = []
+    for nombre, prefijo in sorted(prefijos.items()):
+        if f'log prefix "{prefijo}' in reglas:
+            texto = f"Entrada {nombre}: hay una regla de nftables con log prefix «{prefijo}»."
+            resultados.append(Resultado(BIEN, texto))
+        else:
+            resultados.append(Resultado(AVISO, (
+                f"Entrada {nombre}: ninguna regla de nftables tiene log prefix «{prefijo}», así que no dará nada. "
+                "Hay un ejemplo en el ADR 0010."
+            )))
+    return resultados
+
+
+def unidades(ejecutar=_ejecutar) -> "list[Resultado]":
+    """Que los temporizadores estén activos y que la última pasada de cada servicio fuera bien."""
+    if ejecutar is _ejecutar and not os.path.isfile(SYSTEMCTL):
+        return [Resultado(NOTA, "No hay systemd: Atalaya se lanza a mano.")]
+    resultados = []
+    for parte in PARTES:
+        temporizador = _propiedades(ejecutar, f"atalaya-{parte}.timer")
+        servicio = _propiedades(ejecutar, f"atalaya-{parte}.service")
+        nivel_fallo = AVISO if parte == "paises" else MAL  # sin la base de países se sigue vigilando
+        if temporizador is None or servicio is None:
+            resultados.append(Resultado(MAL, f"No se puede preguntar a systemd por atalaya-{parte}."))
+        elif temporizador.get("LoadState") != "loaded":
+            resultados.append(Resultado(AVISO, f"atalaya-{parte}.timer no está instalado (lo pone el paquete)."))
+        elif temporizador.get("UnitFileState") != "enabled" or temporizador.get("ActiveState") != "active":
+            resultados.append(Resultado(nivel_fallo, (
+                f"atalaya-{parte}.timer no está activo: systemctl enable --now atalaya-{parte}.timer"
+            )))
+        elif servicio.get("ActiveState") == "failed" or servicio.get("Result") not in ("success", None):
+            resultados.append(Resultado(nivel_fallo, (
+                f"La última pasada de atalaya-{parte} falló ({servicio.get('Result')}): "
+                f"journalctl -u atalaya-{parte}.service"
+            )))
+        else:
+            resultados.append(Resultado(BIEN, f"atalaya-{parte}: temporizador activo y la última pasada, bien."))
+    return resultados
+
+
+def _propiedades(ejecutar, unidad: str) -> "dict[str, str] | None":
+    salida = ejecutar([SYSTEMCTL, "show", "--property=LoadState,UnitFileState,ActiveState,Result", "--", unidad])
+    if salida is None:
+        return None
+    valores = {}
+    for linea in salida.decode("ascii", "replace").splitlines():
+        clave, _, valor = linea.partition("=")
+        if clave in ("LoadState", "UnitFileState", "ActiveState", "Result") and VALOR_SYSTEMD.fullmatch(valor):
+            valores[clave] = valor
+    return valores
+
+
+def lotes(datos: str = DATOS, ahora: "float | None" = None) -> "list[Resultado]":
+    """Cuántos lotes esperan al analizador y desde cuándo. Solo mira nombres y fechas: no abre ninguno."""
+    from .recolector.lote import MAXIMO_PENDIENTES
+
+    ahora = time.time() if ahora is None else ahora
+    try:
+        fd = abrir_carpeta_sin_enlaces(os.path.join(datos, "entrada"))
+    except (OSError, FicheroInseguro):
+        return []  # ya lo dice la comprobación de carpetas
+    try:
+        nombres = [n for n in os.listdir(fd) if n.startswith("lote-")]
+        viejo = 0.0
+        for nombre in nombres:
+            try:
+                viejo = max(viejo, ahora - os.stat(nombre, dir_fd=fd, follow_symlinks=False).st_mtime)
+            except OSError:
+                continue
+    finally:
+        os.close(fd)
+    if len(nombres) >= MAXIMO_PENDIENTES:
+        return [Resultado(MAL, f"Hay {len(nombres)} lotes sin analizar: el recolector ha parado hasta que bajen.")]
+    if viejo > LOTE_VIEJO:
+        return [Resultado(MAL, (
+            f"Hay lotes sin analizar desde hace {int(viejo // 60)} minutos: ¿pasa el analizador? "
+            "(journalctl -u atalaya-analizar.service)"
+        ))]
+    return [Resultado(BIEN, f"Lotes sin analizar: {len(nombres)}.")]
+
+
+# --- Como el usuario atalaya -------------------------------------------------------------------------------------
+
+
+def de_atalaya(carpeta: str, datos: str, hoy: date, dueno: int = 0, hasta: str = "/") -> bytes:
+    """En el hijo, ya como atalaya: la configuración entera y lo del analizador, en JSON.
+
+    dueno y hasta: de quién tienen que ser la configuración y sus carpetas (R11); otros valores, solo en las pruebas.
+    """
+    from .analizador import estado as estados
+    from .analizador import pasada
+    from .nucleo import config, esquema, modulos, paises
+
+    respuesta: dict = {"config": [], "prefijos": {}, "estado": "ausente", "entradas": {}, "activos": 0,
+                       "parte": "", "paises": None}
+    externos = modulos.CARPETA_EXTERNOS if carpeta == CONFIG else os.path.join(carpeta, "modulos")
+    try:
+        capas = config.leer_capas(config.ficheros_de(carpeta), dueno, hasta)
+        cfg = config.validar(capas, esquema.crear(externos, dueno, hasta))
+        pasada._cargar(cfg, externos, dueno, hasta)
+        configuradas = cfg.con_prefijo("entrada")
+        respuesta["prefijos"] = {
+            nombre: str(valores.get("prefijo", "atalaya:"))
+            for nombre, valores in configuradas.items() if valores["fuente"] == "nftables"
+        }
+    except ErrorConfiguracion as error:
+        respuesta["config"] = [limpiar(e, 300) for e in error.errores[:20]]
+        configuradas = {}
+    except Exception as error:  # noqa: BLE001 - un módulo que no carga también es un error de la configuración
+        respuesta["config"] = [limpiar(f"{type(error).__name__}: {error}", 300)]
+        configuradas = {}
+    try:
+        fd = abrir_carpeta_sin_enlaces(os.path.join(datos, "analizador"))
+    except (OSError, FicheroInseguro):
+        respuesta["estado"] = "error"
+    else:
+        try:
+            os.stat(estados.FICHERO, dir_fd=fd, follow_symlinks=False)
+            estado, problemas = estados.leer(fd)
+            respuesta["estado"] = "roto" if problemas else "bien"
+            desde = (hoy - timedelta(days=DIAS - 1)).isoformat()
+            dias = [d for fecha, d in estado["dias"].items() if fecha >= desde]
+            # El recolector no mete en el lote una entrada sin nada nuevo: que no aparezca un día en que el
+            # analizador sí pasó es que no dio nada.
+            respuesta["activos"] = sum(1 for d in dias if int(d["pasadas"]) > 0)
+            for nombre in configuradas:
+                cuentas = [sum(int(d[c].get(nombre, 0)) for d in dias)
+                           for c in ("entrada_lotes", "entrada_bytes", "entrada_eventos")]
+                con_lotes = sum(1 for d in dias if d["entrada_lotes"].get(nombre))
+                respuesta["entradas"][nombre] = [con_lotes, *cuentas]
+            respuesta["parte"] = estado["parte"] if FECHA.fullmatch(str(estado["parte"])) else ""
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, AttributeError):
+            respuesta["estado"] = "roto"
+        finally:
+            os.close(fd)
+    indice = os.path.join(datos, "paises", paises.FICHERO)
+    try:
+        edad = time.time() - os.stat(indice, follow_symlinks=False).st_mtime
+        respuesta["paises"] = -1 if paises.leer(os.path.dirname(indice)) is None else max(0, int(edad // 86400))
+    except OSError:
+        pass
+    return json.dumps(respuesta, ensure_ascii=True).encode("ascii")
+
+
+def leer_respuesta(datos: "bytes | None") -> "dict | None":
+    """Valida entera la respuesta del hijo; si algo no cuadra, no se cree nada."""
+    if datos is None:
+        return None
+    try:
+        crudo = json.loads(datos)
+        if not isinstance(crudo, dict) or set(crudo) != {"config", "prefijos", "estado", "entradas", "activos",
+                                                          "parte", "paises"}:
+            return None
+        errores, prefijos, entradas_ = crudo["config"], crudo["prefijos"], crudo["entradas"]
+        bien = (
+            isinstance(errores, list) and len(errores) <= 20 and all(isinstance(e, str) for e in errores)
+            and isinstance(prefijos, dict) and len(prefijos) <= 100
+            and all(NOMBRE.fullmatch(str(k)) and isinstance(v, str) and PREFIJO.fullmatch(v)
+                    for k, v in prefijos.items())
+            and crudo["estado"] in ("ausente", "bien", "roto", "error")
+            and isinstance(entradas_, dict) and len(entradas_) <= 100
+            and all(
+                NOMBRE.fullmatch(str(k)) and isinstance(v, list) and len(v) == 4
+                and all(type(n) is int and 0 <= n < 2**62 for n in v)
+                for k, v in entradas_.items()
+            )
+            and type(crudo["activos"]) is int and 0 <= crudo["activos"] <= DIAS
+            and isinstance(crudo["parte"], str) and (crudo["parte"] == "" or FECHA.fullmatch(crudo["parte"]))
+            and (crudo["paises"] is None or (type(crudo["paises"]) is int and -1 <= crudo["paises"] < 100_000))
+        )
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not bien:
+        return None
+    crudo["config"] = [limpiar(e, 300) for e in errores]
+    return crudo
+
+
+def _veces(n: int, palabra: str) -> str:
+    return f"{n} {palabra}" if n == 1 else f"{n} {palabra}s"
+
+
+def lo_del_analizador(respuesta: "dict | None", hoy: date) -> "list[Resultado]":
+    if respuesta is None:
+        return [Resultado(MAL, f"No se ha podido comprobar lo del usuario {USUARIO} (configuración y analizador).")]
+    resultados = []
+    if respuesta["config"]:
+        resultados.append(Resultado(MAL, f"La configuración tiene {len(respuesta['config'])} error(es):"))
+        resultados.extend(Resultado(MAL, "  " + e) for e in respuesta["config"])
+    else:
+        resultados.append(Resultado(BIEN, "La configuración vale, con sus módulos (atalaya config la enseña)."))
+    estado = respuesta["estado"]
+    if estado == "error":
+        resultados.append(Resultado(MAL, "No se puede abrir la carpeta del analizador."))
+    elif estado == "roto":
+        resultados.append(Resultado(AVISO, "El estado del analizador está roto: la siguiente pasada empieza de cero."))
+    elif estado == "ausente":
+        resultados.append(Resultado(NOTA, "El analizador no ha pasado todavía: no se sabe qué da cada entrada."))
+    activos = respuesta["activos"]
+    for nombre, (_dias, _lotes, bytes_, eventos) in sorted(respuesta["entradas"].items()):
+        if bytes_ == 0 and activos < DIAS_PARA_AVISAR:
+            resultados.append(Resultado(NOTA, (
+                f"Entrada {nombre}: todavía no ha dado nada (el analizador lleva {_veces(activos, 'día')}; se avisa "
+                f"a partir de {DIAS_PARA_AVISAR})."
+            )))
+        elif bytes_ == 0:
+            resultados.append(Resultado(AVISO, (
+                f"Entrada {nombre}: no ha dado nada en {_veces(activos, 'día')}. ¿Escribe ahí el programa? Si es de "
+                "nftables, ¿está la regla?"
+            )))
+        elif eventos == 0:
+            resultados.append(Resultado(AVISO, (
+                f"Entrada {nombre}: {_veces(bytes_, 'byte')} en {_veces(activos, 'día')} y ningún evento. ¿Tiene el "
+                "formato que espera su fuente? (un formato de registro cambiado, por ejemplo)"
+            )))
+        else:
+            resultados.append(Resultado(BIEN, (
+                f"Entrada {nombre}: {_veces(eventos, 'evento')} en {_veces(activos, 'día')}."
+            )))
+    if respuesta["parte"]:
+        retraso = (hoy - date.fromisoformat(respuesta["parte"])).days
+        if retraso > PARTE_VIEJO:
+            resultados.append(Resultado(AVISO, f"El último parte diario es del {respuesta['parte']}."))
+    paises_ = respuesta["paises"]
+    if paises_ is None:
+        resultados.append(Resultado(AVISO, (
+            "No hay base de países: los avisos dirán «país desconocido». systemctl start atalaya-paises.service"
+        )))
+    elif paises_ == -1:
+        resultados.append(Resultado(AVISO, "La base de países no vale: systemctl start atalaya-paises.service"))
+    elif paises_ > PAISES_VIEJA:
+        resultados.append(Resultado(AVISO, f"La base de países tiene {paises_} días; se baja cada mes."))
+    else:
+        resultados.append(Resultado(BIEN, f"Base de países de hace {paises_} días."))
+    return resultados
+
+
+# --- Todo junto --------------------------------------------------------------------------------------------------
+
+
+def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = None) -> "list[Resultado]":
+    from .recolector import ajustes
+
+    hoy = hoy or date.today()
+    resultados = usuario() + carpetas(datos) + protecciones()
+    try:
+        lista = ajustes.leer(carpeta)
+    except (ErrorConfiguracion, OSError, FicheroInseguro):
+        lista = []  # los errores, con todo detalle, salen de la comprobación como atalaya
+    resultados += entradas(lista)
+    try:
+        cuenta = pwd.getpwnam(USUARIO)
+    except KeyError:
+        respuesta = None
+    else:
+        respuesta = leer_respuesta(hijo.como(
+            cuenta.pw_uid, cuenta.pw_gid, lambda: de_atalaya(carpeta, datos, hoy), TIEMPO_HIJO, MAXIMO_RESPUESTA,
+        ))
+    resultados += lo_del_analizador(respuesta, hoy)
+    resultados += nftables(respuesta["prefijos"] if respuesta else {})
+    resultados += unidades() + lotes(datos)
+    return resultados
+
+
+def codigo(resultados: "list[Resultado]") -> int:
+    """2 si algo está mal, 1 si hay avisos y 0 si todo está bien (las notas no cuentan)."""
+    niveles = {r.nivel for r in resultados}
+    return 2 if MAL in niveles else 1 if AVISO in niveles else 0
