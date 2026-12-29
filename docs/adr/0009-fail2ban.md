@@ -1,6 +1,6 @@
 # 0009. fail2ban: baneos en el parte y aviso si se para
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 Muchos servidores llevan fail2ban, que banea las IPs que prueban contraseñas. Atalaya no lo sustituye: lo vigila. Le
 interesan dos cosas: cuánto banea (para el parte) y si alguien lo para (para avisar). Parar fail2ban, o solo su
