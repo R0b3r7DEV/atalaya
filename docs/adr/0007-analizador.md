@@ -1,6 +1,6 @@
 # 0007. El analizador
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 El analizador es la pieza que lee lo que deja el recolector, lo interpreta con las fuentes, decide con las reglas
 qué merece un aviso y deja los avisos y el parte diario para el envío. Corre como el usuario `atalaya`, sin red y
