@@ -2,6 +2,11 @@
 
 La posición de cada fichero solo se guarda después de mover el lote a la carpeta compartida. Si algo falla antes,
 la siguiente pasada vuelve a leer lo mismo: no se pierde nada.
+
+Se hace en dos partes, cada una en su unidad de systemd y con su propio estado (ADR 0012): «registros» sigue las
+entradas de la configuración, y «sistema» hace la foto y las medidas, con rutas fijas del código. Así la parte que
+abre rutas de la configuración (R12) corre sin ver /home, /root ni /etc/shadow. «todo» hace las dos, para probar a
+mano.
 """
 
 import hashlib
@@ -24,6 +29,7 @@ MAXIMO_ENTRADA = 20 * 1024 * 1024  # R6
 MAXIMO_LOTE = 64 * 1024 * 1024
 MAXIMO_ESTADO = 1024 * 1024
 ESTADO = "estado.json"
+PARTES = {"todo": ESTADO, "registros": ESTADO, "sistema": "estado-sistema.json"}  # parte -> su fichero de estado
 
 
 @dataclass
@@ -56,11 +62,13 @@ def _foto_valida(valor: object) -> bool:
     )
 
 
-def _leer_estado(recogida_fd: int) -> "tuple[dict[str, dict], dict | None, int | None, list[str]]":
+def _leer_estado(
+    recogida_fd: int, fichero: str = ESTADO
+) -> "tuple[dict[str, dict], dict | None, int | None, list[str]]":
     """El estado de la pasada anterior: por entrada, la última foto mandada y cuándo se midió por última vez. Si está
     roto, se empieza de cero."""
     try:
-        fd = os.open(ESTADO, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=recogida_fd)
+        fd = os.open(fichero, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=recogida_fd)
     except FileNotFoundError:
         return {}, None, None, []
     try:
@@ -88,13 +96,13 @@ def _leer_estado(recogida_fd: int) -> "tuple[dict[str, dict], dict | None, int |
 
 
 def _guardar_estado(recogida: str, estado: "dict[str, dict]", ultima: "dict | None" = None,
-                    medido: "int | None" = None) -> None:
+                    medido: "int | None" = None, fichero: str = ESTADO) -> None:
     datos: dict = {"version": 1, "entradas": dict(sorted(estado.items()))}
     if ultima is not None:
         datos["foto"] = ultima
     if medido is not None:
         datos["medidas"] = medido
-    escribir_atomico(os.path.join(recogida, ESTADO), (json.dumps(datos, indent=1) + "\n").encode("utf-8"), 0o600)
+    escribir_atomico(os.path.join(recogida, fichero), (json.dumps(datos, indent=1) + "\n").encode("utf-8"), 0o600)
 
 
 def pasada(
@@ -108,14 +116,22 @@ def pasada(
     journalctl: str = journald.JOURNALCTL,
     hacer_foto=foto.hacer,
     hacer_medidas=medidas.hacer,
+    parte: str = "todo",
 ) -> Resumen:
-    """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras."""
+    """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras.
+
+    parte: «registros» (solo las entradas), «sistema» (solo la foto y las medidas) o «todo».
+    """
+    if parte not in PARTES:
+        raise ValueError(f"parte desconocida: {parte!r}")
     momento = momento or datetime.now(timezone.utc).astimezone()
     leidos = ajustes.leer_todo(carpeta_config, dueno, hasta, permitidas)
     if not leidos.foto.activa:
         hacer_foto = None
-    if not leidos.medidas.activa:
+    if not leidos.medidas.activa or parte == "registros":
         hacer_medidas = None
+    if parte == "registros":
+        hacer_foto = None
     recogida = os.path.join(datos, "recogida")
     comprobar_carpetas(recogida, dueno, hasta)  # la carpeta propia: de root y nadie más escribe (R10)
     recogida_fd = abrir_carpeta_sin_enlaces(recogida)
@@ -123,7 +139,7 @@ def pasada(
         compartida_fd = lote.comprobar_compartida(os.path.join(datos, "entrada"), dueno, grupo)
         try:
             return _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
-                           hacer_medidas)
+                           hacer_medidas, parte)
         finally:
             os.close(compartida_fd)
     finally:
@@ -131,13 +147,14 @@ def pasada(
 
 
 def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
-            hacer_medidas=None) -> Resumen:
+            hacer_medidas=None, parte="todo") -> Resumen:
     resumen = Resumen()
     if lote.pendientes(compartida_fd) >= lote.MAXIMO_PENDIENTES:
         resumen.atrasado = True  # no se avanza: los registros esperan en su sitio (ADR 0005)
         return resumen
-    anterior, ultima, medido, resumen.problemas = _leer_estado(recogida_fd)
-    lista = leidos.entradas
+    fichero = PARTES[parte]
+    anterior, ultima, medido, resumen.problemas = _leer_estado(recogida_fd, fichero)
+    lista = [] if parte == "sistema" else leidos.entradas
     nuevo: dict[str, dict] = {}
     cursores = []  # cursores de journald que se hacen buenos después del lote
     partes = []
@@ -172,7 +189,7 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
     # Después del lote: si algo falla antes, se vuelve a leer lo mismo.
     for nuevo_cursor, cursor in cursores:
         os.replace(nuevo_cursor, cursor)
-    _guardar_estado(recogida, nuevo, ultima, medido)
+    _guardar_estado(recogida, nuevo, ultima, medido, fichero)
     return resumen
 
 
