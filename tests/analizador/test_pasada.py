@@ -1,0 +1,262 @@
+import json
+import os
+import re
+from datetime import timedelta
+
+from atalaya.analizador import lotes, pasada
+from atalaya.nucleo.contratos import contiene_ip
+from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces
+from atalaya.recolector import lote
+from tests.ayuda import AHORA, ConCarpeta, contexto
+
+H1, H2 = "a" * 64, "b" * 64
+FOTO = f"foto 1\nusuario root 0 0 shell\nusuario lab 1000 1000 shell\ngrupo sudo 27 lab\npuerto tcp 22 red\n"
+MARCA = "zz_usuario_inexistente_zz"
+LINEAS = (
+    "2026-12-28T11:58:01+01:00 h sshd-session[1]: Accepted publickey for lab from 203.0.113.7 port 1 ssh2\n"
+    "2026-12-28T11:59:10+01:00 h sshd-session[2]: Invalid user admin from 198.51.100.9 port 2\n"
+    "2026-12-28T11:59:20+01:00 h sshd-session[3]: Failed password for root from 198.51.100.9 port 3 ssh2\n"
+    f"2026-12-28T11:59:30+01:00 h sshd-session[4]: Invalid user {MARCA} from 198.51.100.9 port 4\n"
+)
+
+
+class ConAnalizador(ConCarpeta):
+    def setUp(self) -> None:
+        super().setUp()
+        self.datos = os.path.join(self.carpeta, "datos")
+        for nombre, modo in (("recogida", 0o700), ("entrada", 0o2770), ("analizador", 0o700), ("salida", 0o2770)):
+            os.makedirs(os.path.join(self.datos, nombre))
+            os.chmod(os.path.join(self.datos, nombre), modo)
+        self.configurar("[entrada.ssh]\ntipo = journald\nfuente = ssh_authlog\nunidad = ssh.service\n")
+
+    def configurar(self, texto: str) -> None:
+        self.escribir("conf/atalaya.conf", texto)
+
+    def lote(self, datos: str = "", foto: "str | None" = None, momento=AHORA, problemas=None) -> str:
+        recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
+        entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
+        try:
+            partes = [("ssh", "ssh_authlog", datos.encode(), [])] if datos else []
+            return lote.escribir(recogida, entrada, os.getgid(), momento, partes, problemas,
+                                 foto.encode() if foto is not None else None)
+        finally:
+            os.close(recogida)
+            os.close(entrada)
+
+    def analizar(self, ahora=AHORA):
+        return pasada.pasada(os.path.join(self.carpeta, "conf"), self.datos, ahora, self.yo, self.carpeta, self.yo,
+                             os.path.join(self.carpeta, "modulos"), contexto(ahora))
+
+    def mensajes(self) -> list[dict]:
+        carpeta = os.path.join(self.datos, "salida")
+        salida = []
+        for nombre in sorted(os.listdir(carpeta)):
+            with open(os.path.join(carpeta, nombre), encoding="utf-8") as fichero:
+                salida.append(json.load(fichero))
+        return salida
+
+    def estado(self) -> dict:
+        with open(os.path.join(self.datos, "analizador", "estado.json"), encoding="utf-8") as fichero:
+            return json.load(fichero)
+
+
+class Pasada(ConAnalizador):
+    def test_de_las_lineas_al_aviso_sin_ip_ni_usuarios_inexistentes(self):
+        self.lote(LINEAS)
+        resumen = self.analizar()
+        self.assertEqual((resumen.lotes, resumen.eventos), (1, 4))
+        self.assertEqual(os.listdir(os.path.join(self.datos, "entrada")), [])  # lote borrado
+        dia = self.estado()["dias"]["2026-12-28"]
+        self.assertEqual((dia["ssh_fallos"], dia["inexistentes"], dia["usuarios"]), (3, 2, {"root": 1}))
+        self.assertEqual(dia["entradas"][0]["usuario"], "lab")
+        texto = json.dumps(self.estado()) + json.dumps(self.mensajes())
+        self.assertFalse(contiene_ip(texto))  # R16
+        self.assertNotIn(MARCA, texto)        # R8
+        self.assertNotIn("admin", texto)
+
+    def test_la_foto_cambiada_avisa_y_la_primera_solo_se_guarda(self):
+        self.lote(foto=FOTO)
+        self.assertEqual(self.analizar().avisos, 0)
+        self.lote(foto=FOTO + "usuario intruso 1001 1001 shell\ngrupo sudo 27 intruso\n", momento=AHORA + timedelta(minutes=2))
+        resumen = self.analizar(AHORA + timedelta(minutes=2))
+        self.assertEqual(resumen.avisos, 2)
+        titulos = sorted(m["titulo"] for m in self.mensajes())
+        self.assertEqual(titulos, ["Usuario nuevo: intruso", "intruso ahora está en el grupo sudo"])
+        self.assertTrue(all(m["gravedad"] == "critico" and m["clase"] == "aviso" for m in self.mensajes()))
+
+    def test_permisos_de_los_mensajes(self):
+        self.lote(foto=FOTO)
+        self.analizar()
+        self.lote(foto=FOTO + "puerto tcp 4444 red\n")
+        self.analizar()
+        nombres = os.listdir(os.path.join(self.datos, "salida"))
+        self.assertEqual(len(nombres), 1)
+        self.assertRegex(nombres[0], r"^aviso-\d{8}T\d{6}-[0-9a-f]{16}\.json$")
+        self.assertEqual(os.stat(os.path.join(self.datos, "salida", nombres[0])).st_mode & 0o777, 0o644)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.datos, "analizador"))), ["estado.json"])
+
+    def test_problemas_del_recolector_avisan(self):
+        self.lote(problemas=["ssh: /var/log/auth.log: es un enlace simbólico"])
+        self.analizar()
+        (mensaje,) = self.mensajes()
+        self.assertEqual(mensaje["tipo"], "atalaya.recolector")
+        self.assertIn("enlace simbólico", mensaje["cuerpo"])
+
+    def test_un_problema_con_una_ip_se_manda_sin_el_detalle(self):
+        self.lote(problemas=["algo con 203.0.113.7 dentro"])
+        self.analizar()
+        (mensaje,) = self.mensajes()
+        self.assertNotIn("203.0.113.7", json.dumps(mensaje))
+
+    def test_si_falla_antes_de_borrar_no_se_cuenta_dos_veces(self):
+        self.lote(LINEAS)
+        original = lotes.borrar
+        lotes.borrar = lambda fd, nombre: False
+        try:
+            self.analizar()
+        finally:
+            lotes.borrar = original
+        self.assertEqual(len(os.listdir(os.path.join(self.datos, "entrada"))), 1)
+        self.analizar()
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["ssh_fallos"], 3)
+        self.assertEqual(os.listdir(os.path.join(self.datos, "entrada")), [])
+
+    def test_carpeta_propia_que_pueden_leer_otros(self):
+        os.chmod(os.path.join(self.datos, "analizador"), 0o750)
+        with self.assertRaises(FicheroInseguro):
+            self.analizar()
+
+    def test_carpeta_de_salida_que_escriben_otros(self):
+        os.chmod(os.path.join(self.datos, "salida"), 0o2777)
+        with self.assertRaises(FicheroInseguro):
+            self.analizar()
+
+
+class Hostil(ConAnalizador):
+    def test_un_lote_falso_o_roto_se_descarta(self):
+        carpeta = os.path.join(self.datos, "entrada", "lote-20261228T120000-0123456789abcdef")
+        os.makedirs(carpeta)
+        with open(os.path.join(carpeta, "lote.json"), "w", encoding="utf-8") as fichero:
+            fichero.write('{"version": 1, "momento": "2026-12-28T12:00:00+01:00", "entradas": {"../x": {}}}')
+        os.symlink("/etc/passwd", os.path.join(carpeta, "ssh.log"))
+        resumen = self.analizar()
+        self.assertTrue(any("descartado" in p for p in resumen.problemas))
+        self.assertEqual(os.listdir(os.path.join(self.datos, "entrada")), [])
+
+    def test_un_log_que_es_un_enlace(self):
+        nombre = self.lote("x\n")
+        carpeta = os.path.join(self.datos, "entrada", nombre)
+        os.unlink(os.path.join(carpeta, "ssh.log"))
+        os.symlink("/etc/passwd", os.path.join(carpeta, "ssh.log"))
+        resumen = self.analizar()
+        self.assertTrue(any("no se puede abrir ssh.log" in p for p in resumen.problemas))
+
+    def test_lineas_hostiles_no_paran_la_pasada(self):
+        from tests.contrato.test_contrato import lineas_falsificadas, lineas_hostiles
+
+        # Sin las que llevan un salto dentro: en un fichero de registro serían dos líneas de verdad.
+        hostiles = [linea for linea in lineas_hostiles() + lineas_falsificadas() if "\n" not in linea]
+        self.lote("\n".join(hostiles) + "\n" + LINEAS)
+        resumen = self.analizar()
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["eventos"].get("ssh.entrada"), 1)
+        self.assertFalse(contiene_ip(json.dumps(self.estado())))
+        self.assertFalse(any("ha fallado" in p for p in resumen.problemas))
+
+    def test_una_fuente_que_falla_con_una_linea_solo_pierde_esa(self):
+        from atalaya.fuentes import ssh_authlog
+
+        original = ssh_authlog.leer
+
+        def rota(lineas, opciones, contexto_):
+            if "Invalid" in lineas[0]:
+                raise RuntimeError("línea rara")
+            return original(lineas, opciones, contexto_)
+
+        ssh_authlog.leer = rota
+        try:
+            self.lote(LINEAS)
+            self.analizar()
+        finally:
+            ssh_authlog.leer = original
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["eventos"], {"ssh.entrada": 1, "ssh.fallo": 1})
+
+    def test_estado_roto_se_empieza_de_cero_y_se_avisa(self):
+        with open(os.path.join(self.datos, "analizador", "estado.json"), "w", encoding="utf-8") as fichero:
+            fichero.write('{"version": 1, "dias": []}')
+        resumen = self.analizar()
+        self.assertIn("el estado del analizador estaba roto; se empieza de cero", resumen.problemas)
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["pasadas"], 1)
+
+
+class Freno(ConAnalizador):
+    def puertos(self, n: int, desde: int = 1000) -> str:
+        return FOTO + "".join(f"puerto tcp {p} red\n" for p in range(desde, desde + n))
+
+    def test_cupo_por_tipo_y_lo_critico_sin_cupo(self):
+        self.lote(foto=FOTO)
+        self.analizar()
+        usuarios = "".join(f"usuario u{i} {2000 + i} {2000 + i} shell\n" for i in range(15))
+        self.lote(foto=self.puertos(15) + usuarios)
+        resumen = self.analizar()
+        tipos = [m["tipo"] for m in self.mensajes()]
+        self.assertEqual(tipos.count("sistema.puerto"), 10)  # cupo de 10 al día por tipo (R7)
+        self.assertEqual(tipos.count("sistema.usuario"), 15)  # CRITICO: sin cupo
+        self.assertEqual(resumen.frenados, 5)
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["frenados"], {"sistema.puerto": 5})
+
+    def test_el_mismo_aviso_no_se_repite_en_una_hora_y_luego_lo_cuenta(self):
+        self.configurar("[atalaya]\navisos_por_tipo = 100\n")
+        self.lote(foto=FOTO)
+        self.analizar()
+        for minuto, foto in ((2, self.puertos(1)), (4, FOTO), (6, self.puertos(1)), (70, FOTO), (72, self.puertos(1))):
+            ahora = AHORA + timedelta(minutes=minuto)
+            self.lote(foto=foto, momento=ahora)
+            self.analizar(ahora)
+        abiertos = [m for m in self.mensajes() if m["titulo"].startswith("Puerto nuevo")]
+        self.assertEqual(len(abiertos), 2)
+        self.assertIn("Se ha repetido 1 vez", sorted(m["cuerpo"] for m in abiertos)[-1])
+
+    def test_salida_llena_se_cuenta(self):
+        for i in range(200):
+            with open(os.path.join(self.datos, "salida", f"aviso-{i:03d}.json"), "w", encoding="utf-8") as f:
+                f.write("{}")
+        self.lote(problemas=["algo"])
+        self.analizar()
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["sin_enviar"], 1)
+
+
+class ParteYLatido(ConAnalizador):
+    def test_el_primer_dia_no_hay_parte_y_el_segundo_si(self):
+        self.lote(LINEAS)
+        self.analizar()  # a las 12: el primer día solo se apunta
+        self.assertFalse(any(m["clase"] == "parte" for m in self.mensajes()))
+        self.assertTrue(self.analizar(AHORA + timedelta(hours=20)).parte)  # al día siguiente, a las 8
+        (parte,) = [m for m in self.mensajes() if m["clase"] == "parte"]
+        self.assertEqual(parte["titulo"].split(" · ")[1], "2026-12-28")
+        self.assertIn("SSH: 3 intentos fallidos (2 con cuentas que no existen) y 1 entradas.", parte["cuerpo"])
+        self.assertIn("Cuentas que existen más probadas: root (1).", parte["cuerpo"])
+        self.assertNotIn(MARCA, parte["cuerpo"])
+        self.assertFalse(self.analizar(AHORA + timedelta(hours=21)).parte)  # una vez al día
+
+    def test_antes_de_la_hora_no_hay_parte(self):
+        self.configurar("[atalaya]\nhora_parte = 23\n")
+        self.analizar()
+        self.assertFalse(self.analizar(AHORA + timedelta(days=1)).parte)
+
+    def test_si_falta_la_foto_avisa_una_vez(self):
+        self.lote(foto=FOTO)
+        self.analizar()
+        self.analizar(AHORA + timedelta(hours=25))
+        self.assertEqual([m for m in self.mensajes() if m["clase"] == "aviso"], [])
+        self.analizar(AHORA + timedelta(hours=27))
+        self.analizar(AHORA + timedelta(hours=29))
+        latidos = [m for m in self.mensajes() if m["tipo"] == "atalaya.latido"]
+        self.assertEqual(len(latidos), 1)
+        self.assertIn("2026-12-28 12:00", latidos[0]["cuerpo"])
+
+    def test_nada_que_parezca_una_ip_en_ningun_mensaje(self):
+        self.lote(LINEAS, foto=FOTO)
+        self.analizar()
+        self.analizar(AHORA + timedelta(days=1))
+        for mensaje in self.mensajes():
+            self.assertIsNone(re.search(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", json.dumps(mensaje)))

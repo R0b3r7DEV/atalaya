@@ -1,0 +1,152 @@
+"""Leer y borrar los lotes que deja el recolector en la carpeta compartida (ADR 0005, ADR 0007).
+
+Los lotes los escribe root, pero se leen como si no: cada carpeta y cada fichero se abren con dir_fd y O_NOFOLLOW, se
+comprueba que son lo que dicen ser y el manifiesto se valida entero. Lo que no encaja hace inválido el lote entero.
+"""
+
+import hashlib
+import json
+import os
+import re
+import stat
+from dataclasses import dataclass, field
+from datetime import datetime
+
+NOMBRE_LOTE = re.compile(r"lote-\d{8}T\d{6}-[0-9a-f]{16}")
+NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
+VERSION = 1
+MAXIMO_LOTES = 30          # por pasada; los demás, en la siguiente
+MAXIMO_LOTE = 64 * 1024 * 1024
+MAXIMO_MANIFIESTO = 1024 * 1024
+MAXIMO_FOTO = 8 * 1024 * 1024
+MAXIMO_ENTRADAS = 100
+MAXIMO_TEXTOS = 100        # notas por entrada y problemas por lote
+_LEER = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY
+
+
+class LoteInvalido(Exception):
+    """El lote no tiene la forma que escribe el recolector."""
+
+
+@dataclass
+class Lote:
+    nombre: str
+    momento: datetime
+    entradas: "dict[str, tuple[str, bytes, list[str]]]" = field(default_factory=dict)  # fuente, datos, notas
+    foto: "bytes | None" = None
+    problemas: "list[str]" = field(default_factory=list)
+
+
+def nombres(entrada_fd: int) -> list[str]:
+    """Los lotes que hay, por orden (el nombre empieza por la hora). Lo que no tiene nombre de lote no se mira."""
+    return sorted(n for n in os.listdir(entrada_fd) if NOMBRE_LOTE.fullmatch(n))
+
+
+def _leer(carpeta_fd: int, nombre: str, maximo: int) -> bytes:
+    try:
+        fd = os.open(nombre, _LEER, dir_fd=carpeta_fd)
+    except OSError as error:
+        raise LoteInvalido(f"no se puede abrir {nombre} ({error.strerror})") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise LoteInvalido(f"{nombre} no es un fichero normal")
+        partes, leidos = [], 0
+        while True:
+            trozo = os.read(fd, min(1024 * 1024, maximo + 1 - leidos))
+            if not trozo:
+                return b"".join(partes)
+            leidos += len(trozo)
+            partes.append(trozo)
+            if leidos > maximo:
+                raise LoteInvalido(f"{nombre} es más grande de lo que dice el manifiesto")
+    finally:
+        os.close(fd)
+
+
+def _textos(valor: object, que: str) -> list[str]:
+    if not isinstance(valor, list) or len(valor) > MAXIMO_TEXTOS or not all(
+        isinstance(t, str) and len(t) <= 500 for t in valor
+    ):
+        raise LoteInvalido(f"{que}: tiene que ser una lista corta de textos")
+    return list(valor)
+
+
+def leer(entrada_fd: int, nombre: str, dueno: int = 0) -> Lote:
+    if not NOMBRE_LOTE.fullmatch(nombre):
+        raise LoteInvalido("nombre de lote raro")
+    try:
+        carpeta = os.open(nombre, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=entrada_fd)
+    except OSError as error:
+        raise LoteInvalido(f"no se puede abrir ({error.strerror})") from None
+    try:
+        if os.fstat(carpeta).st_uid != dueno:
+            raise LoteInvalido("no lo ha creado el recolector (no es de root)")
+        try:
+            manifiesto = json.loads(_leer(carpeta, "lote.json", MAXIMO_MANIFIESTO))
+        except (ValueError, RecursionError):
+            raise LoteInvalido("lote.json no es JSON válido") from None
+        if not isinstance(manifiesto, dict) or manifiesto.get("version") != VERSION:
+            raise LoteInvalido("lote.json no es de la versión 1")
+        try:
+            momento = datetime.fromisoformat(manifiesto["momento"])
+        except (KeyError, TypeError, ValueError):
+            raise LoteInvalido("lote.json: momento no válido") from None
+        if momento.tzinfo is None:
+            raise LoteInvalido("lote.json: momento sin zona horaria")
+        lote = Lote(nombre, momento, problemas=_textos(manifiesto.get("problemas", []), "problemas"))
+        entradas = manifiesto.get("entradas")
+        if not isinstance(entradas, dict) or len(entradas) > MAXIMO_ENTRADAS:
+            raise LoteInvalido("lote.json: entradas no válidas")
+        total = 0
+        for entrada, info in entradas.items():
+            if not NOMBRE.fullmatch(entrada) or not isinstance(info, dict):
+                raise LoteInvalido("lote.json: entrada con nombre raro")
+            fuente, tamano = info.get("fuente"), info.get("bytes")
+            if not isinstance(fuente, str) or not NOMBRE.fullmatch(fuente):
+                raise LoteInvalido(f"lote.json: {entrada} sin fuente válida")
+            if type(tamano) is not int or tamano < 0:
+                raise LoteInvalido(f"lote.json: {entrada} sin tamaño válido")
+            total += tamano
+            if total > MAXIMO_LOTE:
+                raise LoteInvalido("el lote pasa de 64 MB")
+            datos = _leer(carpeta, entrada + ".log", tamano)
+            if len(datos) != tamano:
+                raise LoteInvalido(f"{entrada}.log no tiene el tamaño del manifiesto")
+            lote.entradas[entrada] = (fuente, datos, _textos(info.get("notas", []), f"{entrada}: notas"))
+        if "foto" in manifiesto:
+            info = manifiesto["foto"]
+            if (
+                not isinstance(info, dict) or type(info.get("bytes")) is not int
+                or not 0 <= info["bytes"] <= MAXIMO_FOTO or not isinstance(info.get("huella"), str)
+            ):
+                raise LoteInvalido("lote.json: foto no válida")
+            foto = _leer(carpeta, "foto.txt", info["bytes"])
+            if len(foto) != info["bytes"] or hashlib.sha256(foto).hexdigest() != info["huella"]:
+                raise LoteInvalido("foto.txt no coincide con su huella")
+            lote.foto = foto
+        return lote
+    finally:
+        os.close(carpeta)
+
+
+def borrar(entrada_fd: int, nombre: str) -> bool:
+    """Borra un lote ya contado. False si no se pudo entero (se intentará en la siguiente pasada)."""
+    try:
+        carpeta = os.open(nombre, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=entrada_fd)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        for dentro in os.listdir(carpeta):
+            try:
+                os.unlink(dentro, dir_fd=carpeta)
+            except OSError:
+                return False
+    finally:
+        os.close(carpeta)
+    try:
+        os.rmdir(nombre, dir_fd=entrada_fd)
+    except OSError:
+        return False
+    return True

@@ -7,7 +7,7 @@ Están aparte de esquema.py porque el recolector las necesita y no puede importa
 import re
 from typing import Mapping
 
-from .config import OBLIGATORIA, Booleano, Duracion, Elegir, Esquema, Lista, Opcion, Ruta, Texto
+from .config import OBLIGATORIA, Booleano, Duracion, Elegir, Entero, Esquema, Lista, Opcion, Ruta, Texto
 
 NOMBRE = r"[a-z][a-z0-9_]{0,39}"
 PERMITIDAS = ("/var/log",)  # capa 1 de R12 (ADR 0005); ampliarla para un cliente, con su propio ADR
@@ -17,6 +17,9 @@ GENERAL: Mapping[str, Opcion] = {
     "servidor": Opcion(
         Texto(64, r"[A-Za-z0-9.-]{0,64}"), "", "Nombre del servidor en los avisos; vacío para usar el del sistema."
     ),
+    "hora_parte": Opcion(Entero(0, 23), "8", "Hora a partir de la que se deja el parte del día anterior (ADR 0007)."),
+    "avisos_por_tipo": Opcion(Entero(1, 100), "10", "Cupo diario de avisos URGENTE de cada tipo (R7)."),
+    "repetir_tras": Opcion(Duracion(600, 86400), "1h", "El mismo aviso no se manda otra vez antes de este tiempo."),
 }
 
 FOTO: Mapping[str, Opcion] = {

@@ -1,0 +1,94 @@
+import unittest
+
+from atalaya.analizador import foto
+from tests.ayuda import AHORA
+
+H1, H2 = "a" * 64, "b" * 64
+BASE = f"""foto 1
+huella /etc/passwd {H1} 0 0644
+huella /etc/shadow {H1} 0 0640
+huella /etc/ld.so.preload ausente
+carpeta /etc/sudoers.d 0 0750
+huella /etc/sudoers.d/README {H1} 0 0440
+usuario root 0 0 shell
+usuario lab 1000 1000 shell
+usuario www-data 33 33 sin-shell
+grupo sudo 27
+grupo sudo 27 lab
+clave lab authorized_keys {H1} 1000 0600
+puerto tcp 22 red
+puerto tcp 25 local
+nftables inet filter {H1}
+"""
+
+
+def cambios(antes: str, despues: str) -> list[tuple[str, dict]]:
+    eventos = foto.diferencias(foto.interpretar(antes.encode()), foto.interpretar(despues.encode()), AHORA)
+    return [(e.tipo, dict(e.datos)) for e in eventos]
+
+
+class Interpretar(unittest.TestCase):
+    def test_lee_cada_linea(self):
+        f = foto.interpretar(BASE.encode())
+        self.assertEqual(f.ficheros["/etc/ld.so.preload"], "ausente")
+        self.assertEqual(f.usuarios["www-data"], (33, "sin-shell"))
+        self.assertEqual(f.grupos, {"sudo": {"lab"}})
+        self.assertEqual(f.claves[("lab", "authorized_keys")], f"{H1} 1000 0600")
+        self.assertEqual(f.puertos, {("tcp", 22, "red"), ("tcp", 25, "local")})
+        self.assertEqual(f.raras, 0)
+
+    def test_lineas_raras_se_cuentan_y_no_entran(self):
+        f = foto.interpretar(b"foto 1\nusuario ROOT 0 0 shell\nhuella relativa " + H1.encode() + b" 0 0644\n"
+                             b"puerto tcp 22 red extra\nclave lab ../../etc/shadow " + H1.encode() + b" 0 0600\n")
+        self.assertEqual(f.raras, 4)
+        self.assertEqual((f.usuarios, f.ficheros, f.puertos, f.claves), ({}, {}, set(), {}))
+
+    def test_otra_version_no_vale(self):
+        with self.assertRaises(ValueError):
+            foto.interpretar(b"foto 2\n")
+
+
+class Diferencias(unittest.TestCase):
+    def test_sin_cambios_ningun_evento(self):
+        self.assertEqual(cambios(BASE, BASE), [])
+
+    def test_lo_que_hace_un_atacante_para_quedarse(self):
+        despues = (BASE.replace("grupo sudo 27 lab", "grupo sudo 27 lab\ngrupo sudo 27 intruso")
+                   .replace("usuario www-data 33 33 sin-shell", "usuario www-data 0 33 shell\nusuario intruso 1001 1001 shell")
+                   .replace("huella /etc/ld.so.preload ausente", f"huella /etc/ld.so.preload {H2} 0 0644")
+                   .replace(f"clave lab authorized_keys {H1}", f"clave lab authorized_keys {H2}")
+                   .replace("puerto tcp 25 local", "puerto tcp 25 local\npuerto tcp 4444 red")
+                   + "clave intruso authorized_keys inseguro\n")
+        self.assertEqual(cambios(BASE, despues), [
+            ("sistema.fichero", {"ruta": "/etc/ld.so.preload", "cambio": "aparecido"}),
+            ("sistema.usuario", {"usuario": "intruso", "cambio": "nuevo", "detalle": "uid 1001, shell"}),
+            ("sistema.usuario", {"usuario": "www-data", "cambio": "uid", "detalle": "uid 33 → 0"}),
+            ("sistema.grupo", {"grupo": "sudo", "usuario": "intruso", "cambio": "entra"}),
+            ("sistema.clave", {"usuario": "intruso", "fichero": "authorized_keys", "cambio": "inseguro"}),
+            ("sistema.clave", {"usuario": "lab", "fichero": "authorized_keys", "cambio": "cambiada"}),
+            ("sistema.puerto", {"protocolo": "tcp", "puerto": 4444, "ambito": "red", "cambio": "abierto"}),
+        ])
+
+    def test_permisos_ficheros_y_nftables(self):
+        despues = (BASE.replace(f"huella /etc/shadow {H1} 0 0640", f"huella /etc/shadow {H1} 0 0644")
+                   .replace(f"huella /etc/sudoers.d/README {H1} 0 0440", "")
+                   .replace(f"nftables inet filter {H1}", f"nftables inet filter {H2}\nnftables inet puerta {H1}")
+                   .replace("puerto tcp 22 red\n", ""))
+        self.assertEqual(cambios(BASE, despues), [
+            ("sistema.fichero", {"ruta": "/etc/shadow", "cambio": "permisos", "detalle": "dueño y permisos: 0 0640 → 0 0644"}),
+            ("sistema.fichero", {"ruta": "/etc/sudoers.d/README", "cambio": "desaparecido"}),
+            ("sistema.puerto", {"protocolo": "tcp", "puerto": 22, "ambito": "red", "cambio": "cerrado"}),
+            ("sistema.nftables", {"tabla": "inet filter", "cambio": "cambiada"}),
+            ("sistema.nftables", {"tabla": "inet puerta", "cambio": "nueva"}),
+        ])
+
+    def test_nft_deja_de_funcionar(self):
+        despues = BASE.replace(f"nftables inet filter {H1}", "nftables error")
+        self.assertEqual(cambios(BASE, despues), [
+            ("sistema.nftables", {"tabla": "*", "cambio": "error"}),
+            ("sistema.nftables", {"tabla": "inet filter", "cambio": "borrada"}),
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -44,8 +44,11 @@ laboratorio de pruebas.
 - [x] Recolector genérico: sigue registros (con rotación), hace la foto del sistema y la deja en la carpeta
       compartida sin abrir nada por nombre en ella (la lección del 2026-12-28). En vez de `os.path.realpath`, R12
       se comprueba abriendo carpeta a carpeta sin seguir enlaces (ADR 0005), que no deja carrera.
-- [ ] Analizador: estado, avisos con freno (1 h sin repetir, 10 al día), parte diario e informe semanal, sin IP.
-- [ ] Fuentes: SSH (auth.log y journald), fail2ban, nftables, usuarios y sudo, puertos, CPU y disco.
+- [x] Analizador ([ADR 0007](adr/0007-analizador.md)): lotes, fuentes línea a línea, foto como eventos, regla
+      `sistema_cambios`, freno por tipo (R7), estado sin IP, parte diario y latido (R23); probado en el laboratorio.
+      Faltan el informe semanal y el país de cada IP (DB-IP Lite, con su PR).
+- [ ] Fuentes: SSH (auth.log y journald, hechas), fail2ban, nftables, CPU y disco. Usuarios, sudo y puertos van en la
+      foto del sistema.
 - [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
 
 - [ ] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el

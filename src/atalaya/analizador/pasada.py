@@ -1,0 +1,321 @@
+"""Una pasada del analizador (ADR 0007): lotes → fuentes y foto → eventos → reglas → freno → salida y parte.
+
+Corre como el usuario atalaya, sin red. Un módulo que falla no para a los demás: una línea que rompe una fuente se
+cuenta como rara, y una regla que falla se apaga en esa pasada. Los lotes se borran después de guardar el estado.
+"""
+
+import os
+import pwd
+import re
+import socket
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from atalaya.nucleo import config, entradas, esquema, modulos
+from atalaya.nucleo.contratos import Aviso, Contexto, ContratoRoto, Evento, Gravedad
+from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas
+from atalaya.nucleo.texto import cortar_linea, limpiar
+
+from . import estado as estados
+from . import foto as fotos
+from . import freno, lotes, parte, salida
+
+CARPETA_CONFIG = "/etc/atalaya"
+CARPETA_DATOS = "/var/lib/atalaya"
+MAXIMO_RARAS = 1000        # líneas que rompen una fuente en una pasada antes de apagarla
+MAXIMO_LINEAS = 500_000    # por entrada y lote (R6)
+MARGEN_LATIDO = 2 * 3600
+
+
+@dataclass
+class Resumen:
+    lotes: int = 0
+    eventos: int = 0
+    avisos: int = 0
+    frenados: int = 0
+    parte: bool = False
+    problemas: list = field(default_factory=list)
+
+
+def _existe(nombre: str) -> bool:
+    try:
+        pwd.getpwnam(nombre)
+        return True
+    except (KeyError, ValueError):
+        return False
+
+
+def contexto_real(ahora: datetime) -> Contexto:
+    return Contexto(ahora=lambda: ahora, pais=lambda ip: "ZZ", usuario_existe=_existe)
+
+
+def _servidor(configurado: str) -> str:
+    nombre = configurado or socket.gethostname()
+    return nombre if re.fullmatch(r"[A-Za-z0-9.-]{1,64}", nombre) else "servidor"
+
+
+@dataclass
+class _Modulos:
+    fuentes: dict          # nombre de entrada -> (módulo, opciones, fuente)
+    reglas: list           # (módulo, opciones)
+
+
+def _cargar(cfg: config.Config, carpeta_modulos: str, dueno: int, hasta: str) -> _Modulos:
+    fuentes = {}
+    for nombre, valores in cfg.con_prefijo("entrada").items():
+        propias = entradas.propias(valores["tipo"])
+        modulo = modulos.buscar("fuentes", valores["fuente"], carpeta_modulos, dueno, hasta)
+        fuentes[nombre] = (modulo, {k: v for k, v in valores.items() if k not in propias}, valores["fuente"])
+    reglas = []
+    secciones = cfg.con_prefijo("regla")
+    nombres = sorted(set(modulos.integrados("reglas")) | set(secciones))
+    for nombre in nombres:
+        modulo = modulos.buscar("reglas", nombre, carpeta_modulos, dueno, hasta)
+        if nombre in secciones:
+            valores = dict(secciones[nombre])
+            if not valores.pop("activa"):
+                continue
+        else:  # una regla del paquete sin sección: activa y con sus valores por defecto
+            valores = {k: op.tipo.convertir(op.por_defecto) for k, op in modulo.opciones.items()}
+        reglas.append((modulo, valores))
+    return _Modulos(fuentes, reglas)
+
+
+def pasada(
+    carpeta_config: str = CARPETA_CONFIG,
+    datos: str = CARPETA_DATOS,
+    ahora: "datetime | None" = None,
+    dueno_config: int = 0,
+    hasta: str = "/",
+    dueno_lotes: int = 0,
+    carpeta_modulos: "str | None" = None,
+    contexto: "Contexto | None" = None,
+) -> Resumen:
+    """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras."""
+    ahora = ahora or datetime.now(timezone.utc).astimezone()
+    contexto = contexto or contexto_real(ahora)
+    if carpeta_modulos is None:
+        carpeta_modulos = modulos.CARPETA_EXTERNOS if carpeta_config == CARPETA_CONFIG else os.path.join(
+            carpeta_config, "modulos")
+    capas = config.leer_capas(config.ficheros_de(carpeta_config), dueno_config, hasta)
+    cfg = config.validar(capas, esquema.crear(carpeta_modulos, dueno_config, hasta))
+    cargados = _cargar(cfg, carpeta_modulos, dueno_config, hasta)
+    propia = os.path.join(datos, "analizador")
+    comprobar_carpetas(datos, dueno_config, hasta)  # las de arriba: de root y nadie más escribe (R10)
+    propia_fd = abrir_carpeta_sin_enlaces(propia)
+    try:
+        info = os.fstat(propia_fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:  # la propia: solo del analizador (0700)
+            raise FicheroInseguro(
+                f"{propia}: tiene que ser del usuario {os.getuid()} y 0700 "
+                f"(es {info.st_uid}, {info.st_mode & 0o7777:04o})"
+            )
+        entrada_fd = abrir_carpeta_sin_enlaces(os.path.join(datos, "entrada"))
+        try:
+            salida_fd = salida.comprobar(os.path.join(datos, "salida"), os.getuid())
+            try:
+                return _pasada(cfg, cargados, contexto, ahora, propia, propia_fd, entrada_fd, salida_fd, dueno_lotes)
+            finally:
+                os.close(salida_fd)
+        finally:
+            os.close(entrada_fd)
+    finally:
+        os.close(propia_fd)
+
+
+def _pasada(cfg, cargados, contexto, ahora, propia, propia_fd, entrada_fd, salida_fd, dueno_lotes) -> Resumen:
+    general, ajustes_foto = cfg["atalaya"], cfg["foto"]
+    resumen = Resumen()
+    estado, resumen.problemas = estados.leer(propia_fd)
+    hoy = estados.dia(estado, ahora.date().isoformat())
+    hoy["pasadas"] += 1
+    eventos: list[Evento] = []
+    avisos: list[Aviso] = []
+    presentes = lotes.nombres(entrada_fd)
+    contados = set(estado["procesados"])
+    leidos = []
+    raras: dict[str, int] = {}
+    for nombre in presentes[: lotes.MAXIMO_LOTES]:
+        leidos.append(nombre)
+        if nombre in contados:
+            continue  # ya contado en una pasada que no llegó a borrarlo
+        contados.add(nombre)
+        try:
+            lote = lotes.leer(entrada_fd, nombre, dueno_lotes)
+        except (lotes.LoteInvalido, OSError) as error:
+            resumen.problemas.append(f"lote {nombre} descartado: {error}")
+            continue
+        resumen.lotes += 1
+        hoy["lotes"] += 1
+        avisos.extend(_problemas_del_recolector(lote))
+        for entrada, (fuente, datos, notas) in lote.entradas.items():
+            if any(nota.startswith("descartados") for nota in notas):
+                hoy["descartes"] += 1
+            eventos.extend(_interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen))
+        if lote.foto is not None:
+            eventos.extend(_foto(lote, estado, hoy, resumen))
+    for evento in eventos:
+        _contar(estado, evento, ahora)
+    resumen.eventos = len(eventos)
+    for modulo, opciones in cargados.reglas:
+        try:
+            for aviso in modulo.funcion(list(eventos), opciones, contexto):
+                if isinstance(aviso, Aviso):
+                    avisos.append(aviso)
+        except Exception as error:  # noqa: BLE001 - un módulo roto no para a los demás (ADR 0004)
+            resumen.problemas.append(
+                f"la regla {modulo.nombre} ha fallado ({type(error).__name__}); apagada en esta pasada"
+            )
+    avisos.extend(_latido(estado, ajustes_foto, ahora))
+    avisos.extend(_avisos_de_problemas(resumen.problemas))
+    servidor = _servidor(general["servidor"])
+    control = freno.Freno(estado, general["avisos_por_tipo"], general["repetir_tras"], ahora)
+    for aviso in avisos:
+        decidido = control.decidir(aviso)
+        if decidido is None:
+            if aviso.gravedad is not Gravedad.PARTE:
+                resumen.frenados += 1
+            continue
+        if salida.escribir(propia_fd, salida_fd, salida.mensaje(decidido, "aviso", ahora, servidor), ahora):
+            control.mandado(decidido)
+            resumen.avisos += 1
+        else:
+            control.sin_sitio()
+    resumen.parte = _parte(estado, general, ahora, servidor, propia_fd, salida_fd)
+    for problema in resumen.problemas:
+        if len(hoy["problemas"]) < estados.MAXIMO_PROBLEMAS:
+            hoy["problemas"].append(limpiar(problema, 200))
+    estado["procesados"] = sorted(contados)
+    estados.podar(estado, int(ahora.timestamp()), general["repetir_tras"], set(presentes))
+    estados.guardar(propia, estado)
+    # Después de guardar el estado: si algo falla antes, la siguiente pasada vuelve a leer lo mismo sin contarlo dos
+    # veces (los nombres están en «procesados»).
+    for nombre in leidos:
+        lotes.borrar(entrada_fd, nombre)
+    return resumen
+
+
+def _interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen) -> list[Evento]:
+    if entrada not in cargados.fuentes:
+        resumen.problemas.append(f"la entrada {entrada} del lote ya no está en la configuración; no se interpreta")
+        return []
+    modulo, opciones, configurada = cargados.fuentes[entrada]
+    if configurada != fuente:
+        resumen.problemas.append(f"la entrada {entrada} se recogió con la fuente {fuente}, no con {configurada}")
+        return []
+    eventos = []
+    for crudo in datos.splitlines()[:MAXIMO_LINEAS]:
+        if raras.get(entrada, 0) >= MAXIMO_RARAS:
+            break
+        try:
+            # De una en una: si la fuente falla con una línea, solo se pierde esa (ADR 0007).
+            eventos.extend(modulo.funcion([cortar_linea(crudo)], opciones, contexto))
+        except Exception:  # noqa: BLE001
+            raras[entrada] = raras.get(entrada, 0) + 1
+            if raras[entrada] == MAXIMO_RARAS:
+                resumen.problemas.append(
+                    f"la fuente {fuente} ha fallado con {MAXIMO_RARAS} líneas de {entrada}; apagada en esta pasada"
+                )
+    return [e for e in eventos if isinstance(e, Evento)]
+
+
+def _foto(lote, estado, hoy, resumen) -> list[Evento]:
+    try:
+        nueva = fotos.interpretar(lote.foto)
+    except ValueError as error:
+        resumen.problemas.append(f"foto del lote {lote.nombre}: {error}")
+        return []
+    hoy["fotos"] += 1
+    eventos = []
+    if estado["foto"] is not None:
+        try:
+            anterior = fotos.interpretar(estado["foto"].encode("utf-8"))
+            eventos = fotos.diferencias(anterior, nueva, lote.momento)
+        except (ValueError, ContratoRoto) as error:
+            resumen.problemas.append(f"no se ha podido comparar la foto del sistema: {error}")
+    if nueva.raras:
+        resumen.problemas.append(f"la foto del sistema tiene {nueva.raras} líneas que no se entienden")
+    estado["foto"] = lote.foto.decode("utf-8", "replace")
+    estado["ultima_foto"] = int(lote.momento.timestamp())
+    return eventos
+
+
+def _contar(estado: dict, evento: Evento, ahora: datetime) -> None:
+    dia = estados.dia(estado, evento.momento.astimezone(ahora.tzinfo).date().isoformat())
+    estados.sumar(dia["eventos"], evento.tipo)
+    if evento.tipo.startswith("ssh."):
+        estados.sumar(dia["paises"], evento.pais)
+    if evento.tipo == "ssh.fallo":
+        dia["ssh_fallos"] += 1
+        usuario = evento.datos.get("usuario")
+        if evento.datos.get("existe") == 0 or not isinstance(usuario, str):
+            dia["inexistentes"] += 1  # R8: solo se cuentan
+        else:
+            clave = usuario if usuario in dia["usuarios"] or len(dia["usuarios"]) < estados.MAXIMO_USUARIOS else "otros"
+            estados.sumar(dia["usuarios"], clave)
+    elif evento.tipo == "ssh.entrada" and len(dia["entradas"]) < estados.MAXIMO_ENTRADAS:
+        dia["entradas"].append({
+            "hora": evento.momento.astimezone(ahora.tzinfo).strftime("%H:%M"),
+            "usuario": str(evento.datos.get("usuario", "?")), "metodo": str(evento.datos.get("metodo", "?")),
+            "pais": evento.pais,
+        })
+
+
+def _aviso_seguro(tipo: str, titulo: str, cuerpo: str, clave: str) -> Aviso:
+    try:
+        return Aviso(tipo, Gravedad.URGENTE, titulo, cuerpo, clave)
+    except ContratoRoto:  # el texto llevaba algo que no puede salir (una IP): sin el detalle
+        return Aviso(tipo, Gravedad.URGENTE, titulo, "El detalle no se puede mandar; está en el servidor.", tipo)
+
+
+def _problemas_del_recolector(lote) -> list[Aviso]:
+    return [
+        _aviso_seguro("atalaya.recolector", "El recolector no ha podido leer algo", problema,
+                      f"atalaya.recolector:{problema[:150]}")
+        for problema in lote.problemas
+    ]
+
+
+def _avisos_de_problemas(problemas: list[str]) -> list[Aviso]:
+    return [
+        _aviso_seguro("atalaya.analizador", "El analizador ha tenido un problema", problema,
+                      f"atalaya.analizador:{problema[:150]}")
+        for problema in problemas
+    ]
+
+
+def _latido(estado: dict, ajustes_foto: dict, ahora: datetime) -> list[Aviso]:
+    """R23: si la foto, que llega al menos una vez cada «cada», lleva demasiado sin llegar, el recolector no
+    funciona."""
+    ultima = estado["ultima_foto"]
+    if not ajustes_foto["activa"] or ultima is None or estado["latido_avisado"] == ultima:
+        return []
+    if int(ahora.timestamp()) - ultima <= ajustes_foto["cada"] + MARGEN_LATIDO:
+        return []
+    estado["latido_avisado"] = ultima
+    desde = datetime.fromtimestamp(ultima, ahora.tzinfo).strftime("%Y-%m-%d %H:%M")
+    return [Aviso(
+        "atalaya.latido", Gravedad.URGENTE, "El recolector de Atalaya no está funcionando",
+        f"La última foto del sistema llegó el {desde}. Hasta que vuelva, no se vigilan los registros ni los cambios "
+        "del sistema.\nRevisa atalaya-recoger.service.", f"atalaya.latido:{ultima}",
+    )]
+
+
+def _parte(estado: dict, general: dict, ahora: datetime, servidor: str, propia_fd: int, salida_fd: int) -> bool:
+    if ahora.hour < general["hora_parte"]:
+        return False
+    ayer = (ahora.date() - timedelta(days=1)).isoformat()
+    if estado["parte"] == ayer:
+        return False
+    if not estado["parte"]:  # el primer día no se vigiló entero: no hay parte
+        estado["parte"] = ayer
+        return False
+    ultima = estado["ultima_foto"]
+    aviso = parte.crear(
+        estados.dia(estado, ayer), ayer, servidor,
+        datetime.fromtimestamp(ultima, ahora.tzinfo) if ultima is not None else None, general["avisos_por_tipo"],
+    )
+    if not salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, "parte", ahora, servidor), ahora):
+        return False  # el envío está lleno: se intenta en la siguiente pasada
+    estado["parte"] = ayer
+    return True
