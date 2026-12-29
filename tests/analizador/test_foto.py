@@ -109,4 +109,18 @@ class Parte(unittest.TestCase):
         largo = parte._cuerpo(total, None, 10, str, 720, [f"  línea {i}" for i in range(60)])
         lineas = largo.splitlines()
         self.assertEqual(len(lineas), 40)
-        self.assertEqual(lineas[-2:], ["(Cortado: hay más en el servidor.)", "Datos de país: DB-IP (db-ip.com), CC BY 4.0."])
+        self.assertEqual(lineas[-2:], ["(Cortado: hay más en el servidor.)",
+                                       "Datos de país: DB-IP (db-ip.com), CC BY 4.0."])
+
+
+class ParteFail2ban(unittest.TestCase):
+    def test_baneos_en_el_parte(self):
+        from atalaya.analizador import estado, parte
+
+        dia = estado.dia({"dias": {}}, "2026-12-28")
+        dia["baneos"], dia["paises_baneos"] = {"sshd": 5, "nginx": 1}, {"CN": 4, "ES": 2}
+        dia["eventos"] = {"fail2ban.baneo": 7, "fail2ban.estado": 2}
+        cuerpo = parte._cuerpo(dia, None, 10, {"CN": "China", "ES": "España"}.get, 720)
+        self.assertIn("fail2ban: 6 baneos nuevos (sshd (5), nginx (1)).", cuerpo)
+        self.assertIn("Países más baneados: China (4), España (2).", cuerpo)
+        self.assertIn("Otros eventos: arranques y paradas de fail2ban (2).", cuerpo)

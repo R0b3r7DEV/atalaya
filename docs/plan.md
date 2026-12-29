@@ -49,8 +49,10 @@ laboratorio de pruebas.
       Con informe semanal los lunes.
 - [x] País de cada IP ([ADR 0008](adr/0008-pais-de-cada-ip.md)): `atalaya paises` descarga DB-IP Lite una vez al mes y
       deja un índice que el analizador lee sin red; probado con la base real.
-- [ ] Fuentes: SSH (auth.log y journald, hechas), fail2ban, nftables, CPU y disco. Usuarios, sudo y puertos van en la
-      foto del sistema.
+- [x] fail2ban ([ADR 0009](adr/0009-fail2ban.md)): baneos por jaula y país en el parte y regla `fail2ban_parado`
+      (aviso si se para fail2ban o una jaula); probado en el laboratorio.
+- [ ] Fuentes: SSH (auth.log y journald) y fail2ban, hechas; faltan nftables, CPU y disco. Usuarios, sudo y puertos
+      van en la foto del sistema.
 - [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
 
 - [ ] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el

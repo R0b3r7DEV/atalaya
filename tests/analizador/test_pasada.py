@@ -32,11 +32,12 @@ class ConAnalizador(ConCarpeta):
     def configurar(self, texto: str) -> None:
         self.escribir("conf/atalaya.conf", texto)
 
-    def lote(self, datos: str = "", foto: "str | None" = None, momento=AHORA, problemas=None) -> str:
+    def lote(self, datos: str = "", foto: "str | None" = None, momento=AHORA, problemas=None, otras=()) -> str:
         recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
         entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
         try:
             partes = [("ssh", "ssh_authlog", datos.encode(), [])] if datos else []
+            partes += [(nombre, fuente, texto.encode(), []) for nombre, fuente, texto in otras]
             return lote.escribir(recogida, entrada, os.getgid(), momento, partes, problemas,
                                  foto.encode() if foto is not None else None)
         finally:
@@ -314,8 +315,8 @@ class Semanal(ConAnalizador):
         self.assertEqual(informe["titulo"].split(" · ")[1], "2027-S01 (2027-01-04 a 2027-01-10)")
         self.assertIn("SSH: 28 intentos fallidos (0 con cuentas que no existen) y 0 entradas.", informe["cuerpo"])
         # El contrato Aviso quita los espacios del principio. El lunes tuvo dos revisiones (a las 8 y a las 12).
-        self.assertIn("\nlun 04/01: 1 intentos, 0 entradas, 0 avisos, 2 revisiones\n", informe["cuerpo"])
-        self.assertIn("\ndom 10/01: 7 intentos, 0 entradas, 0 avisos, 1 revisiones\n", informe["cuerpo"])
+        self.assertIn("\nlun 04/01: 1 intentos, 0 baneos, 0 entradas, 0 avisos, 2 revisiones\n", informe["cuerpo"])
+        self.assertIn("\ndom 10/01: 7 intentos, 0 baneos, 0 entradas, 0 avisos, 1 revisiones\n", informe["cuerpo"])
         self.assertTrue(informe["cuerpo"].endswith("CC BY 4.0."))
         self.assertEqual(informe["tipo"], "atalaya.semanal")
         self.assertFalse(contiene_ip(json.dumps(informe)))
@@ -329,3 +330,29 @@ class Semanal(ConAnalizador):
                         "[atalaya]\ninforme_semanal = no\n")
         self.assertFalse(self.analizar(lunes + timedelta(days=7, hours=2)).semanal)
         self.assertEqual(self.semanales(), [])
+
+
+class Fail2ban(ConAnalizador):
+    def setUp(self) -> None:
+        super().setUp()
+        self.configurar("[entrada.ssh]\ntipo = journald\nfuente = ssh_authlog\nunidad = ssh.service\n"
+                        "[entrada.f2b]\ntipo = fichero\nfuente = fail2ban\nruta = /var/log/fail2ban.log\n")
+        with open(os.path.join(os.path.dirname(os.path.dirname(__file__)), "datos", "fail2ban.txt"),
+                  encoding="utf-8") as fichero:
+            self.registro = fichero.read()
+
+    def test_baneos_al_parte_sin_ip_y_un_reinicio_no_avisa(self):
+        self.lote(otras=[("f2b", "fail2ban", self.registro)])
+        resumen = self.analizar()
+        self.assertEqual(resumen.avisos, 0)
+        dia = self.estado()["dias"]["2026-12-29"]
+        self.assertEqual((dia["baneos"], dia["paises_baneos"]), ({"sshd": 2, "nginx-http-auth": 1},
+                                                                  {"CN": 1, "DE": 1, "ES": 1}))
+        self.assertFalse(contiene_ip(json.dumps(self.estado())))
+
+    def test_parar_fail2ban_avisa(self):
+        parada = "2026-12-29 11:00:00,000 fail2ban.server         [1944]: INFO    Exiting Fail2ban\n"
+        self.lote(otras=[("f2b", "fail2ban", parada)])
+        self.assertEqual(self.analizar().avisos, 1)
+        (mensaje,) = self.mensajes()
+        self.assertEqual((mensaje["tipo"], mensaje["gravedad"]), ("fail2ban.parado", "urgente"))

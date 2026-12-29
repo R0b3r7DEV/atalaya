@@ -17,6 +17,7 @@ MAXIMO = 8 * 1024 * 1024
 DIAS = 15
 MAXIMO_USUARIOS = 300   # cuentas distintas por día (R6); las demás, en «otros»
 MAXIMO_ENTRADAS = 50
+MAXIMO_JAULAS = 100     # jaulas de fail2ban distintas por día; las demás, en «otras»
 MAXIMO_AVISOS = 200
 MAXIMO_PROBLEMAS = 50
 MAXIMO_REPETIDOS = 500
@@ -36,7 +37,7 @@ VACIO = {
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},
     "entradas": [], "paises": {}, "avisos": [], "enviados": {}, "en_parte": {}, "frenados": {}, "repetidos": 0,
-    "sin_enviar": 0, "problemas": [], "descartes": 0, "sin_paises": 0,
+    "sin_enviar": 0, "problemas": [], "descartes": 0, "sin_paises": 0, "baneos": {}, "paises_baneos": {},
 }
 
 

@@ -33,6 +33,10 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         "sistema.clave": frozenset({"usuario", "fichero", "cambio"}),    # nueva, cambiada, borrada, inseguro
         "sistema.puerto": frozenset({"protocolo", "puerto", "ambito", "cambio"}),  # abierto, cerrado
         "sistema.nftables": frozenset({"tabla", "cambio"}),              # nueva, cambiada, borrada, error
+        # fail2ban (ADR 0009). baneo: jaula y restaurado (1 si es un baneo que vuelve al arrancar, 0 si es nuevo).
+        # estado: cambio (arranca o para) de una jaula o, sin jaula, de todo fail2ban.
+        "fail2ban.baneo": frozenset({"jaula", "restaurado"}),
+        "fail2ban.estado": frozenset({"jaula", "cambio"}),
     }
 )
 

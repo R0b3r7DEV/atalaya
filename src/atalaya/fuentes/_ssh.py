@@ -8,12 +8,13 @@ escribe el atacante (el usuario) va en medio, y la IP se toma del final: un usua
 ssh2» no cambia la IP.
 """
 
-import ipaddress
 import re
 from datetime import datetime
 from typing import Iterator
 
 from atalaya.nucleo.contratos import Contexto, Evento
+
+from ._comun import pais as _pais
 
 _FIN = r" from (\S{1,45}) port \d{1,5}"
 _ACEPTADA = re.compile(
@@ -23,14 +24,6 @@ _ACEPTADA = re.compile(
 )
 _FALLO = re.compile(r"Failed (password|publickey|keyboard-interactive/pam|none) for (\S{1,64})" + _FIN + r" ssh2")
 _INVALIDO = re.compile(r"Invalid user .{0,1024}" + _FIN)
-
-
-def _pais(ip: str, contexto: Contexto) -> "str | None":
-    try:
-        ipaddress.ip_address(ip)
-    except ValueError:
-        return None
-    return contexto.pais(ip)  # la IP se queda aquí: el Evento solo lleva el país (R16)
 
 
 def eventos(mensaje: str, momento: datetime, fuente: str, contexto: Contexto) -> Iterator[Evento]:

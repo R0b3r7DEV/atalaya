@@ -1,0 +1,20 @@
+2026-12-29 07:01:05,956 fail2ban.server         [584]: INFO    --------------------------------------------------
+2026-12-29 07:01:05,956 fail2ban.server         [584]: INFO    Starting Fail2ban v1.1.0
+2026-12-29 07:01:05,956 fail2ban.jail           [584]: INFO    Creating new jail 'sshd'
+2026-12-29 07:01:05,974 fail2ban.filtersystemd  [584]: INFO    [sshd] Added journal match for: '_SYSTEMD_UNIT=ssh.service + _COMM=sshd'
+2026-12-29 07:01:05,975 fail2ban.filter         [584]: INFO      maxRetry: 5
+2026-12-29 07:01:05,976 fail2ban.jail           [584]: INFO    Jail 'sshd' started
+2026-12-29 07:06:15,058 fail2ban.filter         [584]: INFO    [sshd] Ignore 192.0.2.10 by ip
+2026-12-29 09:58:10,200 fail2ban.filter         [584]: INFO    [sshd] Found 198.51.100.9 - 2026-12-29 09:58:09
+2026-12-29 09:58:10,248 fail2ban.actions        [584]: NOTICE  [sshd] Ban 198.51.100.9
+2026-12-29 09:58:23,262 fail2ban.actions        [584]: NOTICE  [nginx-http-auth] Ban 2001:db8::5
+2026-12-29 09:58:23,313 fail2ban.server         [584]: INFO    Shutdown in progress...
+2026-12-29 09:58:23,379 fail2ban.server         [584]: INFO    Stopping all jails
+2026-12-29 09:58:23,580 fail2ban.actions        [584]: NOTICE  [sshd] Flush ticket(s) with nftables
+2026-12-29 09:58:23,600 fail2ban.actions        [584]: NOTICE  [sshd] Unban 198.51.100.9
+2026-12-29 09:58:23,666 fail2ban.jail           [584]: INFO    Jail 'sshd' stopped
+2026-12-29 09:58:23,667 fail2ban.server         [584]: INFO    Exiting Fail2ban
+2026-12-29 09:58:23,760 fail2ban.server         [1944]: INFO    Starting Fail2ban v1.1.0
+2026-12-29 09:58:23,771 fail2ban.jail           [1944]: INFO    Jail 'sshd' started
+2026-12-29 09:58:23,974 fail2ban.actions        [1944]: NOTICE  [sshd] Restore Ban 198.51.100.9
+2026-12-29 10:15:02,101 fail2ban.actions        [1944]: NOTICE  [sshd] Ban 203.0.113.7
