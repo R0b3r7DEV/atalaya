@@ -25,9 +25,10 @@ escape a la anterior:
 3. **Enlaces duros.** Un fichero con más de un nombre (`st_nlink > 1`) se rechaza: podría ser `/etc/shadow` con otro
    nombre dentro de `/var/log`. `atalaya comprobar` (H2) avisará si `fs.protected_hardlinks` está desactivado, que
    es lo que impide a un usuario crear esos enlaces a ficheros que no son suyos.
-4. **Que lo impida el núcleo de Linux.** La unidad de systemd del recolector (H2) solo ve lo que necesita
+4. **Que lo impida el núcleo de Linux.** La unidad de systemd del recolector solo ve lo que necesita
    (`TemporaryFileSystem=` y `BindReadOnlyPaths=` para `/var/log`, `InaccessiblePaths=` para el resto). Si las tres
-   primeras capas fallaran, `/home` o `/etc/shadow` ni siquiera existirían para el proceso.
+   primeras capas fallaran, `/home` o `/etc/shadow` ni siquiera existirían para el proceso. Para que sea así, la foto
+   y las medidas van en otra unidad ([ADR 0012](0012-unidades-de-systemd.md)).
 
 **Por qué importan las capas 2 y 3 aunque solo se vigile `/var/log`:** en Ubuntu 26.04, `/var/log` es
 `root:syslog 0775` (comprobado en el laboratorio el 2026-12-29). El usuario `syslog`, y quien comprometa rsyslog,
@@ -90,7 +91,7 @@ El estado del recolector se guarda en su carpeta con `escribir_atomico`. Nunca l
 ### En los siguientes
 
 La foto del sistema (usuarios, claves, sudo, puertos, nftables) tiene su propio [ADR 0006](0006-foto-del-sistema.md).
-La capa 4 llega con las unidades de systemd (H2).
+La capa 4 está en las unidades de systemd ([ADR 0012](0012-unidades-de-systemd.md)), comprobada en el laboratorio.
 
 ### Probado en el laboratorio (2026-12-29, lab-ubuntu)
 

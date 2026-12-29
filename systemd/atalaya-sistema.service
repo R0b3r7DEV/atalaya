@@ -1,0 +1,55 @@
+# Atalaya: la foto del sistema y las medidas (ADR 0006, ADR 0011, ADR 0012). Root, con rutas fijas del código.
+# Necesita ver más que el recolector de registros (la huella de /etc/shadow, las claves de /home), pero no abre
+# nada que salga de la configuración.
+[Unit]
+Description=Atalaya: foto del sistema y medidas
+Documentation=https://github.com/R0b3r7DEV/atalaya
+ConditionPathIsDirectory=/var/lib/atalaya/recogida
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -m atalaya recoger --parte sistema
+# Leer /etc/shadow para su huella; leer las claves como su dueño (setuid/setgid en un hijo); nft list ruleset
+# (CAP_NET_ADMIN, por netlink); el grupo atalaya en los lotes.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_NET_ADMIN CAP_CHOWN
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+# /home de solo lectura: los hijos leen ~/.ssh/authorized_keys como su dueño.
+ProtectHome=read-only
+# /var/lib/atalaya entera: el lote se mueve de recogida/ a entrada/ con rename, que no cruza montajes (EXDEV).
+ReadWritePaths=/var/lib/atalaya
+# /var/log no se tapa aunque no lo lea: si es un disco aparte, hay que poder medirlo (statvfs daría lo de encima).
+InaccessiblePaths=-/var/lib/atalaya/analizador -/var/lib/atalaya/salida -/var/lib/atalaya/paises -/etc/ssl/private
+# /var/www, /var/mail, /var/backups… no se tapan: son las carpetas personales de www-data, mail o backup, y una
+# clave en ~www-data/.ssh/authorized_keys (puesta desde una webshell) es justo lo que la foto tiene que ver.
+# De /etc/ssh, solo la configuración de sshd (la foto guarda su huella); las claves privadas del servidor, no.
+TemporaryFileSystem=/etc/ssh:ro
+BindReadOnlyPaths=/etc/ssh/sshd_config -/etc/ssh/sshd_config.d
+PrivateTmp=yes
+PrivateDevices=yes
+# Sin PrivateNetwork: los puertos (/proc/net) y nftables son los del sistema. Pero sin conectar a nada.
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @swap @reboot @raw-io @module @debug @obsolete @cpu-emulation @clock
+SystemCallErrorNumber=EPERM
+UMask=0077
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=16
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min

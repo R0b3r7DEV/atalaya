@@ -1,0 +1,11 @@
+[Unit]
+Description=Atalaya: analizar los lotes, cada 2 minutos
+Documentation=https://github.com/R0b3r7DEV/atalaya
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

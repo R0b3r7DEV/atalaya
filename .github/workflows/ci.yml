@@ -43,6 +43,10 @@ jobs:
         env:
           IMAGEN: ${{ matrix.sistema.imagen }}
         run: docker run --rm -v "$PWD:/r:ro" -w /r "$IMAGEN" ci/pruebas.sh
+      - name: Unidades de systemd con el systemd del sistema
+        env:
+          IMAGEN: ${{ matrix.sistema.imagen }}
+        run: docker run --rm -v "$PWD:/r:ro" -w /r "$IMAGEN" ci/unidades.sh
 
   revisiones:
     name: ShellCheck, cloud-init, Semgrep y zizmor

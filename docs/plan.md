@@ -77,7 +77,8 @@ laboratorio de pruebas.
 - [ ] `.deb` construido en la CI, reproducible, firmado; usuario de sistema y carpetas creados por el paquete.
 - [ ] `atalaya simular`: dice qué vigilaría y qué cambiaría, sin tocar nada.
 - [ ] Desinstalar deja el sistema como estaba (`apt purge`).
-- [ ] Unidades de systemd con el aislamiento del vigilante, comprobadas en las cuatro versiones.
+- [x] Unidades de systemd con el aislamiento del vigilante, comprobadas en las cuatro versiones (ADR 0012): la sintaxis
+      en la CI con el systemd de cada una, y lo que ve cada unidad en el laboratorio.
 
 ### H3. El laboratorio ataca
 
