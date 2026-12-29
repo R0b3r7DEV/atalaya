@@ -121,3 +121,75 @@ def escribir_atomico(ruta: str, datos: bytes, modo: int = 0o640) -> None:
         except FileNotFoundError:
             pass
         raise
+
+
+_CARPETA = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def _partes(ruta: str) -> list[str]:
+    if not ruta.startswith("/"):
+        raise FicheroInseguro(f"{ruta}: tiene que ser una ruta absoluta")
+    partes = [p for p in ruta.split("/") if p]
+    if any(p in (".", "..") for p in partes):
+        raise FicheroInseguro(f"{ruta}: no puede llevar «.» ni «..»")
+    return partes
+
+
+def _abrir_camino(partes: list[str], ruta: str) -> int:
+    """Abre las carpetas una a una desde «/», sin seguir enlaces. Devuelve el descriptor de la última."""
+    fd = os.open("/", _CARPETA)
+    try:
+        for parte in partes:
+            try:
+                siguiente = os.open(parte, _CARPETA, dir_fd=fd)
+            except OSError as error:
+                if error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise FicheroInseguro(f"{ruta}: «{parte}» es un enlace simbólico o no es una carpeta") from None
+                raise
+            os.close(fd)
+            fd = siguiente
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def abrir_carpeta_sin_enlaces(ruta: str) -> int:
+    """Capa 2 de R12 (ADR 0005): descriptor de la carpeta, sin haber seguido ningún enlace por el camino."""
+    return _abrir_camino(_partes(ruta), ruta)
+
+
+def abrir_sin_enlaces(ruta: str) -> int:
+    """Capas 2 y 3 de R12 (ADR 0005): abre un fichero normal sin seguir ningún enlace y con un solo nombre.
+
+    - Carpeta a carpeta desde «/», con O_NOFOLLOW y dir_fd: lo comprobado es justo lo que se abre. Un enlace en
+      cualquier punto hace fallar la apertura, así que no hace falta realpath (y no queda la carrera entre
+      comprobar y abrir, CWE-367).
+    - Un fichero con más de un nombre (st_nlink > 1) se rechaza: podría ser /etc/shadow con otro nombre.
+    Devuelve el descriptor; quien llama lo cierra.
+    """
+    partes = _partes(ruta)
+    if not partes:
+        raise FicheroInseguro(f"{ruta}: no es un fichero")
+    carpeta = _abrir_camino(partes[:-1], ruta)
+    try:
+        try:
+            fd = os.open(
+                partes[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY, dir_fd=carpeta
+            )
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise FicheroInseguro(f"{ruta}: es un enlace simbólico") from None
+            raise
+    finally:
+        os.close(carpeta)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise FicheroInseguro(f"{ruta}: no es un fichero normal")
+        if info.st_nlink != 1:
+            raise FicheroInseguro(f"{ruta}: tiene {info.st_nlink} nombres (enlace duro); no se vigila (R12)")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise

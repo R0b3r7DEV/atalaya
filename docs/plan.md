@@ -37,6 +37,8 @@ laboratorio de pruebas.
 
 ### H1. El núcleo, portado del vigilante
 
+- [x] Recolector de ficheros ([ADR 0005](adr/0005-recolector.md)): seguimiento con rotación, lotes y R12 por capas
+      (1 a 3), probado en el laboratorio. Faltan journald y las fotos del sistema.
 - [ ] Recolector genérico: sigue registros (con rotación), hace la foto del sistema y la deja en la carpeta
       compartida sin abrir nada por nombre en ella (la lección del 2026-12-28). R12 se vuelve a comprobar sobre la
       ruta real al abrir (`os.path.realpath` y `config.prohibida_en`), para que un enlace en el camino no lo salte.
