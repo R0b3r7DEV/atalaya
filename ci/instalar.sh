@@ -64,6 +64,15 @@ grep -E "^  (mal|aviso)" /tmp/comprobar || true
 # Una pasada de verdad de cada parte, como lo harían las unidades.
 atalaya recoger --parte sistema >/dev/null || falla "atalaya recoger --parte sistema"
 setpriv --reuid=atalaya --regid=atalaya --clear-groups atalaya analizar || falla "atalaya analizar"
+# simular, con el estado que acaba de dejar el analizador: corre, ve su foto y no cambia nada (ADR 0015).
+find /var/lib/atalaya /etc/atalaya -printf '%p %s %T@\n' | sort >/tmp/antes-simular
+codigo=0
+atalaya simular --horas 1 >/tmp/simular || codigo=$?
+if [ "$codigo" -gt 1 ] || ! grep -q "foto del sistema: comparada" /tmp/simular; then
+  cat /tmp/simular
+  falla "atalaya simular (código $codigo)"
+fi
+find /var/lib/atalaya /etc/atalaya -printf '%p %s %T@\n' | sort | diff -u /tmp/antes-simular - || falla "atalaya simular ha cambiado algo"
 
 echo "== Reinstalar"
 apt-get install -qq -y --reinstall "$deb" >/dev/null
