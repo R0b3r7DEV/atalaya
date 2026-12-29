@@ -78,7 +78,8 @@ laboratorio de pruebas.
       (ADR 0014: debhelper, sysusers y tmpfiles; procedencia firmada con Sigstore en cada cambio en main).
 - [x] `atalaya comprobar` (ADR 0013): si está bien instalada y si vigila de verdad (carpetas, enlaces, entradas,
       regla de nftables, unidades, lo que da cada entrada), con la orden que lo arregla.
-- [ ] `atalaya simular`: dice qué vigilaría y qué cambiaría, sin tocar nada.
+- [x] `atalaya simular` (ADR 0015): con la configuración y el estado reales, qué lee, qué reglas aplica y qué avisos
+      dejaría con lo de las últimas horas, sin tocar nada (probado en el laboratorio, con un usuario nuevo).
 - [x] Desinstalar deja el sistema como estaba (`apt purge`): probado en la CI en los cuatro sistemas y en el
       laboratorio, con una foto del sistema de ficheros antes y después.
 - [x] Unidades de systemd con el aislamiento del vigilante, comprobadas en las cuatro versiones (ADR 0012): la sintaxis

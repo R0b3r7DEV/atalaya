@@ -1,0 +1,310 @@
+"""`atalaya simular`: qué vigilaría y qué avisos mandaría ahora con la configuración real, sin cambiar nada (ADR 0015).
+
+Corre como root y hace una pasada de prueba de las últimas horas, con el mismo código que las de verdad, pero sin
+dejar nada escrito:
+
+- Como root: lee las entradas como el recolector (journald con «--since» y sin cursor; de los ficheros, el final,
+  con abrir_sin_enlaces), y hace la foto y las medidas. No toca la posición de nada ni deja ningún lote.
+- Como el usuario atalaya, en un proceso hijo (nucleo/hijo.py): carga la configuración con los módulos, lee una
+  copia del estado del analizador y pasa lo leído por las mismas fuentes, reglas y freno que el analizador
+  (analizador.pasada.decidir). Los mensajes se apuntan en vez de dejarse, y la copia del estado no se guarda. Así root
+  no carga ningún módulo (R19).
+
+Lo que contesta el hijo se valida entero, y cada aviso vuelve a pasar por el contrato (sin IPs, R16) y por limpiar
+(R5) antes de enseñarse.
+"""
+
+import json
+import os
+import pwd
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from .nucleo import hijo
+from .nucleo.contratos import Aviso, ContratoRoto, Gravedad
+from .nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces
+from .nucleo.texto import limpiar
+
+USUARIO = "atalaya"
+CONFIG = "/etc/atalaya"
+DATOS = "/var/lib/atalaya"
+HORAS = 24
+MAXIMO_HORAS = 7 * 24
+MAXIMO_ENTRADA = 20 * 1024 * 1024   # como en el recolector (R6)
+MAXIMO_TOTAL = 64 * 1024 * 1024
+TIEMPO_HIJO = 300
+MAXIMO_RESPUESTA = 1024 * 1024
+MAXIMO_AVISOS = 200
+MAXIMO_TEXTOS = 50
+CLASES = ("aviso", "parte", "semanal")
+CLAVES = {"config", "reglas", "estado", "eventos", "foto", "avisos", "frenados", "al_parte", "problemas"}
+
+
+@dataclass
+class Leido:
+    """Lo que ha leído root: por entrada, (tipo, dónde, fuente, bytes leídos); y lo que no pudo leer."""
+
+    entradas: "list[tuple[str, str, str, str, int]]" = field(default_factory=list)
+    foto: bool = False
+    medidas: bool = False
+    problemas: "list[str]" = field(default_factory=list)
+
+
+# --- Como root ---------------------------------------------------------------------------------------------------
+
+
+def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=None, hacer_medidas=None,
+         dueno: int = 0, hasta: str = "/", permitidas=None):
+    """Lee como el recolector, sin escribir nada. Devuelve (Leido, lote en memoria).
+
+    Lanza ErrorConfiguracion si la configuración no vale, igual que el recolector.
+    """
+    from .analizador import lotes
+    from .nucleo import entradas as entradas_
+    from .recolector import ajustes, foto, journald, medidas, seguir
+
+    journalctl = journalctl or journald.JOURNALCTL
+    hacer_foto = hacer_foto or foto.hacer
+    hacer_medidas = hacer_medidas or medidas.hacer
+    leidos = ajustes.leer_todo(carpeta, dueno, hasta, permitidas or entradas_.PERMITIDAS)
+    resultado = Leido()
+    lote = lotes.Lote("simulacion", ahora)
+    desde = int((ahora - timedelta(hours=horas)).timestamp())
+    total = 0
+    for entrada in leidos.entradas:
+        maximo = min(MAXIMO_ENTRADA, MAXIMO_TOTAL - total)
+        donde = entrada.ruta if entrada.tipo == "fichero" else f"unidad {entrada.unidad}"
+        datos, notas = b"", []
+        if maximo <= 0:
+            resultado.problemas.append(f"{entrada.nombre}: no cabe en la simulación (más de 64 MB en total)")
+        elif entrada.tipo == "fichero":
+            try:
+                datos, notas = seguir.leer_final(entrada.ruta, maximo)
+            except (OSError, FicheroInseguro) as error:
+                resultado.problemas.append(limpiar(f"{entrada.nombre}: {error}", 300))
+        else:
+            leido = journald.leer_desde(entrada.unidad, desde, maximo, journalctl)
+            if leido.error:
+                resultado.problemas.append(limpiar(f"{entrada.nombre}: {leido.error}", 300))
+            datos, notas = leido.datos, leido.notas
+        total += len(datos)
+        resultado.entradas.append((entrada.nombre, entrada.tipo, donde, entrada.fuente, len(datos)))
+        lote.entradas[entrada.nombre] = (entrada.fuente, datos, notas)
+    if leidos.foto.activa:
+        try:
+            lote.foto = hacer_foto(leidos.foto.ignorar_tablas)
+            resultado.foto = True
+        except (OSError, ValueError) as error:
+            resultado.problemas.append(limpiar(f"foto del sistema: {error}", 300))
+    if leidos.medidas.activa:
+        try:
+            # Por JSON y por la misma validación que al leer un lote: el analizador recibe exactamente eso.
+            lote.medidas = lotes._medidas(json.loads(json.dumps(hacer_medidas())))
+            resultado.medidas = True
+        except (OSError, ValueError, lotes.LoteInvalido) as error:
+            resultado.problemas.append(limpiar(f"medidas del sistema: {error}", 300))
+    lote.problemas = list(resultado.problemas)
+    return resultado, lote
+
+
+# --- En el hijo, como atalaya ------------------------------------------------------------------------------------
+
+
+def _mostrar(valor: object) -> str:
+    if isinstance(valor, bool):
+        return "sí" if valor else "no"
+    if isinstance(valor, (tuple, list)):
+        valor = ", ".join(str(v) for v in valor)
+    return str(valor) or "(nada)"
+
+
+def como_atalaya(carpeta: str, datos: str, lote, horas: int, ahora: datetime, dueno: int = 0,
+                 hasta: str = "/") -> bytes:
+    """Pasa el lote por las fuentes, las reglas y el freno, con una copia del estado que no se guarda. En JSON."""
+    from .analizador import estado as estados
+    from .analizador import pasada
+    from .nucleo import config, esquema, modulos, paises
+
+    respuesta: dict = {clave: [] for clave in ("config", "reglas", "avisos", "problemas")}
+    respuesta.update({"estado": "ausente", "eventos": {}, "foto": "no", "frenados": 0, "al_parte": 0})
+    externos = modulos.CARPETA_EXTERNOS if carpeta == CONFIG else os.path.join(carpeta, "modulos")
+    try:
+        capas = config.leer_capas(config.ficheros_de(carpeta), dueno, hasta)
+        cfg = config.validar(capas, esquema.crear(externos, dueno, hasta))
+        cargados = pasada._cargar(cfg, externos, dueno, hasta)
+    except config.ErrorConfiguracion as error:
+        respuesta["config"] = [limpiar(e, 300) for e in error.errores[:MAXIMO_TEXTOS]]
+        return json.dumps(respuesta, ensure_ascii=True).encode("ascii")
+    except Exception as error:  # noqa: BLE001 - un módulo que no carga también es un error de la configuración
+        respuesta["config"] = [limpiar(f"{type(error).__name__}: {error}", 300)]
+        return json.dumps(respuesta, ensure_ascii=True).encode("ascii")
+    respuesta["reglas"] = [
+        [modulo.nombre, {clave: limpiar(_mostrar(valor), 200) for clave, valor in sorted(opciones.items())}]
+        for modulo, opciones in cargados.reglas
+    ]
+    estado = json.loads(json.dumps(estados.VACIO))
+    try:
+        fd = abrir_carpeta_sin_enlaces(os.path.join(datos, "analizador"))
+    except (OSError, FicheroInseguro):
+        respuesta["estado"] = "error"
+    else:
+        try:
+            os.stat(estados.FICHERO, dir_fd=fd, follow_symlinks=False)
+            estado, problemas = estados.leer(fd)
+            respuesta["estado"] = "roto" if problemas else "bien"
+        except FileNotFoundError:
+            pass
+        finally:
+            os.close(fd)
+    if lote.foto is not None:
+        respuesta["foto"] = "comparada" if estado["foto"] is not None else "sin_anterior"
+    hoy = estados.dia(estado, ahora.date().isoformat())
+    eventos_antes = dict(hoy["entrada_eventos"])
+    al_parte_antes = sum(hoy["en_parte"].values())
+    indice = paises.leer(os.path.join(datos, "paises"))
+    contexto = pasada.contexto_real(ahora, indice)
+    resumen = pasada.Resumen()
+    apuntados = []
+
+    def apuntar(aviso: Aviso, clase: str, _servidor: str) -> bool:
+        if len(apuntados) < MAXIMO_AVISOS:
+            apuntados.append({"clase": clase, "tipo": aviso.tipo, "gravedad": aviso.gravedad.value,
+                              "titulo": aviso.titulo, "cuerpo": aviso.cuerpo})
+        return True
+
+    desde = ahora - timedelta(hours=horas)
+    pasada.decidir(cfg, cargados, contexto, ahora, estado, [lote], indice is not None, apuntar, resumen, desde)
+    respuesta["eventos"] = {
+        nombre: int(hoy["entrada_eventos"].get(nombre, 0)) - int(eventos_antes.get(nombre, 0))
+        for nombre in lote.entradas
+    }
+    respuesta["avisos"] = apuntados
+    respuesta["frenados"] = resumen.frenados
+    respuesta["al_parte"] = sum(hoy["en_parte"].values()) - al_parte_antes
+    respuesta["problemas"] = [limpiar(p, 300) for p in resumen.problemas[:MAXIMO_TEXTOS]]
+    return json.dumps(respuesta, ensure_ascii=True).encode("ascii")
+
+
+def leer_respuesta(datos: "bytes | None") -> "dict | None":
+    """Valida entera la respuesta del hijo. Cada aviso vuelve a pasar por el contrato; si algo no cuadra, nada."""
+    if datos is None:
+        return None
+    try:
+        crudo = json.loads(datos)
+        if not isinstance(crudo, dict) or set(crudo) != CLAVES:
+            return None
+        textos = lambda v: isinstance(v, list) and len(v) <= MAXIMO_TEXTOS and all(  # noqa: E731
+            isinstance(t, str) for t in v)
+        bien = (
+            textos(crudo["config"]) and textos(crudo["problemas"])
+            and isinstance(crudo["reglas"], list) and len(crudo["reglas"]) <= 100
+            and all(
+                isinstance(r, list) and len(r) == 2 and isinstance(r[0], str) and isinstance(r[1], dict)
+                and len(r[1]) <= 50 and all(isinstance(k, str) and isinstance(v, str) for k, v in r[1].items())
+                for r in crudo["reglas"]
+            )
+            and crudo["estado"] in ("ausente", "bien", "roto", "error")
+            and crudo["foto"] in ("no", "comparada", "sin_anterior")
+            and isinstance(crudo["eventos"], dict) and len(crudo["eventos"]) <= 100
+            and all(isinstance(k, str) and type(v) is int and 0 <= v < 2**62 for k, v in crudo["eventos"].items())
+            and all(type(crudo[c]) is int and 0 <= crudo[c] < 2**62 for c in ("frenados", "al_parte"))
+            and isinstance(crudo["avisos"], list) and len(crudo["avisos"]) <= MAXIMO_AVISOS
+        )
+        if not bien:
+            return None
+        avisos = []
+        for aviso in crudo["avisos"]:
+            if not isinstance(aviso, dict) or set(aviso) != {"clase", "tipo", "gravedad", "titulo", "cuerpo"}:
+                return None
+            if aviso["clase"] not in CLASES:
+                return None
+            avisos.append((aviso["clase"], Aviso(aviso["tipo"], Gravedad(aviso["gravedad"]), aviso["titulo"],
+                                                 aviso["cuerpo"], "simulacion")))
+    except (ValueError, TypeError, RecursionError, ContratoRoto):
+        return None
+    crudo["avisos"] = avisos
+    crudo["config"] = [limpiar(t, 300) for t in crudo["config"]]
+    crudo["problemas"] = [limpiar(t, 300) for t in crudo["problemas"]]
+    crudo["reglas"] = [(limpiar(n, 60), {limpiar(k, 60): limpiar(v, 200) for k, v in o.items()})
+                       for n, o in crudo["reglas"]]
+    return crudo
+
+
+# --- Todo junto --------------------------------------------------------------------------------------------------
+
+
+def _veces(n: int, palabra: str) -> str:
+    return f"{n} {palabra}" if n == 1 else f"{n} {palabra}s"
+
+
+def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str) -> "tuple[list[str], int]":
+    """Las líneas que se enseñan y el código de salida: 0 bien, 1 con problemas, 2 si no se ha podido simular."""
+    cuando = "la última hora" if horas == 1 else f"las últimas {horas} horas"
+    lineas = [f"Qué haría Atalaya con lo de {cuando} (no cambia nada)."]
+    if respuesta is None:
+        return lineas + [f"No se ha podido simular como el usuario {USUARIO}: lanza atalaya comprobar."], 2
+    if respuesta["config"]:
+        lineas.append(f"La configuración tiene {len(respuesta['config'])} error(es):")
+        return lineas + ["  - " + e for e in respuesta["config"]], 2
+    lineas.append("")
+    lineas.append("Lee:")
+    for nombre, tipo, donde, fuente, bytes_ in leido.entradas:
+        eventos = respuesta["eventos"].get(nombre, 0)
+        lineas.append(f"  {nombre}: {tipo}, {limpiar(donde, 200)}, fuente {fuente}: "
+                      f"{_veces(bytes_, 'byte')} y {_veces(eventos, 'evento')}.")
+    if not leido.entradas:
+        lineas.append("  ninguna entrada configurada.")
+    foto = {"no": "no se hace", "comparada": "comparada con la última que vio el analizador",
+            "sin_anterior": "sin una anterior con la que comparar (el analizador no ha visto ninguna)"}
+    lineas.append(f"  foto del sistema: {foto[respuesta['foto']] if leido.foto else 'no se hace'}.")
+    lineas.append(f"  carga y discos: {'sí' if leido.medidas else 'no'}.")
+    lineas.append("")
+    lineas.append(f"Aplica {_veces(len(respuesta['reglas']), 'regla')}:")
+    for nombre, opciones in respuesta["reglas"]:
+        texto = ", ".join(f"{k} = {v}" for k, v in opciones.items())
+        lineas.append(f"  {nombre}" + (f" ({texto})" if texto else ""))
+    if respuesta["estado"] != "bien":
+        estado = {"ausente": "el analizador no ha pasado todavía", "roto": "el estado del analizador está roto",
+                  "error": "no se puede abrir la carpeta del analizador"}[respuesta["estado"]]
+        lineas.append(f"(Sin estado del analizador: {estado}; se simula como si fuera la primera pasada.)")
+    lineas.append("")
+    avisos = respuesta["avisos"]
+    lineas.append(f"Dejaría {_veces(len(avisos), 'mensaje')} para el envío:" if avisos
+                  else "No dejaría ningún mensaje para el envío.")
+    for clase, aviso in avisos:
+        que = aviso.gravedad.value if clase == "aviso" else ("parte diario" if clase == "parte" else "informe semanal")
+        lineas.append(f"  [{que}] {aviso.titulo}")
+        lineas.extend("      " + linea for linea in aviso.cuerpo.splitlines())
+    lineas.append(f"Frenados (repetidos o por encima del cupo): {respuesta['frenados']}. "
+                  f"Solo para el parte diario: {respuesta['al_parte']}.")
+    lineas.append(f"Irían a {os.path.join(datos, 'salida')}; el envío por correo llega con el hito H4, así que de "
+                  "momento no salen del servidor.")
+    problemas = leido.problemas + respuesta["problemas"]
+    if problemas:
+        lineas.append("")
+        lineas.append("Problemas:")
+        lineas.extend("  - " + limpiar(p, 300) for p in dict.fromkeys(problemas))
+    return lineas, 1 if problemas else 0
+
+
+def simular(carpeta: str = CONFIG, datos: str = DATOS, horas: int = HORAS,
+            ahora: "datetime | None" = None) -> "tuple[list[str], int]":
+    from .nucleo.config import ErrorConfiguracion
+
+    ahora = ahora or datetime.now(timezone.utc).astimezone()
+    try:
+        leido, lote = leer(carpeta, horas, ahora)
+    except ErrorConfiguracion as error:
+        return [f"La configuración de {carpeta} tiene {len(error.errores)} error(es):"] + [
+            "  - " + limpiar(e, 400) for e in error.errores], 2
+    except (OSError, FicheroInseguro) as error:
+        return ["No se puede leer la configuración: " + limpiar(str(error), 400)], 2
+    try:
+        cuenta = pwd.getpwnam(USUARIO)
+    except KeyError:
+        return [f"No existe el usuario «{USUARIO}» (lo crea el paquete)."], 2
+    respuesta = leer_respuesta(hijo.como(
+        cuenta.pw_uid, cuenta.pw_gid, lambda: como_atalaya(carpeta, datos, lote, horas, ahora),
+        TIEMPO_HIJO, MAXIMO_RESPUESTA,
+    ))
+    return informe(leido, respuesta, horas, datos)

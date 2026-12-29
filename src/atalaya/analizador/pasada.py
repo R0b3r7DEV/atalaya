@@ -131,29 +131,52 @@ def pasada(
 def _pasada(
     cfg, cargados, contexto, ahora, propia, propia_fd, entrada_fd, salida_fd, dueno_lotes, con_paises
 ) -> Resumen:
-    general, ajustes_foto = cfg["atalaya"], cfg["foto"]
     resumen = Resumen()
     estado, resumen.problemas = estados.leer(propia_fd)
+    presentes = lotes.nombres(entrada_fd)
+    contados = set(estado["procesados"])
+    leidos = presentes[: lotes.MAXIMO_LOTES]
+
+    def cargar():
+        for nombre in leidos:
+            if nombre in contados:
+                continue  # ya contado en una pasada que no llegó a borrarlo
+            contados.add(nombre)
+            try:
+                yield lotes.leer(entrada_fd, nombre, dueno_lotes)
+            except (lotes.LoteInvalido, OSError) as error:
+                resumen.problemas.append(f"lote {nombre} descartado: {error}")
+
+    def dejar(aviso: Aviso, clase: str, servidor: str) -> bool:
+        return salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, clase, ahora, servidor), ahora)
+
+    decidir(cfg, cargados, contexto, ahora, estado, cargar(), con_paises, dejar, resumen)
+    estado["procesados"] = sorted(contados)
+    estados.podar(estado, int(ahora.timestamp()), cfg["atalaya"]["repetir_tras"], set(presentes))
+    estados.guardar(propia, estado)
+    # Después de guardar el estado: si algo falla antes, la siguiente pasada vuelve a leer lo mismo sin contarlo dos
+    # veces (los nombres están en «procesados»).
+    for nombre in leidos:
+        lotes.borrar(entrada_fd, nombre)
+    return resumen
+
+
+def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, resumen, desde=None) -> None:
+    """Lo que hace una pasada con unos lotes ya leídos: eventos, reglas, freno, parte e informe semanal.
+
+    Cambia «estado» y «resumen». Cada mensaje que toca dejar se da a dejar(aviso, clase, servidor), que devuelve False
+    si no hay sitio. La pasada los deja en la salida; `atalaya simular` solo los apunta (ADR 0015), y con «desde»
+    descarta los eventos de antes.
+    """
+    general, ajustes_foto = cfg["atalaya"], cfg["foto"]
     hoy = estados.dia(estado, ahora.date().isoformat())
     hoy["pasadas"] += 1
     if not con_paises:
         hoy["sin_paises"] += 1
     eventos: list[Evento] = []
     avisos: list[Aviso] = []
-    presentes = lotes.nombres(entrada_fd)
-    contados = set(estado["procesados"])
-    leidos = []
     raras: dict[str, int] = {}
-    for nombre in presentes[: lotes.MAXIMO_LOTES]:
-        leidos.append(nombre)
-        if nombre in contados:
-            continue  # ya contado en una pasada que no llegó a borrarlo
-        contados.add(nombre)
-        try:
-            lote = lotes.leer(entrada_fd, nombre, dueno_lotes)
-        except (lotes.LoteInvalido, OSError) as error:
-            resumen.problemas.append(f"lote {nombre} descartado: {error}")
-            continue
+    for lote in lotes_:
         resumen.lotes += 1
         hoy["lotes"] += 1
         avisos.extend(_problemas_del_recolector(lote))
@@ -161,6 +184,8 @@ def _pasada(
             if any(nota.startswith("descartados") for nota in notas):
                 hoy["descartes"] += 1
             interpretados = _interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen)
+            if desde is not None:
+                interpretados = [e for e in interpretados if e.momento >= desde]
             cabe = entrada in hoy["entrada_lotes"] or len(hoy["entrada_lotes"]) < lotes.MAXIMO_ENTRADAS  # R6
             if entrada in cargados.fuentes and cabe:
                 estados.sumar(hoy["entrada_lotes"], entrada)
@@ -193,24 +218,16 @@ def _pasada(
             if aviso.gravedad is not Gravedad.PARTE:
                 resumen.frenados += 1
             continue
-        if salida.escribir(propia_fd, salida_fd, salida.mensaje(decidido, "aviso", ahora, servidor), ahora):
+        if dejar(decidido, "aviso", servidor):
             control.mandado(decidido)
             resumen.avisos += 1
         else:
             control.sin_sitio()
-    resumen.parte = _parte(estado, general, ahora, servidor, propia_fd, salida_fd, contexto.nombre_pais)
-    resumen.semanal = _semanal(estado, general, ahora, servidor, propia_fd, salida_fd, contexto.nombre_pais)
+    resumen.parte = _parte(estado, general, ahora, servidor, dejar, contexto.nombre_pais)
+    resumen.semanal = _semanal(estado, general, ahora, servidor, dejar, contexto.nombre_pais)
     for problema in resumen.problemas:
         if len(hoy["problemas"]) < estados.MAXIMO_PROBLEMAS:
             hoy["problemas"].append(limpiar(problema, 200))
-    estado["procesados"] = sorted(contados)
-    estados.podar(estado, int(ahora.timestamp()), general["repetir_tras"], set(presentes))
-    estados.guardar(propia, estado)
-    # Después de guardar el estado: si algo falla antes, la siguiente pasada vuelve a leer lo mismo sin contarlo dos
-    # veces (los nombres están en «procesados»).
-    for nombre in leidos:
-        lotes.borrar(entrada_fd, nombre)
-    return resumen
 
 
 def _interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen) -> list[Evento]:
@@ -351,8 +368,7 @@ def _latido(estado: dict, ajustes_foto: dict, ahora: datetime) -> list[Aviso]:
     )]
 
 
-def _parte(estado: dict, general: dict, ahora: datetime, servidor: str, propia_fd: int, salida_fd: int,
-           nombre_pais) -> bool:
+def _parte(estado: dict, general: dict, ahora: datetime, servidor: str, dejar, nombre_pais) -> bool:
     if ahora.hour < general["hora_parte"]:
         return False
     ayer = (ahora.date() - timedelta(days=1)).isoformat()
@@ -367,14 +383,13 @@ def _parte(estado: dict, general: dict, ahora: datetime, servidor: str, propia_f
         datetime.fromtimestamp(ultima, ahora.tzinfo) if ultima is not None else None, general["avisos_por_tipo"],
         nombre_pais,
     )
-    if not salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, "parte", ahora, servidor), ahora):
+    if not dejar(aviso, "parte", servidor):
         return False  # el envío está lleno: se intenta en la siguiente pasada
     estado["parte"] = ayer
     return True
 
 
-def _semanal(estado: dict, general: dict, ahora: datetime, servidor: str, propia_fd: int, salida_fd: int,
-             nombre_pais) -> bool:
+def _semanal(estado: dict, general: dict, ahora: datetime, servidor: str, dejar, nombre_pais) -> bool:
     """Los lunes, a partir de hora_parte, el informe de la semana anterior (de lunes a domingo), una sola vez.
 
     La primera vez que corre el analizador apunta la semana en curso como hecha: esa semana no se vigila entera, así
@@ -396,7 +411,7 @@ def _semanal(estado: dict, general: dict, ahora: datetime, servidor: str, propia
         datetime.fromtimestamp(ultima, ahora.tzinfo) if ultima is not None else None, general["avisos_por_tipo"],
         nombre_pais,
     )
-    if not salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, "semanal", ahora, servidor), ahora):
+    if not dejar(aviso, "semanal", servidor):
         return False
     estado["semanal"] = semana
     return True
