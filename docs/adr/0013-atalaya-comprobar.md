@@ -1,6 +1,6 @@
 # 0013. `atalaya comprobar`: si está bien instalada y si vigila de verdad
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 Un vigilante que no vigila es peor que ninguno, porque da tranquilidad falsa. Hay fallos que no dan ningún error:
 
