@@ -1,6 +1,6 @@
 # 0006. La foto del sistema
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 Un atacante que entra quiere quedarse: crea un usuario, se mete en `sudo`, deja su clave en un `authorized_keys`,
 abre un puerto o toca el cortafuegos. Nada de eso deja por fuerza una línea en los registros. La foto del sistema
