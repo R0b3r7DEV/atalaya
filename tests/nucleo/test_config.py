@@ -46,7 +46,7 @@ class Capas(ConCarpeta):
 
     def test_sin_ficheros_salen_los_valores_por_defecto(self):
         final = self.cargar()
-        self.assertEqual(final["atalaya"], {"servidor": ""})
+        self.assertEqual(final["atalaya"], {"servidor": "", "hora_parte": 8, "avisos_por_tipo": 10, "repetir_tras": 3600})
         self.assertEqual(final.secciones["atalaya"]["servidor"].origen, "por defecto")
 
     def test_conf_d_va_encima_y_por_orden_con_su_origen(self):

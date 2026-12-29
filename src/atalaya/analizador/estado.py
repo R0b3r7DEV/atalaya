@@ -1,0 +1,93 @@
+"""El estado del analizador (ADR 0007): agregados por día, la última foto y el freno de los avisos. Nunca una IP.
+
+Lo escribe y lo lee solo el analizador, en su carpeta (0700). Aun así se valida al leerlo: si está roto, se empieza
+de cero y se avisa, en vez de fallar en cada pasada.
+"""
+
+import copy
+import json
+import os
+import stat
+
+from atalaya.nucleo.ficheros import escribir_atomico
+
+VERSION = 1
+FICHERO = "estado.json"
+MAXIMO = 8 * 1024 * 1024
+DIAS = 15
+MAXIMO_USUARIOS = 300   # cuentas distintas por día (R6); las demás, en «otros»
+MAXIMO_ENTRADAS = 50
+MAXIMO_AVISOS = 200
+MAXIMO_PROBLEMAS = 50
+MAXIMO_REPETIDOS = 500
+
+VACIO = {
+    "version": VERSION,
+    "dias": {},
+    "foto": None,             # texto de la última foto (sin IPs ni contenido de ficheros, ADR 0006)
+    "ultima_foto": None,      # segundos desde 1970 del lote que la trajo
+    "latido_avisado": None,   # ultima_foto de la que ya se avisó que faltaba la siguiente
+    "recientes": {},          # clave de aviso -> cuándo se mandó (freno de repetidos)
+    "repetidos": {},          # clave de aviso -> veces que se ha repetido sin mandarse
+    "procesados": [],         # lotes ya contados que quizá no se pudieron borrar
+    "parte": "",              # fecha del último parte dejado
+}
+DIA = {
+    "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},
+    "entradas": [], "paises": {}, "avisos": [], "enviados": {}, "en_parte": {}, "frenados": {}, "repetidos": 0,
+    "sin_enviar": 0, "problemas": [], "descartes": 0,
+}
+
+
+def _tipos_bien(valor: dict, modelo: dict) -> bool:
+    return isinstance(valor, dict) and all(
+        clave not in valor or valor[clave] is None or isinstance(valor[clave], type(defecto))
+        or (defecto is None and isinstance(valor[clave], (int, str)))
+        for clave, defecto in modelo.items()
+    )
+
+
+def leer(carpeta_fd: int) -> "tuple[dict, list[str]]":
+    try:
+        fd = os.open(FICHERO, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=carpeta_fd)
+    except FileNotFoundError:
+        return copy.deepcopy(VACIO), []
+    try:
+        datos = os.read(fd, MAXIMO + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+    finally:
+        os.close(fd)
+    try:
+        crudo = json.loads(datos) if 0 < len(datos) <= MAXIMO else None
+        if not _tipos_bien(crudo, VACIO) or crudo.get("version") != VERSION:
+            raise ValueError("estado")
+        estado = {**copy.deepcopy(VACIO), **{k: v for k, v in crudo.items() if k in VACIO}}
+        for fecha, dia in estado["dias"].items():
+            if not isinstance(fecha, str) or not _tipos_bien(dia, DIA):
+                raise ValueError("estado")
+            estado["dias"][fecha] = {**copy.deepcopy(DIA), **{k: v for k, v in dia.items() if k in DIA}}
+        return estado, []
+    except (ValueError, TypeError, RecursionError, AttributeError):
+        return copy.deepcopy(VACIO), ["el estado del analizador estaba roto; se empieza de cero"]
+
+
+def guardar(carpeta: str, estado: dict) -> None:
+    texto = json.dumps(estado, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    escribir_atomico(os.path.join(carpeta, FICHERO), texto.encode("utf-8"), 0o600)
+
+
+def dia(estado: dict, fecha: str) -> dict:
+    return estado["dias"].setdefault(fecha, copy.deepcopy(DIA))
+
+
+def sumar(contador: dict, clave: str, n: int = 1) -> None:
+    contador[clave] = contador.get(clave, 0) + n
+
+
+def podar(estado: dict, ahora: int, repetir: int, lotes_presentes: "set[str]") -> None:
+    for fecha in sorted(estado["dias"])[:-DIAS]:
+        del estado["dias"][fecha]
+    estado["recientes"] = {k: v for k, v in estado["recientes"].items() if 0 <= ahora - v < repetir}
+    if len(estado["repetidos"]) > MAXIMO_REPETIDOS:  # R6: las claves que más se repiten
+        mayores = sorted(estado["repetidos"].items(), key=lambda x: -x[1])[:MAXIMO_REPETIDOS]
+        estado["repetidos"] = dict(mayores)
+    estado["procesados"] = sorted(set(estado["procesados"]) & lotes_presentes)

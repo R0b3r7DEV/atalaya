@@ -26,6 +26,13 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         "ssh.entrada": frozenset({"usuario", "metodo", "clave"}),
         # Intento fallido. usuario solo si la cuenta existe (R8); existe: 1 o 0; metodo: password, usuario…
         "ssh.fallo": frozenset({"usuario", "existe", "metodo"}),
+        # Cambios entre dos fotos del sistema (ADR 0006, ADR 0007). cambio: qué ha pasado; detalle: antes y ahora.
+        "sistema.fichero": frozenset({"ruta", "cambio", "detalle"}),     # aparecido, desaparecido, cambiado…
+        "sistema.usuario": frozenset({"usuario", "cambio", "detalle"}),  # nuevo, borrado, uid, shell
+        "sistema.grupo": frozenset({"grupo", "usuario", "cambio"}),      # entra, sale
+        "sistema.clave": frozenset({"usuario", "fichero", "cambio"}),    # nueva, cambiada, borrada, inseguro
+        "sistema.puerto": frozenset({"protocolo", "puerto", "ambito", "cambio"}),  # abierto, cerrado
+        "sistema.nftables": frozenset({"tabla", "cambio"}),              # nueva, cambiada, borrada, error
     }
 )
 

@@ -1,6 +1,6 @@
-"""La orden «atalaya»: version, config y recoger.
+"""La orden «atalaya»: version, config, recoger y analizar.
 
-Las demás (analizar, enviar, simular) llegan con los hitos H1 y H2. Cada orden importa solo lo suyo: «recoger»
+Las demás (enviar, simular) llegan con los hitos H2 y H4. Cada orden importa solo lo suyo: «recoger»
 corre como root y no puede tener cargado el cargador de módulos ni ningún módulo (R19).
 """
 
@@ -80,6 +80,34 @@ def orden_recoger(carpeta: str, datos: str, salida=sys.stdout) -> int:
     return 1 if resumen.problemas else 0
 
 
+def orden_analizar(carpeta: str, datos: str, salida=sys.stdout) -> int:
+    """Una pasada del analizador (como el usuario atalaya). Devuelve 0 si ha ido bien, 1 si hubo problemas y 2 si
+    no pudo ni empezar (configuración o carpetas inseguras)."""
+    from .analizador import pasada
+    from .nucleo.config import ErrorConfiguracion
+    from .nucleo.ficheros import FicheroInseguro
+
+    try:
+        resumen = pasada.pasada(carpeta, datos)
+    except ErrorConfiguracion as error:
+        print(f"La configuración de {carpeta} tiene {len(error.errores)} error(es):", file=salida)
+        for linea in error.errores:
+            print("  - " + limpiar(linea, 400), file=salida)
+        return 2
+    except (OSError, FicheroInseguro) as error:
+        print("No se puede analizar: " + limpiar(str(error), 400), file=salida)
+        return 2
+    parte = ", parte diario dejado" if resumen.parte else ""
+    print(
+        f"{resumen.lotes} lotes, {resumen.eventos} eventos, {resumen.avisos} avisos para el envío "
+        f"({resumen.frenados} frenados){parte}.",
+        file=salida,
+    )
+    for problema in resumen.problemas:
+        print("  - " + limpiar(problema, 400), file=salida)
+    return 1 if resumen.problemas else 0
+
+
 def main(argumentos: "list[str] | None" = None) -> int:
     lector = argparse.ArgumentParser(prog="atalaya", description="Vigilante de ataques para Debian y Ubuntu.")
     ordenes = lector.add_subparsers(dest="orden", required=True)
@@ -89,10 +117,15 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden = ordenes.add_parser("recoger", help="una pasada del recolector (como root)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
+    orden = ordenes.add_parser("analizar", help="una pasada del analizador (como el usuario atalaya)")
+    orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
+    orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     args = lector.parse_args(argumentos)
     if args.orden == "version":
         print(f"atalaya {VERSION}")
         return 0
     if args.orden == "recoger":
         return orden_recoger(args.carpeta, args.datos)
+    if args.orden == "analizar":
+        return orden_analizar(args.carpeta, args.datos)
     return orden_config(args.carpeta)
