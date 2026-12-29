@@ -34,6 +34,10 @@ FOTO: Mapping[str, Opcion] = {
     ),
 }
 
+MEDIDAS: Mapping[str, Opcion] = {
+    "activa": Opcion(Booleano(), "sí", "Si es «no», no se mide la carga de la CPU ni los discos (ADR 0011)."),
+    "cada": Opcion(Duracion(60, 3600), "5m", "Cada cuánto se miden la carga y los discos."),
+}
 COMUN: Mapping[str, Opcion] = {
     "tipo": Opcion(Elegir(("fichero", "journald")), OBLIGATORIA, "De dónde se leen las líneas."),
     "fuente": Opcion(Texto(40, NOMBRE), OBLIGATORIA, "Módulo de fuentes que interpreta las líneas."),
@@ -70,4 +74,4 @@ def esquema_recolector(permitidas: "tuple[str, ...]" = PERMITIDAS) -> Esquema:
             return None
         return propias(crudo.get("tipo"), permitidas)
 
-    return Esquema({"foto": FOTO}, variables)
+    return Esquema({"foto": FOTO, "medidas": MEDIDAS}, variables)

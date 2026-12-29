@@ -20,10 +20,12 @@ NOMBRES = {
     "sistema.puerto": "cambios de puertos", "sistema.nftables": "cambios en nftables",
     "fail2ban.baneo": "baneos de fail2ban", "fail2ban.estado": "arranques y paradas de fail2ban",
     "nftables.paquete": "paquetes apuntados por nftables",
+    "recursos.disco": "medidas de los discos", "recursos.carga": "medidas de la carga",
 }
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 PASADAS_DIA = 24 * 60 // 2  # el temporizador del analizador va cada 2 minutos
 MAXIMO_LINEAS = 40          # las del contrato Aviso
+MAXIMOS = ("carga_max", "discos")  # en el informe semanal, el más alto de la semana, no la suma
 
 
 def _lista(contador: dict, cuantos: int = 5) -> str:
@@ -35,7 +37,12 @@ def juntar(dias: "list[dict]") -> dict:
     total = estados.dia({"dias": {}}, "total")
     for dia in dias:
         for clave, valor in dia.items():
-            if isinstance(valor, int):
+            if clave == "carga_max":
+                total[clave] = max(total[clave], valor)
+            elif clave == "discos":
+                for punto, uso in valor.items():
+                    total[clave][punto] = max(total[clave].get(punto, 0), uso)
+            elif isinstance(valor, int):
                 total[clave] += valor
             elif isinstance(valor, dict):
                 for nombre, n in valor.items():
@@ -85,7 +92,12 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
         for codigo, n in dia["paises_paquetes"].items():
             estados.sumar(origen, nombre_pais(codigo), n)
         lineas.append("  Desde: " + _lista(origen) + ".")
-    propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo", "nftables.paquete")
+    if dia["eventos"].get("recursos.carga") or dia["discos"]:
+        discos = ", ".join(f"{punto} {uso} %" for punto, uso in
+                           sorted(dia["discos"].items(), key=lambda x: (-x[1], x[0]))[:5])
+        lineas.append(f"Recursos: carga más alta, {dia['carga_max']} % de los núcleos (media de 15 minutos)."
+                      + (f" Discos, lo más lleno: {discos}." if discos else ""))
+    propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo", "nftables.paquete", "recursos.disco", "recursos.carga")
     otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in propios}
     if otros:
         lineas.append("Otros eventos: " + _lista(otros, 10) + ".")

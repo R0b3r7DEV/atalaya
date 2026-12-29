@@ -18,9 +18,16 @@ class Foto:
 
 
 @dataclass(frozen=True)
+class Medidas:
+    activa: bool = True
+    cada: int = 300
+
+
+@dataclass(frozen=True)
 class Ajustes:
     entradas: "list[Entrada]"
     foto: Foto
+    medidas: Medidas = Medidas()
 
 
 @dataclass(frozen=True)
@@ -44,7 +51,7 @@ def leer_todo(
     capas = config.leer_capas(config.ficheros_de(carpeta), dueno, hasta)
     valores = {}
     for seccion, claves in capas.valores.items():
-        if seccion == "foto":
+        if seccion in ("foto", "medidas"):
             valores[seccion] = dict(claves)
         elif seccion.startswith("entrada."):
             valores[seccion] = {clave: valor for clave, valor in claves.items() if clave in entradas.CLAVES_RECOLECTOR}
@@ -55,4 +62,8 @@ def leer_todo(
         for nombre, v in final.con_prefijo("entrada").items()
     ]
     foto = final["foto"]
-    return Ajustes(lista, Foto(foto["activa"], foto["cada"], tuple(foto["ignorar_tablas"])))
+    medidas = final["medidas"]
+    return Ajustes(
+        lista, Foto(foto["activa"], foto["cada"], tuple(foto["ignorar_tablas"])),
+        Medidas(medidas["activa"], medidas["cada"]),
+    )

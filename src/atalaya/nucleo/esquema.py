@@ -14,7 +14,7 @@ from typing import Mapping
 
 from . import entradas, modulos
 from .config import Booleano, Esquema, Opcion, SeccionInvalida
-from .entradas import FOTO, GENERAL, NOMBRE
+from .entradas import FOTO, GENERAL, MEDIDAS, NOMBRE
 
 ACTIVA = {"activa": Opcion(Booleano(), "sí", "Si es «no», la regla o la salida no se usa.")}
 
@@ -50,4 +50,4 @@ def crear(carpeta_modulos: str = modulos.CARPETA_EXTERNOS, dueno: int = 0, hasta
             return _juntar(seccion, ACTIVA, buscar("salidas", nombre).opciones)
         return None
 
-    return Esquema({"atalaya": GENERAL, "foto": FOTO}, variables)
+    return Esquema({"atalaya": GENERAL, "foto": FOTO, "medidas": MEDIDAS}, variables)

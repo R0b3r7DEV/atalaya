@@ -32,14 +32,15 @@ class ConAnalizador(ConCarpeta):
     def configurar(self, texto: str) -> None:
         self.escribir("conf/atalaya.conf", texto)
 
-    def lote(self, datos: str = "", foto: "str | None" = None, momento=AHORA, problemas=None, otras=()) -> str:
+    def lote(self, datos: str = "", foto: "str | None" = None, momento=AHORA, problemas=None, otras=(),
+             medidas=None) -> str:
         recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
         entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
         try:
             partes = [("ssh", "ssh_authlog", datos.encode(), [])] if datos else []
             partes += [(nombre, fuente, texto.encode(), []) for nombre, fuente, texto in otras]
             return lote.escribir(recogida, entrada, os.getgid(), momento, partes, problemas,
-                                 foto.encode() if foto is not None else None)
+                                 foto.encode() if foto is not None else None, medidas)
         finally:
             os.close(recogida)
             os.close(entrada)
@@ -371,3 +372,33 @@ class Nftables(ConAnalizador):
         dia = self.estado()["dias"]["2026-12-28"]
         self.assertEqual((dia["paquetes"], dia["paises_paquetes"]), ({"tcp/23": 2, "tcp/3389": 1}, {"CN": 3}))
         self.assertFalse(contiene_ip(json.dumps(self.estado())))
+
+
+class Medidas(ConAnalizador):
+    MEDIDAS = {"carga": [0.5, 1.0, 1.5], "nucleos": 2, "discos": [
+        {"punto": "/", "uso": 95, "inodos": 20}, {"punto": "/mnt/10.0.0.1", "uso": 30},
+    ]}
+
+    def test_medidas_al_estado_y_aviso_del_disco_lleno(self):
+        self.lote(medidas=self.MEDIDAS)
+        self.assertEqual(self.analizar().avisos, 1)
+        dia = self.estado()["dias"]["2026-12-28"]
+        self.assertEqual((dia["carga_max"], dia["discos"]), (75, {"/": 95, "(un disco)": 30}))
+        (mensaje,) = self.mensajes()
+        self.assertEqual((mensaje["tipo"], mensaje["titulo"]), ("recursos.disco", "El disco / está al 95 %"))
+        self.assertFalse(contiene_ip(json.dumps(self.estado())))
+
+    def test_medidas_con_otra_forma_invalidan_el_lote(self):
+        raras = [
+            {**self.MEDIDAS, "otra": 1}, {**self.MEDIDAS, "carga": [1, 2]}, {**self.MEDIDAS, "nucleos": True},
+            {**self.MEDIDAS, "carga": [1, 2, -1]}, {**self.MEDIDAS, "discos": [{"punto": "/", "uso": 101}]},
+            {**self.MEDIDAS, "discos": [{"punto": "", "uso": 1}]}, {**self.MEDIDAS, "discos": [{"uso": 1}]},
+            {**self.MEDIDAS, "discos": [{"punto": "/", "uso": 1, "x": 1}]},
+            {**self.MEDIDAS, "discos": [{"punto": "/", "uso": 1}] * 21},
+        ]
+        for medidas in raras:
+            with self.subTest(medidas=str(medidas)[:80]):
+                self.lote(medidas=medidas)
+                resumen = self.analizar()
+                self.assertEqual(resumen.eventos, 0)
+                self.assertTrue(any("medidas" in p for p in resumen.problemas))

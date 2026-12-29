@@ -137,3 +137,18 @@ class ParteNftables(unittest.TestCase):
         self.assertIn("nftables: 4 paquetes apuntados. Puertos más probados: tcp/23 (3), icmp (1).", cuerpo)
         self.assertIn("  Desde: China (4).", cuerpo)
         self.assertNotIn("Otros eventos", cuerpo)
+
+
+class ParteRecursos(unittest.TestCase):
+    def test_recursos_en_el_parte_y_el_maximo_de_la_semana(self):
+        from atalaya.analizador import estado, parte
+
+        lunes, martes = estado.dia({"dias": {}}, "a"), estado.dia({"dias": {}}, "b")
+        lunes["carga_max"], lunes["discos"], lunes["eventos"] = 40, {"/": 50, "/var": 10}, {"recursos.carga": 3}
+        martes["carga_max"], martes["discos"] = 20, {"/": 70}
+        total = parte.juntar([lunes, martes])
+        self.assertEqual((total["carga_max"], total["discos"]), (40, {"/": 70, "/var": 10}))
+        cuerpo = parte._cuerpo(lunes, None, 10, str, 720)
+        self.assertIn("Recursos: carga más alta, 40 % de los núcleos (media de 15 minutos). Discos, lo más lleno: "
+                      "/ 50 %, /var 10 %.", cuerpo)
+        self.assertNotIn("Otros eventos", cuerpo)

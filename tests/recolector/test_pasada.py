@@ -29,7 +29,7 @@ class Pasada(ConCarpeta):
     def pasar(self):
         return pasada.pasada(
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo, self.carpeta,
-            (os.path.join(self.carpeta, "log"),), hacer_foto=None,
+            (os.path.join(self.carpeta, "log"),), hacer_foto=None, hacer_medidas=None,
         )
 
     def añadir(self, texto: str) -> None:
@@ -126,3 +126,37 @@ class Pasada(ConCarpeta):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConMedidas(Pasada):
+    def pasar_con(self, momento, hacer):
+        return pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
+            (os.path.join(self.carpeta, "log"),), hacer_foto=None, hacer_medidas=hacer,
+        )
+
+    def test_las_medidas_van_en_el_lote_cada_cinco_minutos(self):
+        from datetime import timedelta
+
+        medida = {"carga": [0.1, 0.2, 0.3], "nucleos": 2, "discos": []}
+        resumen = self.pasar_con(AHORA, lambda: medida)
+        self.assertTrue(resumen.medidas)
+        with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
+            self.assertEqual(json.load(fichero)["medidas"], medida)
+        self.assertIsNone(self.pasar_con(AHORA + timedelta(minutes=4), lambda: medida).lote)
+        self.assertTrue(self.pasar_con(AHORA + timedelta(minutes=5), lambda: medida).medidas)
+
+    def test_si_no_se_puede_medir_es_un_problema_y_no_se_reintenta_en_cada_pasada(self):
+        from datetime import timedelta
+
+        def rota():
+            raise OSError("sin /proc")
+
+        resumen = self.pasar_con(AHORA, rota)
+        self.assertEqual(resumen.problemas, ["medidas del sistema: sin /proc"])
+        self.assertIsNone(self.pasar_con(AHORA + timedelta(minutes=1), rota).lote)
+
+    def test_desactivadas(self):
+        self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.registro}\n"
+                        "[medidas]\nactiva = no\n")
+        self.assertIsNone(self.pasar_con(AHORA, lambda: {"carga": [0, 0, 0], "nucleos": 1, "discos": []}).lote)

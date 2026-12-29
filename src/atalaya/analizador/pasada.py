@@ -163,6 +163,8 @@ def _pasada(
             eventos.extend(_interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen))
         if lote.foto is not None:
             eventos.extend(_foto(lote, estado, hoy, resumen))
+        if lote.medidas is not None:
+            eventos.extend(_medidas(lote))
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
@@ -250,6 +252,21 @@ def _foto(lote, estado, hoy, resumen) -> list[Evento]:
     return eventos
 
 
+def _medidas(lote) -> list[Evento]:
+    """Las medidas del lote como eventos (ADR 0011). Un punto de montaje que no puede salir (lleva algo con forma de
+    IP, como /mnt/10.0.0.1) va como «(un disco)»: la medida cuenta igual."""
+    medidas = lote.medidas
+    carga = round(100 * medidas["carga"][2] / medidas["nucleos"])  # la media de 15 minutos, por núcleo
+    eventos = [Evento("recursos.carga", lote.momento, "medidas", {"carga": carga, "nucleos": medidas["nucleos"]})]
+    for disco in medidas["discos"]:
+        datos = {clave: disco[clave] for clave in ("uso", "inodos") if clave in disco}
+        try:
+            eventos.append(Evento("recursos.disco", lote.momento, "medidas", {"punto": disco["punto"], **datos}))
+        except ContratoRoto:
+            eventos.append(Evento("recursos.disco", lote.momento, "medidas", {"punto": "(un disco)", **datos}))
+    return eventos
+
+
 def _contar(estado: dict, evento: Evento, ahora: datetime) -> None:
     dia = estados.dia(estado, evento.momento.astimezone(ahora.tzinfo).date().isoformat())
     estados.sumar(dia["eventos"], evento.tipo)
@@ -274,6 +291,12 @@ def _contar(estado: dict, evento: Evento, ahora: datetime) -> None:
         clave = nombre if nombre in dia["paquetes"] or len(dia["paquetes"]) < estados.MAXIMO_PUERTOS else "otros"
         estados.sumar(dia["paquetes"], clave)
         estados.sumar(dia["paises_paquetes"], evento.pais)
+    elif evento.tipo == "recursos.carga":
+        dia["carga_max"] = max(dia["carga_max"], int(evento.datos.get("carga", 0)))
+    elif evento.tipo == "recursos.disco":
+        punto = str(evento.datos.get("punto", "?"))
+        if punto in dia["discos"] or len(dia["discos"]) < estados.MAXIMO_DISCOS:
+            dia["discos"][punto] = max(dia["discos"].get(punto, 0), int(evento.datos.get("uso", 0)))
     elif evento.tipo == "ssh.entrada" and len(dia["entradas"]) < estados.MAXIMO_ENTRADAS:
         dia["entradas"].append({
             "hora": evento.momento.astimezone(ahora.tzinfo).strftime("%H:%M"),

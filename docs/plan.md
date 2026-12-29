@@ -53,8 +53,10 @@ laboratorio de pruebas.
       (aviso si se para fail2ban o una jaula); probado en el laboratorio.
 - [x] nftables ([ADR 0010](adr/0010-nftables.md)): fuente opcional con los paquetes que apunta una regla `log` del
       administrador, leídos del journal del núcleo (`unidad = kernel`); probada en el laboratorio.
-- [ ] Fuentes: SSH (auth.log y journald), fail2ban y nftables, hechas; faltan CPU y disco. Usuarios, sudo y puertos
-      van en la foto del sistema.
+- [x] CPU y disco ([ADR 0011](adr/0011-cpu-y-disco.md)): el recolector mide la carga y los discos locales cada 5
+      minutos y la regla `recursos` avisa si un disco se llena o la CPU no para; probado en el laboratorio.
+- [x] Fuentes: SSH (auth.log y journald), fail2ban y nftables. Usuarios, sudo y puertos van en la foto del sistema;
+      CPU y disco, en las medidas.
 - [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
 
 - [ ] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el
