@@ -1,6 +1,6 @@
 # 0008. El país de cada IP
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 Los avisos dicen desde qué país llega un ataque, nunca la IP (R16). Para saberlo hace falta una base de rangos de
 direcciones, y el analizador, que es quien la necesita, no tiene red (R13). Este ADR fija de dónde sale la base, cómo
