@@ -191,10 +191,10 @@ class DeAtalaya(ConCarpeta):
         self.assertEqual(
             (textos["Entrada ssh"], textos["Entrada nf"], textos["Entrada f2b"]), ("bien", "aviso", "aviso")
         )
-        # Recién instalado (un solo día con pasadas): lo que no da nada es una nota, no un aviso.
+        # Recién instalado (un solo día con pasadas): sin datos o sin eventos es una nota, no un aviso.
         respuesta["activos"] = 1
         textos = {r.texto.split(":")[0]: r.nivel for r in c.lo_del_analizador(respuesta, HOY)}
-        self.assertEqual((textos["Entrada nf"], textos["Entrada f2b"]), ("nota", "aviso"))
+        self.assertEqual((textos["Entrada ssh"], textos["Entrada nf"], textos["Entrada f2b"]), ("bien", "nota", "nota"))
 
     def test_estado_roto_y_configuracion_mala(self):
         self.escribir("datos/analizador/estado.json", "{roto")

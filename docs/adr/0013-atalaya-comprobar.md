@@ -59,7 +59,8 @@ El analizador cuenta ahora, por día y por entrada de la configuración, los lot
   aparezca en ningún lote mientras el analizador sí pasa. Solo se avisa cuando el analizador lleva al menos 2 días
   pasando; antes es una nota, para que una instalación recién hecha no salga llena de avisos.
 - **Da datos, pero ningún evento.** El programa escribe, pero la fuente no entiende las líneas: un formato de
-  registro cambiado, o la fuente que no toca.
+  registro cambiado, o la fuente que no toca. También aquí se espera a los 2 días: al instalar el paquete en el
+  laboratorio, las únicas líneas de SSH eran las de cerrar la sesión de quien instalaba, que no son eventos.
 
 ### Root solo para lo que lo necesita
 
