@@ -18,7 +18,6 @@ import os
 import pwd
 import re
 import stat
-import subprocess
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -26,6 +25,8 @@ from datetime import date, datetime, timedelta
 from .nucleo import hijo
 from .nucleo.config import ErrorConfiguracion
 from .nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, abrir_sin_enlaces
+from .nucleo.systemd import SYSTEMCTL
+from .nucleo.systemd import ejecutar as _ejecutar
 from .nucleo.texto import limpiar
 
 BIEN, NOTA, AVISO, MAL = "bien", "nota", "aviso", "mal"
@@ -35,14 +36,9 @@ LECTORES = "atalaya-conf"  # el grupo que lee la configuración
 CONFIG = "/etc/atalaya"
 DATOS = "/var/lib/atalaya"
 SYSCTL = "/proc/sys/fs"
-SYSTEMCTL = "/usr/bin/systemctl"
 JOURNALCTL = "/usr/bin/journalctl"
 NFT = "/usr/sbin/nft"
-ENTORNO = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "SYSTEMD_PAGER": "",
-           "SYSTEMD_COLORS": "0", "SYSTEMD_LOG_LEVEL": "warning"}
-TIEMPO = 30            # segundos por programa lanzado
 TIEMPO_HIJO = 120      # el hijo lee la base de países entera (unos segundos)
-MAXIMO_SALIDA = 64 * 1024 * 1024
 MAXIMO_RESPUESTA = 256 * 1024
 DIAS = 7               # lo que mira del estado del analizador
 LOTE_VIEJO = 15 * 60   # un lote sin analizar más viejo que esto: el analizador no pasa
@@ -169,21 +165,6 @@ def protecciones(carpeta: str = SYSCTL) -> "list[Resultado]":
                 f"Actívalo: sysctl -w fs.{nombre}=1, y en /etc/sysctl.d para que dure."
             )))
     return resultados
-
-
-def _ejecutar(argumentos: "list[str]") -> "bytes | None":
-    """Salida de un programa de ruta fija, sin intérprete de órdenes; None si no está, falla o tarda."""
-    if not os.path.isfile(argumentos[0]):
-        return None
-    try:
-        hecho = subprocess.run(  # noqa: S603 - ruta fija y argumentos en lista, sin intérprete de órdenes
-            argumentos, stdin=subprocess.DEVNULL, capture_output=True, env=ENTORNO, timeout=TIEMPO, check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if hecho.returncode != 0 or len(hecho.stdout) > MAXIMO_SALIDA:
-        return None
-    return hecho.stdout
 
 
 def entradas(lista, ejecutar=_ejecutar) -> "list[Resultado]":
