@@ -68,7 +68,16 @@ en un mensaje, tampoco en los de error. Se recomienda una **contraseña de aplic
 se roba, no abre el correo personal de nadie.
 
 El envío solo carga las secciones que necesita (`[atalaya]` y `[salida.*]`): el código de las reglas y las fuentes de
-terceros (R19) no corre nunca en el proceso que tiene la clave.
+terceros (R19) no corre nunca en el proceso que tiene la clave. Y al revés: el analizador comprueba `[salida.correo]`
+con el resto de la configuración, pero sin cargar nada de red (R13).
+
+**Cambia el contrato de las salidas** del ADR 0004: en vez de `enviar(aviso, opciones, contexto)`, una por aviso, es
+`enviar(envio, opciones, clave)`, con el asunto y el cuerpo ya redactados y limpios. Así toda salida nueva hereda R4 y
+R16. Solo puede haber una activa a la vez.
+
+**El paquete pasa a depender de `ca-certificates`**, los certificados del sistema: sin ellos no se puede comprobar el del
+servidor de correo, y no saldría ningún aviso. La descarga de países ya los necesitaba. `openssl` hace falta solo al
+construirlo, para las pruebas.
 
 ### 4. Cuándo sale
 

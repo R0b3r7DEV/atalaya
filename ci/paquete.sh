@@ -11,7 +11,7 @@ salida=${1:?Uso: ci/paquete.sh <carpeta de salida>}
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 # Las dependencias de debian/control más make y dpkg-dev; sin build-essential (gcc…): aquí no se compila nada.
-apt-get install -qq -y --no-install-recommends debhelper dh-python python3 make dpkg-dev lintian >/dev/null
+apt-get install -qq -y --no-install-recommends debhelper dh-python python3 openssl make dpkg-dev lintian >/dev/null
 
 # shellcheck source=/dev/null
 . /etc/os-release

@@ -7,7 +7,8 @@ set -Eeuo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -qq -y --no-install-recommends python3 >/dev/null
+# openssl: solo para las pruebas, que crean los certificados del servidor de correo de mentira.
+apt-get install -qq -y --no-install-recommends python3 openssl >/dev/null
 
 # shellcheck source=/dev/null
 . /etc/os-release
