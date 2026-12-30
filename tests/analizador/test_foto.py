@@ -266,5 +266,43 @@ class ParteVigilaDesdeHoy(unittest.TestCase):
         self.assertEqual(semana["vigila_desde_hoy"], ["cron", "systemd", "entrar", "puertas"])
 
 
+class LoQueNoSePuedeComparar(unittest.TestCase):
+    def test_una_casa_que_no_se_puede_leer_avisa_y_no_da_desaparecidos(self):
+        antes = foto_2(entrar=f"huella ~ana/.bashrc {H1} 1000 0644\nhuella ~luis/.bashrc {H1} 1001 0644\n")
+        ciega = foto_2(entrar="huella ~ana/* error\n")
+        self.assertEqual(cambios(antes, ciega), [
+            ("sistema.fichero", {"ruta": "~ana/*", "cambio": "error"}),
+            ("sistema.fichero", {"ruta": "~luis/.bashrc", "cambio": "desaparecido"}),
+        ])
+        # Al volver, sale todo lo suyo (no se sabe qué ha pasado mientras), sin un «desaparecido» de la marca.
+        self.assertEqual(cambios(ciega, antes.replace(f"huella ~luis/.bashrc {H1} 1001 0644\n", "")), [
+            ("sistema.fichero", {"ruta": "~ana/.bashrc", "cambio": "aparecido"}),
+        ])
+
+    def test_sin_indice_de_dpkg_no_se_comparan_las_unidades_de_paquete(self):
+        lib = "/usr/lib/systemd/system"
+        antes = foto_2(systemd=f"carpeta {lib} 0 0755\nenlace {lib}/sshd.service ssh.service\n")
+        sin = foto_2(systemd=f"carpeta {lib} sin-indice\n")
+        self.assertEqual(foto.interpretar(sin.encode()).raras, 0)
+        self.assertEqual((cambios(antes, sin), cambios(sin, antes)), ([], []))
+
+    def test_una_carpeta_que_se_empieza_a_mirar_es_linea_base(self):
+        antes = foto_2()
+        nueva = foto_2(puertas=f"carpeta /etc/modprobe.d 0 0755\nhuella /etc/modprobe.d/a.conf {H1} 0 0644\n")
+        self.assertEqual(cambios(antes, nueva), [])
+        # Pero si antes se miraba y no existía, sí es un cambio.
+        ausente = foto_2(puertas="carpeta /etc/modprobe.d ausente\n")
+        self.assertEqual([d["ruta"] for _, d in cambios(ausente, nueva)], ["/etc/modprobe.d", "/etc/modprobe.d/a.conf"])
+        # Y una carpeta insegura avisa siempre.
+        insegura = foto_2(cron="carpeta /var/spool/cron/crontabs inseguro\n")
+        self.assertEqual(cambios(antes, insegura),
+                         [("sistema.fichero", {"ruta": "/var/spool/cron/crontabs", "cambio": "inseguro"})])
+
+    def test_un_enlace_nuevo_dice_a_donde_apunta(self):
+        self.assertEqual(cambios(foto_2(), foto_2(systemd="enlace /etc/systemd/system/x.service /tmp/x.service\n")), [
+            ("sistema.fichero", {"ruta": "/etc/systemd/system/x.service", "cambio": "aparecido",
+                                 "detalle": "enlace: /tmp/x.service"})])
+
+
 if __name__ == "__main__":
     unittest.main()

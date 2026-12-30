@@ -3,10 +3,11 @@
 Un atacante que entra da varios pasos para quedarse (un usuario, sudo, una clave, una unidad…) en pocos minutos; una
 persona tarda mucho más. Con una entrada (por SSH, o una sesión que empieza) y `pasos` o más en los `minutos`
 siguientes, la regla da un aviso CRITICO con la lista de los pasos. Vuelve a avisar al llegar a 4, 8 y 16 pasos.
+Cada paso es del usuario que entró el último; si volvió a entrar entre paso y paso, cuentan juntos.
 
-Quien entra por la web no deja entrada: un paso con nadie conectado, sin entradas ni apt trabajando en los `minutos`
-anteriores y lejos del arranque es un «fantasma», también CRITICO. Si no se sabe quién está conectado, no hay
-fantasma: mejor callar que avisar en falso.
+Quien entra por la web no deja entrada: un paso con nadie conectado, sin entradas en los `minutos` anteriores y lejos
+del arranque es un «fantasma», también CRITICO. Lo que explica apt (sistema_cambios.puede_ser_de_apt) no es un paso.
+Si no se sabe quién está conectado, no hay fantasma: mejor callar que avisar en falso.
 
 Los avisos sueltos de cada paso (sistema_cambios, fail2ban_parado…) siguen como siempre: esta regla va además.
 """
@@ -17,7 +18,8 @@ from typing import Iterable, Iterator
 
 from atalaya.nucleo.config import Booleano, Entero, Lista, Opcion, Texto
 from atalaya.nucleo.contratos import API, Aviso, Contexto, Evento, Gravedad  # noqa: F401 - API es del contrato
-from atalaya.reglas.sistema_cambios import describir
+from atalaya.nucleo.rutas import en_masa
+from atalaya.reglas.sistema_cambios import de_skel, describir, puede_ser_de_apt
 
 NOMBRE = "cadena"
 OPCIONES = {
@@ -41,7 +43,7 @@ ARRANQUE = timedelta(minutes=10)  # cloud-init crea usuarios y claves sin nadie 
 MAXIMO_LINEAS = 30
 REPETIR = 7200
 METODOS = {"password": "con contraseña", "publickey": "con clave", "keyboard-interactive/pam": "con contraseña (PAM)"}
-ACTIVIDAD = ("ssh.entrada", "sistema.sesion", "sistema.apt")
+ACTIVIDAD = ("ssh.entrada", "sistema.sesion")
 # Un cambio de contenido en ellos a la vez que un evento de usuario o de grupo es el mismo paso (crear o borrar una
 # cuenta): contarlo sería contar dos veces. Sin ese evento sí es un paso (la contraseña de root escrita a mano), y un
 # cambio de dueño o de permisos lo es siempre.
@@ -52,16 +54,17 @@ def _dato(evento: Evento, campo: str) -> str:
     return str(evento.datos.get(campo, "?"))
 
 
-def es_paso(evento: Evento) -> bool:
-    """Un paso para quedarse, según el ADR 0020. Lo que coincide con lo que instaló apt no lo es, ni lo que
-    desaparece (borrar no es quedarse). Los ficheros de cuentas, además, los filtra _pasos."""
+def es_paso(evento: Evento, apts: "Iterable[Evento]" = ()) -> bool:
+    """Un paso para quedarse, según el ADR 0020. Lo que explica apt («apts», sus eventos) no lo es, ni lo que
+    desaparece (borrar no es quedarse). Los ficheros de cuentas y los de skel, además, los filtra _pasos."""
+    if puede_ser_de_apt(evento, apts):
+        return False
     tipo, cambio = evento.tipo, evento.datos.get("cambio")
     return (
         (tipo == "sistema.usuario" and cambio in ("nuevo", "uid", "shell"))
         or (tipo == "sistema.grupo" and cambio == "entra")
         or (tipo == "sistema.clave" and cambio in ("nueva", "cambiada"))
-        or (tipo == "sistema.fichero" and (evento.datos.get("apt") != 1 or cambio == "permisos")
-            and cambio != "desaparecido")
+        or (tipo == "sistema.fichero" and cambio != "desaparecido")
         or (tipo == "sistema.puerto" and cambio == "abierto" and evento.datos.get("ambito") == "red")
         or (tipo == "sistema.nftables" and cambio in ("cambiada", "borrada"))
         or (tipo == "fail2ban.estado" and cambio == "para")
@@ -69,17 +72,23 @@ def es_paso(evento: Evento) -> bool:
 
 
 def _pasos(todos: "list[Evento]") -> "list[Evento]":
-    """Los pasos, sin el cambio de un fichero de cuentas que explica un evento de usuario o de grupo de la misma foto."""
+    """Los pasos, sin lo que ya cuenta un evento de usuario o de grupo de la misma foto: el cambio de un fichero de
+    cuentas y los ficheros que useradd copia de /etc/skel."""
+    apts = [e for e in todos if e.tipo == "sistema.apt"]
+    usuarios = [e for e in todos if e.tipo == "sistema.usuario"]
     explicados = {e.momento for e in todos if e.tipo in ("sistema.usuario", "sistema.grupo")}
 
     def explicado(e: Evento) -> bool:
         return (e.tipo == "sistema.fichero" and e.datos.get("ruta") in CUENTAS and e.datos.get("cambio") == "cambiado"
                 and "detalle" not in e.datos and e.momento in explicados)  # solo contenido: con permisos, no
-    return [e for e in todos if es_paso(e) and not explicado(e)]
+    return [e for e in todos if es_paso(e, apts) and not explicado(e) and not de_skel(e, usuarios)]
 
 
 def _identidad(evento: Evento) -> str:
-    """Lo que identifica un paso: el mismo fichero cambiado dos veces es un solo paso."""
+    """Lo que identifica un paso: el mismo fichero cambiado dos veces es un solo paso, y mil unidades de un usuario
+    también."""
+    if evento.tipo == "sistema.fichero" and en_masa(_dato(evento, "ruta")):
+        return str(en_masa(_dato(evento, "ruta")))
     campos = {
         "sistema.usuario": ("usuario", "cambio"), "sistema.grupo": ("grupo", "usuario"),
         "sistema.clave": ("usuario", "fichero"), "sistema.fichero": ("ruta",),
@@ -100,12 +109,12 @@ def _hora_ancla(evento: Evento) -> "datetime | None":
     return None
 
 
-def _anclas(todos: "list[Evento]", confianza) -> "list[tuple[datetime, Evento]]":
+def _anclas(todos: "list[Evento]") -> "list[tuple[datetime, Evento]]":
     anclas: "list[tuple[datetime, Evento]]" = []
     for evento in todos:
         hora = _hora_ancla(evento)
         usuario = _dato(evento, "usuario")
-        if hora is None or usuario in confianza:
+        if hora is None:
             continue
         for i, (otra_hora, otra) in enumerate(anclas):
             if _dato(otra, "usuario") == usuario and abs(otra_hora - hora) < JUNTAR:
@@ -142,6 +151,33 @@ def _cadena(ancla: Evento, hora: datetime, pasos: "list[Evento]", minimo: int, c
     )
 
 
+def _cadenas(anclas, pasos, de_esta_pasada, ventana, opciones, contexto) -> Iterator[Aviso]:
+    """Una cadena por cada entrada con bastantes pasos de ese usuario en su ventana.
+
+    Los pasos son del último que entró: si es de confianza (Ansible), no cuentan, ni se le cargan al administrador que
+    estaba dentro. Una entrada que cae en la ventana de una cadena ya dada es de esa misma cadena. Y solo se da si algo
+    de ella es de esta pasada: al caducar la primera entrada, las siguientes no la repiten.
+    """
+    suyos: "dict[str, list[Evento]]" = {}
+    for paso in pasos:
+        cerca = [a for hora, a in anclas if hora <= paso.momento <= hora + ventana]
+        if cerca:
+            suyos.setdefault(_dato(cerca[-1], "usuario"), []).append(paso)
+    hasta: "dict[str, datetime]" = {}
+    for hora, ancla in anclas:
+        usuario = _dato(ancla, "usuario")
+        if usuario in opciones["usuarios_de_confianza"] or (usuario in hasta and hora <= hasta[usuario]):
+            continue
+        dentro: "dict[str, Evento]" = {}
+        for paso in suyos.get(usuario, []):
+            if hora <= paso.momento <= hora + ventana:
+                dentro.setdefault(f"{paso.tipo}:{_identidad(paso)}", paso)
+        if len(dentro) >= opciones["pasos"]:
+            hasta[usuario] = hora + ventana
+            if any(id(e) in de_esta_pasada for e in (ancla, *dentro.values())):
+                yield _cadena(ancla, hora, list(dentro.values()), opciones["pasos"], contexto)
+
+
 def _ignorado(evento: Evento, patrones) -> bool:
     return evento.tipo == "sistema.fichero" and any(fnmatch.fnmatchcase(_dato(evento, "ruta"), p) for p in patrones)
 
@@ -157,16 +193,19 @@ def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, context
     minutos = int(ventana.total_seconds() // 60)
     cuerpo = [
         f"Hora: {evento.momento.isoformat(timespec='seconds')}",
-        f"No había nadie conectado, nadie ha entrado por SSH en los {minutos} minutos anteriores y apt no estaba "
-        "trabajando.",
+        f"No había nadie conectado, nadie ha entrado por SSH en los {minutos} minutos anteriores y no es cosa de apt.",
         "Lo más probable es que alguien haya entrado por la web o por otro servicio: revisa qué procesos corren y qué "
         "ha cambiado.",
     ]
+    # Los segundos van delante: la clave se corta a 200 caracteres y una ruta larga no debe comérselos. Lo que un usuario
+    # puede crear en masa no los lleva: un aviso cada hora, no uno en cada pasada.
+    cual = f"{evento.tipo}:{_identidad(evento)}"
+    if not en_masa(_dato(evento, "ruta")):
+        cual = f"{int(evento.momento.timestamp())}:{cual}"
     return Aviso(
         tipo="cadena.fantasma", gravedad=Gravedad.CRITICO, titulo=f"Cambio sin nadie conectado: {describir(evento)}",
         cuerpo="\n".join(cuerpo),
-        # Los segundos van delante: la clave se corta a 200 caracteres y una ruta larga no debe comérselos.
-        clave=f"cadena.fantasma:{int(evento.momento.timestamp())}:{evento.tipo}:{_identidad(evento)}",
+        clave=f"cadena.fantasma:{cual}",
     )
 
 
@@ -175,22 +214,17 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
     todos = sorted((*contexto.recientes, *eventos), key=lambda e: e.momento)
     ventana = timedelta(minutes=opciones["minutos"])
 
-    anclas = _anclas(todos, set(opciones["usuarios_de_confianza"]))
-    unidos: "dict[int, dict[str, Evento]]" = {}
+    de_esta_pasada = {id(e) for e in eventos}
     pasos_de_verdad = _pasos(todos)
-    for evento in pasos_de_verdad:
-        cerca = [i for i, (hora, _) in enumerate(anclas) if hora <= evento.momento <= hora + ventana]
-        if cerca:
-            unidos.setdefault(cerca[-1], {}).setdefault(f"{evento.tipo}:{_identidad(evento)}", evento)
-    for i, pasos in sorted(unidos.items()):
-        if len(pasos) >= opciones["pasos"]:
-            hora, ancla = anclas[i]
-            yield _cadena(ancla, hora, list(pasos.values()), opciones["pasos"], contexto)
+    yield from _cadenas(_anclas(todos), pasos_de_verdad, de_esta_pasada, ventana, opciones, contexto)
 
     if opciones["fantasma"] and contexto.conectados == ():
-        de_esta_pasada = {id(e) for e in eventos}
+        vistos = set()
         for evento in pasos_de_verdad:
-            if id(evento) in de_esta_pasada and not _ignorado(evento, opciones["fantasma_ignorar"]):
+            cual = (evento.tipo, _identidad(evento))
+            if id(evento) in de_esta_pasada and cual not in vistos and not _ignorado(evento,
+                                                                                     opciones["fantasma_ignorar"]):
+                vistos.add(cual)
                 aviso = _fantasma(evento, todos, ventana, contexto)
                 if aviso:
                     yield aviso

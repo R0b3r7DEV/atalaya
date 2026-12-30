@@ -22,11 +22,12 @@ NOMBRES_SITIOS = {"cron": "cron de cada usuario", "systemd": "systemd", "entrar"
                   "puertas": "puertas traseras"}
 _RUTA = rf"/\S{{1,300}}|~{USUARIO}/\S{{1,300}}"  # las de la casa de un usuario: ~usuario/…
 _MIRA = re.compile(r"mira ([a-z]{1,20})")
+_CARPETA = re.compile(r"\d{1,10} [0-7]{4}|ausente")  # el valor normal de una carpeta (el de un fichero lleva huella)
 _DE_FICHEROS = ("huella", "carpeta", "demasiados", "enlace")  # lo único que puede ir fuera de «base»
 _LINEAS = {
     "huella": re.compile(rf"huella ({_RUTA}) (?:({HUELLA})( apt)?|({_ESTADO}))"),
     "enlace": re.compile(rf"enlace ({_RUTA}) ([A-Za-z0-9._@+/-]{{1,300}})"),
-    "carpeta": re.compile(r"carpeta (/\S{1,300}) (\d{1,10} [0-7]{4}|ausente|inseguro)"),
+    "carpeta": re.compile(r"carpeta (/\S{1,300}) (\d{1,10} [0-7]{4}|ausente|inseguro|sin-indice)"),
     "demasiados": re.compile(r"carpeta (/\S{1,300}) demasiados \d{1,10}"),
     "usuario": re.compile(rf"usuario ({USUARIO}) (\d{{1,10}}) (\d{{1,10}}) (shell|sin-shell)"),
     "raros": re.compile(r"usuarios raros \d{1,10}"),
@@ -113,6 +114,8 @@ def _anotar(foto: Foto, que: str, g: tuple, sitio: str) -> None:
 
 def _cambio_fichero(antes: str, ahora: str) -> "tuple[str, str]":
     if antes == "ausente":
+        if ahora.startswith("enlace "):
+            return "aparecido", f"enlace: {ahora[7:]}"
         return ("aparecido" if ahora not in ESTADOS else ahora), ""
     if ahora == "ausente":
         return "desaparecido", ""
@@ -147,9 +150,30 @@ def _sin_ip(valor: "str | int") -> "str | int":
     return re.sub(r"[0-9:]", "#", valor) if isinstance(valor, str) else valor
 
 
+def _de_carpeta(ruta: str, carpetas: "set[str]") -> bool:
+    return ruta in carpetas or any(ruta.startswith(c + "/") for c in carpetas)
+
+
+def _incomparables(antes: Foto, ahora: Foto) -> "set[str]":
+    """Las carpetas cuyo contenido no se puede comparar: las que una de las dos fotos no miró (sin el índice de dpkg,
+    o porque Atalaya las empieza a mirar ahora). Lo suyo es línea base. El recolector pone siempre la línea de cada
+    carpeta, aunque no exista: que falte en la foto anterior no lo puede provocar nadie creándola."""
+    sin_indice = {r for f in (antes, ahora) for r, v in f.ficheros.items() if v == "sin-indice"}
+    nuevas = {r for r, v in ahora.ficheros.items() if r not in antes.ficheros and _CARPETA.fullmatch(v)}
+    return sin_indice | nuevas
+
+
+def _sin_leer(ruta: str, antes: Foto, ahora: Foto) -> bool:
+    """La casa de un usuario no se pudo leer («~usuario/* error»): que falte lo suyo no es que haya desaparecido."""
+    if not ruta.startswith("~") or ruta in ahora.ficheros:
+        return False
+    return ruta.endswith("/*") or (ruta.split("/", 1)[0] + "/*" in ahora.ficheros and not ruta.endswith("/crontab"))
+
+
 def diferencias(antes: Foto, ahora: Foto, momento: datetime) -> list[Evento]:
     eventos = []
     comunes = antes.sitios & ahora.sitios
+    incomparables = _incomparables(antes, ahora)
 
     def evento(tipo: str, **datos) -> None:
         datos = {k: v for k, v in datos.items() if v != ""}
@@ -161,6 +185,8 @@ def diferencias(antes: Foto, ahora: Foto, momento: datetime) -> list[Evento]:
     for ruta in sorted(set(antes.ficheros) | set(ahora.ficheros)):
         if ahora.sitio_de.get(ruta, antes.sitio_de.get(ruta)) not in comunes:
             continue  # de un sitio que la otra foto no mira: línea base, no cambio
+        if _de_carpeta(ruta, incomparables) or _sin_leer(ruta, antes, ahora):
+            continue
         a, b = antes.ficheros.get(ruta, "ausente"), ahora.ficheros.get(ruta, "ausente")
         if a != b:
             cambio, detalle = _cambio_fichero(a, b)

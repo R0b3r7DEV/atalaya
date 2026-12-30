@@ -61,11 +61,12 @@ NUMERO = re.compile(r"\d{1,10}")
 HUELLA = re.compile(r"[0-9a-f]{64} \d{1,10} [0-7]{4}")
 ESTADOS = ("ausente", "inseguro", "sin-acceso", "grande", "error")
 MAXIMO_ARBOL = 2000  # entradas de un árbol de unidades de systemd
+MAXIMO_UNIDADES_CASA = 200  # de las suyas, en la carpeta de cada usuario: si hay más, se dice («grande»)
 MAXIMO_CASA = 512 * 1024  # respuesta del hijo con los ficheros de la carpeta de un usuario
 # Los ficheros de la carpeta de cada usuario que se ejecutan al entrar, y sus unidades de systemd (ADR 0020).
 DE_LA_CASA = (".bashrc", ".profile", ".bash_profile", ".bash_login", ".bash_logout")
 UNIDADES_DE_LA_CASA = ".config/systemd/user"
-_BAJAR = (".wants", ".requires", ".d")  # en los árboles de systemd solo se baja a estas carpetas, un nivel
+_BAJAR = (".wants", ".requires", ".upholds", ".d")  # en los árboles de systemd solo se baja a estas carpetas, un nivel
 
 
 @dataclass(frozen=True)
@@ -75,12 +76,15 @@ class Sitios:
     cron: "tuple[str, ...]" = ("/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly")
     crontabs: str = "/var/spool/cron/crontabs"
     atjobs: str = "/var/spool/cron/atjobs"
-    systemd: "tuple[str, ...]" = ("/etc/systemd/system", "/usr/lib/systemd/system")
+    systemd: "tuple[str, ...]" = ("/etc/systemd/system", "/usr/lib/systemd/system", "/usr/local/lib/systemd/system",
+                                  "/etc/systemd/user")
     entrar_ficheros: "tuple[str, ...]" = ("/etc/profile", "/etc/bash.bashrc", "/etc/environment")
     entrar_carpetas: "tuple[str, ...]" = ("/etc/profile.d", "/etc/update-motd.d")
     puertas_ficheros: "tuple[str, ...]" = ("/etc/rc.local",)
     puertas_carpetas: "tuple[str, ...]" = ("/etc/pam.d", "/etc/udev/rules.d", "/etc/modules-load.d",
-                                           "/etc/ld.so.conf.d")
+                                           "/etc/ld.so.conf.d", "/etc/modprobe.d", "/etc/apt/apt.conf.d",
+                                           "/etc/init.d", "/etc/systemd/system-generators",
+                                           "/usr/local/lib/systemd/system-generators")
     grupo_crontab: str = "crontab"
     casas: bool = True  # los ficheros de la carpeta de cada usuario
     # Carpetas en las que lo que coincide con su paquete ni siquiera va en la foto: son cientos y cambian con cada
@@ -421,10 +425,12 @@ def _leer_casa(carpeta: str) -> bytes:
         lineas.append(f"{UNIDADES_DE_LA_CASA} inseguro")
     if fd is not None:
         try:
-            entradas, _ = _arbol(fd)
+            entradas, total = _arbol(fd, MAXIMO_UNIDADES_CASA)
         finally:
             os.close(fd)
         lineas.extend(f"{UNIDADES_DE_LA_CASA}/{relativo} {estado}" for relativo, estado in entradas)
+        if total > MAXIMO_UNIDADES_CASA:
+            lineas.append(f"{UNIDADES_DE_LA_CASA} grande")
     return "\n".join(lineas).encode("ascii", "replace")
 
 
@@ -434,11 +440,15 @@ _ESTADO_CASA = re.compile(rf"{HUELLA.pattern}|{'|'.join(ESTADOS)}|enlace [A-Za-z
 
 
 def _casas(lista: list, leer=_leer_casa, tiempo: float = TIEMPO_CLAVES) -> "tuple[list[str], list[str]]":
-    """Las líneas «entrar» y «systemd» de los ficheros de la carpeta de cada usuario, leídos como ese usuario."""
+    """Las líneas «entrar» y «systemd» de los ficheros de la carpeta de cada usuario, leídos como ese usuario.
+
+    Si el hijo no contesta (el usuario lo puede parar: tiene su uid) o contesta algo raro, va «~usuario/* error»: nadie
+    puede sacar su carpeta de la foto sin que se note."""
     entrar, systemd = [], []
     for nombre, uid, gid, carpeta in _carpetas_validas(lista):
         datos = hijo.como(uid, gid, lambda: leer(carpeta), tiempo, MAXIMO_CASA)
         if datos is None:
+            entrar.append(f"huella ~{nombre}/* error")
             continue
         propias_entrar, propias_systemd = [], []
         for linea in datos.decode("ascii", "replace").split("\n"):
@@ -446,7 +456,8 @@ def _casas(lista: list, leer=_leer_casa, tiempo: float = TIEMPO_CLAVES) -> "tupl
                 continue
             relativo, _, estado = linea.partition(" ")
             if not _RELATIVO.fullmatch(relativo) or ".." in relativo.split("/") or not _ESTADO_CASA.fullmatch(estado):
-                propias_entrar, propias_systemd = [], []  # una línea rara: no se cree nada de este usuario
+                # una línea rara: no se cree nada de este usuario
+                propias_entrar, propias_systemd = [f"huella ~{nombre}/* error"], []
                 break
             ruta = f"~{nombre}/{relativo}"
             if estado.startswith("enlace "):
@@ -678,7 +689,9 @@ def hacer(
     lineas.extend(_atjobs(sitios.atjobs))
     lineas.append("mira systemd")
     for ruta in sitios.systemd:
-        lineas.extend(_arbol_de_root(ruta))
+        # Sin el índice de dpkg no se sabe qué es de un paquete: mejor no mirarla que dar cientos de unidades nuevas.
+        lineas.extend(_arbol_de_root(ruta) if apt or ruta not in sitios.de_paquetes else
+                      [f"carpeta {ruta} sin-indice"])
     lineas.extend(systemd_casas)
     lineas.append("mira entrar")
     lineas.extend(f"huella {ruta} {huella(ruta)}" for ruta in sitios.entrar_ficheros)

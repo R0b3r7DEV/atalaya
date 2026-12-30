@@ -68,3 +68,14 @@ class Recientes(unittest.TestCase):
         otro = entrada(1, "ana")
         recientes.guardar(estado, previos, [otro], AHORA)
         self.assertEqual(recientes.cargar(estado, AHORA), (evento, otro))
+
+
+class NadieLosLlena(unittest.TestCase):
+    def test_un_usuario_no_echa_las_entradas_de_los_demas(self):
+        entrada = Evento("ssh.entrada", AHORA - timedelta(minutes=30), "ssh", {"usuario": "deploy"})
+        ruido = [Evento("sistema.fichero", AHORA, "foto",
+                        {"ruta": f"~ana/.config/systemd/user/{i}.service", "cambio": "aparecido"}) for i in range(1500)]
+        guardado: dict = {}
+        recientes.guardar(guardado, (entrada,), ruido, AHORA)
+        self.assertLessEqual(len(guardado["eventos_recientes"]), 101)
+        self.assertIn("ssh.entrada", [e[0] for e in guardado["eventos_recientes"]])

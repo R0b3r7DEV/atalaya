@@ -392,7 +392,22 @@ class DeCadaUsuario(ConCarpeta):
         for respuesta in (b".bashrc " + b"a" * 64 + b" 0 0600 mentira", b"../../etc/shadow ausente",
                           b".config/systemd/user/../../x ausente", b"otro-fichero ausente"):
             with self.subTest(respuesta=respuesta):
-                self.assertEqual(foto._casas(self.lista, leer=lambda carpeta: respuesta), ([], []))
+                self.assertEqual(foto._casas(self.lista, leer=lambda carpeta: respuesta),
+                                 (["huella ~ana/* error"], []))
+
+    def test_un_hijo_que_no_contesta_no_esconde_la_casa(self):
+        self.assertEqual(foto._casas(self.lista, leer=lambda carpeta: b"x" * (foto.MAXIMO_CASA + 1)),
+                         (["huella ~ana/* error"], []))
+
+    def test_demasiadas_unidades_se_dice(self):
+        unidades = os.path.join(self.casa, ".config", "systemd", "user")
+        for i in range(foto.MAXIMO_UNIDADES_CASA + 5):
+            self.poner(os.path.join(unidades, f"u{i}.service"), "x\n")
+        for ruta in (os.path.join(self.casa, ".config"), os.path.join(self.casa, ".config", "systemd"), unidades):
+            os.chown(ruta, OTRO, OTRO)
+        _, systemd = foto._casas(self.lista)
+        self.assertIn("huella ~ana/.config/systemd/user grande", systemd)
+        self.assertEqual(len(systemd), foto.MAXIMO_UNIDADES_CASA + 1)
 
 
 class EnLaPasada(ConCarpeta):

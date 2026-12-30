@@ -82,6 +82,17 @@ class Sesiones(ConCarpeta):
         os.symlink(ruta, enlace)
         self.assertEqual(sesiones.apt_ultima(enlace), 0)
 
+    def test_dpkg_log_que_puede_escribir_otro_no_vale(self):
+        # En Ubuntu, /var/log es de root:syslog con permiso de escritura para el grupo.
+        ruta = self.escribir("dpkg.log", "2026-12-28 03:10:00 status installed x:all 1\n")
+        self.assertNotEqual(sesiones.apt_ultima(ruta), 0)
+        os.chmod(ruta, 0o664)
+        self.assertEqual(sesiones.apt_ultima(ruta), 0)
+        os.chmod(ruta, 0o644)
+        if os.geteuid() == 0:
+            os.chown(ruta, 1000, 1000)
+            self.assertEqual(sesiones.apt_ultima(ruta), 0)
+
     def test_hacer_lo_junta_todo(self):
         log = self.escribir("dpkg.log", "2026-12-28 03:10:00 status installed x 1\n")
         hecho = sesiones.hacer(ejecutar=falso(), proc_stat=self.stat, dpkg_log=log)

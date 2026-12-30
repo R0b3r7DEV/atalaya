@@ -64,7 +64,7 @@ DIA = {
 
 def _tipos_bien(valor: dict, modelo: dict) -> bool:
     return isinstance(valor, dict) and all(
-        clave not in valor or valor[clave] is None or isinstance(valor[clave], type(defecto))
+        clave not in valor or isinstance(valor[clave], type(defecto))  # None solo vale si es el valor por defecto
         or (defecto is None and isinstance(valor[clave], (int, str)))
         for clave, defecto in modelo.items()
     )

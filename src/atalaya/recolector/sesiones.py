@@ -94,7 +94,8 @@ def apt_ultima(ruta: str = DPKG_LOG) -> int:
         return 0
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        # /var/log puede ser de un grupo (root:syslog en Ubuntu): solo vale un fichero de root que nadie más escriba.
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
             return 0
         os.lseek(fd, max(0, info.st_size - MAXIMO_LOG), os.SEEK_SET)
         datos = os.read(fd, MAXIMO_LOG)

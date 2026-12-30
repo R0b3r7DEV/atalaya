@@ -208,14 +208,7 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
     para_reglas = dataclasses.replace(contexto, recientes=previos, conectados=_conectados(estado),
                                       arranque=_arranque(estado, ahora))
     for modulo, opciones in cargados.reglas:
-        try:
-            for aviso in modulo.funcion(list(eventos), opciones, para_reglas):
-                if isinstance(aviso, Aviso):
-                    avisos.append(aviso)
-        except Exception as error:  # noqa: BLE001 - un módulo roto no para a los demás (ADR 0004)
-            resumen.problemas.append(
-                f"la regla {modulo.nombre} ha fallado ({type(error).__name__}); apagada en esta pasada"
-            )
+        avisos.extend(_evaluar(modulo, eventos, opciones, para_reglas, resumen))
     recientes.guardar(estado, previos, eventos, ahora)
     avisos.extend(_latido(estado, ajustes_foto, ahora))
     avisos.extend(_avisos_de_problemas(resumen.problemas))
@@ -237,6 +230,29 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
     for problema in resumen.problemas:
         if len(hoy["problemas"]) < estados.MAXIMO_PROBLEMAS:
             hoy["problemas"].append(limpiar(problema, 200))
+
+
+def _evaluar(modulo, eventos, opciones, contexto, resumen) -> list[Aviso]:
+    """Los avisos de una regla. Si falla, se le vuelven a dar los eventos de uno en uno: solo se pierden los que la
+    hacen fallar, no los demás de la pasada (un nombre raro no puede callar un usuario nuevo)."""
+    try:
+        return [a for a in modulo.funcion(list(eventos), opciones, contexto) if isinstance(a, Aviso)]
+    except Exception as error:  # noqa: BLE001 - un módulo roto no para a los demás (ADR 0004)
+        fallo = type(error).__name__
+    avisos, malos = [], 0
+    for evento in eventos:
+        try:
+            avisos.extend([a for a in modulo.funcion([evento], opciones, contexto) if isinstance(a, Aviso)])
+        except Exception:  # noqa: BLE001
+            malos += 1
+            if malos >= MAXIMO_RARAS:
+                break
+    if malos >= min(len(eventos), MAXIMO_RARAS):
+        resumen.problemas.append(f"la regla {modulo.nombre} ha fallado ({fallo}); apagada en esta pasada")
+    else:
+        resumen.problemas.append(f"la regla {modulo.nombre} ha fallado con {malos} evento{'s' if malos != 1 else ''} "
+                                 f"({fallo}); los demás se han mirado")
+    return avisos
 
 
 def _interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen) -> list[Evento]:

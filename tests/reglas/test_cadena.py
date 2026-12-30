@@ -79,10 +79,12 @@ class EsPaso(unittest.TestCase):
 
     def test_lo_de_apt_no_es_paso(self):
         de_apt = Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/pam.d/sshd", "cambio": "cambiado", "apt": 1})
-        self.assertFalse(cadena.es_paso(de_apt))
+        apt = Evento("sistema.apt", AHORA, "sesiones", {"ultima": "x"})
+        self.assertFalse(cadena.es_paso(de_apt, [apt]))
+        self.assertTrue(cadena.es_paso(de_apt))  # con la marca, pero apt no estaba trabajando
         permisos = Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/pam.d/sshd", "cambio": "permisos", "apt": 1})
-        self.assertTrue(cadena.es_paso(permisos))  # el contenido es el de apt, pero los permisos no
-        self.assertEqual(evaluar([entrada(0), de_apt, Evento("sistema.fichero", AHORA + timedelta(minutes=1), "foto",
+        self.assertTrue(cadena.es_paso(permisos, [apt]))  # el contenido es el de apt, pero los permisos no
+        self.assertEqual(evaluar([entrada(0), apt, de_apt, Evento("sistema.fichero", AHORA + timedelta(minutes=1), "foto",
                                                               {"ruta": "/etc/pam.d/su", "cambio": "cambiado",
                                                                "apt": 1})]), [])
 
@@ -226,10 +228,18 @@ class Fantasma(unittest.TestCase):
 
     def test_no_hay_fantasma_con_apt_trabajando(self):
         apt = Evento("sistema.apt", AHORA + timedelta(minutes=20), "sesiones", {"ultima": "x"})
-        self.assertEqual(evaluar([usuario_nuevo(30)], recientes=[apt], conectados=()), [])
-        self.assertEqual(evaluar([apt, usuario_nuevo(30)], conectados=()), [])
+        de_paquete = Evento("sistema.usuario", AHORA + timedelta(minutes=30), "foto",
+                            {"usuario": "uuidd", "cambio": "nuevo", "detalle": "uid 999, sin-shell"})
+        self.assertEqual(evaluar([de_paquete], recientes=[apt], conectados=()), [])
+        self.assertEqual(evaluar([apt, de_paquete], conectados=()), [])
         viejo = Evento("sistema.apt", AHORA, "sesiones", {"ultima": "x"})
-        self.assertEqual(len(evaluar([usuario_nuevo(30)], recientes=[viejo], conectados=())), 1)
+        self.assertEqual(len(evaluar([de_paquete], recientes=[viejo], conectados=())), 1)
+        # Lo que apt no hace nunca (el crontab de www-data, una clave, un usuario con shell) no lo tapa apt.
+        clave = Evento("sistema.clave", AHORA + timedelta(minutes=30), "foto",
+                       {"usuario": "root", "fichero": "authorized_keys", "cambio": "nueva"})
+        for evento in (fichero(30, "~www-data/crontab", "aparecido"), clave, usuario_nuevo(30)):
+            with self.subTest(evento=dict(evento.datos)):
+                self.assertEqual(len(evaluar([evento], recientes=[apt], conectados=())), 1)
 
     def test_no_hay_fantasma_recien_arrancado(self):
         self.assertEqual(evaluar([usuario_nuevo(30)], conectados=(), arranque=AHORA + timedelta(minutes=21)), [])
@@ -255,6 +265,43 @@ class Fantasma(unittest.TestCase):
                 cadena.OPCIONES[nombre].tipo.convertir(malo)
         self.assertEqual(cadena.OPCIONES["fantasma_ignorar"].tipo.convertir("/etc/x/*, ~lab/.bashrc"),
                          ("/etc/x/*", "~lab/.bashrc"))
+
+
+class DeLaRevision(unittest.TestCase):
+    def test_un_adduser_no_es_una_cadena(self):
+        skel = [fichero(1, f"~bob/{n}", "aparecido") for n in (".bashrc", ".profile", ".bash_logout")]
+        self.assertEqual(evaluar([entrada(0), usuario_nuevo(1, "bob"), *skel]), [])
+
+    def test_instalar_un_paquete_a_mano_no_es_una_cadena(self):
+        def a_los_dos(tipo: str, **datos) -> Evento:
+            return Evento(tipo, AHORA + timedelta(minutes=2), "foto", datos)
+
+        apt = Evento("sistema.apt", AHORA + timedelta(minutes=2), "sesiones", {"ultima": "x"})
+        eventos = [entrada(0), apt,
+                   a_los_dos("sistema.usuario", usuario="mysql", cambio="nuevo", detalle="uid 110, sin-shell"),
+                   a_los_dos("sistema.puerto", protocolo="tcp", puerto=80, ambito="red", cambio="abierto"),
+                   a_los_dos("sistema.fichero", ruta="/etc/systemd/system/multi-user.target.wants/nginx.service",
+                             cambio="aparecido", detalle="enlace: /usr/lib/systemd/system/nginx.service"),
+                   a_los_dos("sistema.fichero", ruta="/etc/cron.d/php", cambio="aparecido", apt=1)]
+        self.assertEqual(evaluar(eventos), [])
+
+    def test_una_conexion_por_paso_no_esquiva_la_cadena(self):
+        (aviso,) = evaluar([entrada(0), paso(1, 1), entrada(2), paso(3, 2), entrada(4), paso(5, 3)])
+        self.assertIn("entrada de deploy y 3 pasos", aviso.titulo)
+
+    def test_no_se_repite_al_caducar_la_primera_entrada(self):
+        self.assertEqual(evaluar([], recientes=[paso(1, 1), entrada(2), paso(3, 2), entrada(4), paso(5, 3)]), [])
+
+    def test_ansible_con_el_administrador_dentro(self):
+        eventos = [entrada(0, "admin"), entrada(5, "ansible"), paso(6, 1), paso(6, 2), paso(6, 3)]
+        self.assertEqual(evaluar(eventos, opciones={"usuarios_de_confianza": ("ansible",)}), [])
+        self.assertEqual(len(evaluar(eventos)), 1)
+
+    def test_mil_unidades_de_un_usuario_son_un_paso_y_un_fantasma(self):
+        muchas = [fichero(1, f"~ana/.config/systemd/user/u{i}.service", "aparecido") for i in range(1000)]
+        self.assertEqual(evaluar([entrada(0), *muchas]), [])
+        (aviso,) = evaluar(muchas, conectados=())
+        self.assertEqual(aviso.clave, "cadena.fantasma:sistema.fichero:~ana/.config/systemd/user")
 
 
 if __name__ == "__main__":

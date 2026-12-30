@@ -133,7 +133,11 @@ def _validar_texto(nombre: str, valor: str, maximo: int) -> str:
         raise ContratoRoto(f"{nombre}: tiene que ser texto")
     limpio = limpiar(valor, maximo)
     if contiene_ip(limpio):
-        raise ContratoRoto(f"{nombre}: lleva una IP, y ninguna IP sale de la fuente (R16)")
+        if contiene_ip(limpiar(valor, maximo + 200)):
+            raise ContratoRoto(f"{nombre}: lleva una IP, y ninguna IP sale de la fuente (R16)")
+        # Solo parece una IP por el corte («…1.2.3.4567» cortado en «…1.2.3.4»): se tapa el final. Lanzar aquí dejaría
+        # que el nombre de un fichero tumbara un aviso.
+        limpio = limpio[:-50] + re.sub(r"[0-9:]", "#", limpio[-50:])
     return limpio
 
 

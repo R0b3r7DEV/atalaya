@@ -2,7 +2,10 @@ import copy
 import json
 import os
 import re
+import types
+import unittest
 from datetime import timedelta
+from unittest import mock
 
 from atalaya.analizador import estado as estados
 from atalaya.analizador import freno, lotes, pasada
@@ -785,3 +788,47 @@ class Sesiones(ConAnalizador):
                 resumen = self.analizar(AHORA + timedelta(seconds=i))
                 self.assertTrue(any("descartado" in p and "sesi" in p for p in resumen.problemas), resumen.problemas)
         self.assertEqual(self.estado()["sesiones"], {})
+
+
+class ReglaQueFalla(ConAnalizador):
+    """Un evento con el que una regla falla solo se pierde a sí mismo, como las líneas de una fuente."""
+
+    def test_solo_se_pierde_ese_evento(self):
+        def regla(eventos, opciones, contexto):
+            for evento in eventos:
+                if evento.datos.get("usuario") == "malo":
+                    raise RuntimeError("no me gusta")
+                if evento.tipo == "sistema.usuario":
+                    yield Aviso("prueba.regla", Gravedad.CRITICO, evento.datos["usuario"], "c", evento.datos["usuario"])
+
+        original = pasada._cargar
+
+        def cargar(*args, **kwargs):
+            cargados = original(*args, **kwargs)
+            cargados.reglas[:] = [(types.SimpleNamespace(nombre="prueba", funcion=regla), {})]
+            return cargados
+
+        self.lote(foto=FOTO)
+        self.analizar()
+        self.lote(foto=FOTO + "usuario malo 1001 1001 shell\nusuario otro 1002 1002 shell\n")
+        with mock.patch.object(pasada, "_cargar", cargar):
+            resumen = self.analizar()
+        self.assertIn("otro", [m["titulo"] for m in self.mensajes()])
+        self.assertIn("la regla prueba ha fallado con 1 evento (RuntimeError); los demás se han mirado",
+                      resumen.problemas)
+
+
+class DatosImposibles(unittest.TestCase):
+    def test_una_hora_que_no_cabe_en_una_fecha_no_vale(self):
+        from atalaya.analizador import lotes
+
+        for hora in (2**40 - 1, 253402214400):
+            with self.subTest(hora=hora), self.assertRaises(lotes.LoteInvalido):
+                lotes._sesiones({"lista": [], "apt": hora, "arranque": 0})
+
+    def test_un_null_en_el_estado_no_vale(self):
+        from atalaya.analizador import estado
+
+        self.assertFalse(estado._tipos_bien({"apt_ultima": None}, estado.VACIO))
+        self.assertFalse(estado._tipos_bien({"vigila_desde_hoy": None}, estado.DIA))
+        self.assertTrue(estado._tipos_bien({"foto": None}, estado.VACIO))

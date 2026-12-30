@@ -113,3 +113,19 @@ class Recientes(unittest.TestCase):
         self.assertEqual(hecho.recientes, ())
         self.assertIsNone(hecho.conectados)
         self.assertIsNone(hecho.arranque)
+
+
+class IpAlCortar(unittest.TestCase):
+    """Una IP que solo aparece al cortar un texto largo no tumba el aviso: se tapa (R16)."""
+
+    def test_se_tapa_la_ip_que_crea_el_corte(self):
+        titulo = "a" * 112 + "1.2.3.4567.service"  # cortado a 120 acabaría en «1.2.3.4…»
+        self.assertFalse(contiene_ip(titulo))
+        aviso = Aviso("sistema.fichero", Gravedad.CRITICO, titulo, "c", "c")
+        self.assertFalse(contiene_ip(aviso.titulo))
+        self.assertTrue(aviso.titulo.startswith("a" * 100))
+
+    def test_una_ip_de_verdad_sigue_sin_pasar(self):
+        for titulo in ("desde 198.51.100.9", "desde 198.51.100.9 " + "a" * 200):
+            with self.subTest(titulo=titulo), self.assertRaises(ContratoRoto):
+                Aviso("sistema.fichero", Gravedad.CRITICO, titulo, "c", "c")

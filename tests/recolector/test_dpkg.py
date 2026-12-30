@@ -140,6 +140,10 @@ class MarcaApt(ConCarpeta):
                     os.chown(ruta, os.geteuid(), -1)
 
     def test_sin_indice_no_se_marca_nada(self):
-        texto = self.foto(None)
-        self.assertNotIn(" apt\n", texto)
-        self.assertIn(f"huella {self.lib}/ssh.service ", texto)
+        for vacio in (None, {}):
+            texto = self.foto(vacio)
+            self.assertNotIn(" apt\n", texto)
+            self.assertIn(f"huella {self.pam} ", texto)
+            # Las unidades de paquete no se miran: sin el índice saldrían cientos como nuevas.
+            self.assertIn(f"carpeta {self.lib} sin-indice\n", texto)
+            self.assertNotIn(f"{self.lib}/", texto)

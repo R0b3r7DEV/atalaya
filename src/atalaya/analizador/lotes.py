@@ -169,7 +169,7 @@ MAXIMO_SESIONES = 100
 
 
 def _segundos(valor: object) -> bool:
-    return type(valor) is int and 0 <= valor < 2**40
+    return type(valor) is int and 0 <= valor < 253402128000  # el año 9999: más allá, datetime falla
 
 
 def _sesiones(crudo: object) -> dict:

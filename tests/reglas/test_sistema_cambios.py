@@ -105,7 +105,9 @@ class SitiosNuevos(unittest.TestCase):
                                 ruta="~lab/.bashrc", cambio="cambiado"), [])
 
     def test_lo_de_apt_solo_va_al_parte(self):
-        (aviso,) = avisos("sistema.fichero", ruta="/etc/pam.d/sshd", cambio="cambiado", apt=1)
+        apt = Evento("sistema.apt", AHORA, "sesiones", {"ultima": "x"})
+        cambio = Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/pam.d/sshd", "cambio": "cambiado", "apt": 1})
+        (aviso,) = sistema_cambios.evaluar([apt, cambio], OPCIONES, contexto())
         self.assertIs(aviso.gravedad, Gravedad.PARTE)
         self.assertIn("Coincide con lo que instaló apt.", aviso.cuerpo)
         self.assertNotIn(sistema_cambios.CONSEJO, aviso.cuerpo)
@@ -131,10 +133,19 @@ class SitiosNuevos(unittest.TestCase):
         self.assertIn(frase, con_apt(10, True))
         # También en un usuario nuevo (los paquetes crean usuarios del sistema) y en un grupo
         apt = Evento("sistema.apt", AHORA - timedelta(minutes=2), "sesiones", {"ultima": "x"})
-        for cambio in (Evento("sistema.usuario", AHORA, "foto", {"usuario": "uuidd", "cambio": "nuevo"}),
-                       Evento("sistema.grupo", AHORA, "foto", {"grupo": "sudo", "usuario": "x", "cambio": "entra"})):
-            (aviso,) = sistema_cambios.evaluar([apt, cambio], OPCIONES, contexto())
-            self.assertIn(frase, aviso.cuerpo)
+        casos = [
+            (True, Evento("sistema.usuario", AHORA, "foto",
+                          {"usuario": "uuidd", "cambio": "nuevo", "detalle": "uid 999, sin-shell"})),
+            # Nada de esto lo hace apt: la frase tranquilizaría sin motivo.
+            (False, Evento("sistema.usuario", AHORA, "foto",
+                           {"usuario": "x", "cambio": "nuevo", "detalle": "uid 1001, shell"})),
+            (False, Evento("sistema.grupo", AHORA, "foto", {"grupo": "sudo", "usuario": "x", "cambio": "entra"})),
+            (False, Evento("sistema.fichero", AHORA, "foto", {"ruta": "~www-data/crontab", "cambio": "aparecido"})),
+        ]
+        for sale, cambio in casos:
+            with self.subTest(datos=dict(cambio.datos)):
+                (aviso,) = sistema_cambios.evaluar([apt, cambio], OPCIONES, contexto())
+                (self.assertIn if sale else self.assertNotIn)(frase, aviso.cuerpo)
         self.assertIn(frase, con_apt(0, False))
         self.assertNotIn(frase, con_apt(16, True))
 
@@ -160,3 +171,79 @@ class SitiosNuevos(unittest.TestCase):
                 self.assertEqual(aviso.titulo, titulo)
         self.assertEqual(sistema_cambios.describir(Evento("sistema.apt", AHORA, "sesiones", {"ultima": "x"})),
                          "sistema.apt")
+
+
+def fichero(ruta: str, cambio: str = "aparecido", **datos) -> Evento:
+    return Evento("sistema.fichero", AHORA, "foto", {"ruta": ruta, "cambio": cambio, **datos})
+
+
+APT = Evento("sistema.apt", AHORA, "sesiones", {"ultima": "x"})
+
+
+class ConDpkgTocado(unittest.TestCase):
+    """Root puede escribir en el registro de dpkg: la marca de apt no basta para callar lo más grave."""
+
+    def test_sudoers_y_cron_no_se_rebajan_nunca(self):
+        for ruta in ("/etc/sudoers", "/etc/sudoers.d/x", "/etc/crontab", "/etc/cron.d/x", "/etc/ld.so.preload"):
+            with self.subTest(ruta=ruta):
+                (aviso,) = sistema_cambios.evaluar([APT, fichero(ruta, "cambiado", apt=1)], OPCIONES, contexto())
+                self.assertIs(aviso.gravedad, Gravedad.CRITICO)
+
+    def test_la_marca_sin_apt_trabajando_no_vale(self):
+        (aviso,) = avisos("sistema.fichero", ruta="/etc/pam.d/sshd", cambio="cambiado", apt=1)
+        self.assertIs(aviso.gravedad, Gravedad.CRITICO)
+
+    def test_lo_que_genera_apt_al_instalar_es_urgente(self):
+        unidad = fichero("/etc/systemd/system/multi-user.target.wants/nginx.service",
+                         detalle="enlace: /usr/lib/systemd/system/nginx.service")
+        pam = fichero("/etc/pam.d/common-auth", "cambiado")
+        for evento in (unidad, pam):
+            with self.subTest(ruta=evento.datos["ruta"]):
+                (con,) = sistema_cambios.evaluar([APT, evento], OPCIONES, contexto())
+                (sin,) = sistema_cambios.evaluar([evento], OPCIONES, contexto())
+                self.assertEqual((con.gravedad, sin.gravedad), (Gravedad.URGENTE, Gravedad.CRITICO))
+        malo = fichero("/etc/systemd/system/x.service", detalle="enlace: /usr/lib/systemd/system/../../../tmp/x.service")
+        (aviso,) = sistema_cambios.evaluar([APT, malo], OPCIONES, contexto())
+        self.assertIs(aviso.gravedad, Gravedad.CRITICO)
+
+
+class EnMasa(unittest.TestCase):
+    def test_mil_unidades_de_un_usuario_son_un_aviso(self):
+        muchas = [fichero(f"~ana/.config/systemd/user/u{i}.service") for i in range(1000)]
+        otro = Evento("sistema.usuario", AHORA, "foto", {"usuario": "intruso", "cambio": "nuevo"})
+        salida = list(sistema_cambios.evaluar([*muchas, fichero("~ana/.bashrc", "cambiado"), otro], OPCIONES,
+                                              contexto()))
+        self.assertEqual([a.titulo for a in salida], [
+            "1000 cambios en ~ana/.config/systemd/user", "Ha cambiado ~ana/.bashrc", "Usuario nuevo: intruso"])
+        self.assertIs(salida[0].gravedad, Gravedad.CRITICO)
+        self.assertIn("Ha aparecido ~ana/.config/systemd/user/u0.service", salida[0].cuerpo)
+
+    def test_de_pocos_en_pocos_tambien(self):
+        import dataclasses
+
+        antes = tuple(fichero(f"~ana/.config/systemd/user/a{i}.service") for i in range(5))
+        ctx = dataclasses.replace(contexto(), recientes=antes)
+        claves = set()
+        for i in range(3):
+            (aviso,) = sistema_cambios.evaluar([fichero(f"~ana/.config/systemd/user/b{i}.service")], OPCIONES, ctx)
+            claves.add(aviso.clave)
+        self.assertEqual(len(claves), 1)  # la misma clave: el freno solo manda uno cada hora
+
+    def test_pocos_salen_uno_a_uno(self):
+        salida = list(sistema_cambios.evaluar([fichero(f"~ana/.config/systemd/user/{i}.service") for i in range(3)],
+                                              OPCIONES, contexto()))
+        self.assertEqual(len(salida), 3)
+
+    def test_los_ficheros_de_skel_de_un_usuario_nuevo_van_al_parte(self):
+        nuevo = Evento("sistema.usuario", AHORA, "foto", {"usuario": "bob", "cambio": "nuevo"})
+        salida = list(sistema_cambios.evaluar([fichero("~bob/.bashrc"), nuevo, fichero("~bob/crontab"),
+                                               fichero("~ana/.bashrc")], OPCIONES, contexto()))
+        self.assertEqual([a.gravedad for a in salida],
+                         [Gravedad.PARTE, Gravedad.CRITICO, Gravedad.CRITICO, Gravedad.CRITICO])
+
+    def test_los_sitios_de_la_revision_son_criticos(self):
+        for ruta in ("/etc/apt/apt.conf.d/99x", "/etc/modprobe.d/x.conf", "/etc/init.d/x", "/etc/systemd/user/x.service",
+                     "/usr/local/lib/systemd/system/x.service", "/etc/systemd/system-generators/x"):
+            with self.subTest(ruta=ruta):
+                (aviso,) = sistema_cambios.evaluar([fichero(ruta)], OPCIONES, contexto())
+                self.assertIs(aviso.gravedad, Gravedad.CRITICO)
