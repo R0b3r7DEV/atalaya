@@ -126,7 +126,9 @@ Usa los eventos recientes. Un **paso para quedarse** es cualquiera de estos:
 - un usuario nuevo, o con otro uid o shell;
 - alguien que entra en un grupo con poder;
 - una clave de SSH nueva o cambiada;
-- un cambio en un fichero vigilado que no es de apt;
+- un cambio en un fichero vigilado que no es de apt (no cuenta lo que desaparece: borrar no es quedarse; ni
+  `/etc/passwd`, `/etc/group` y `/etc/gshadow`, que ya salen como usuario o grupo; `/etc/shadow` solo cuenta si no
+  cambia a la vez un usuario: es otra contraseña, por ejemplo la de root);
 - un puerto nuevo abierto a la red;
 - una tabla de nftables cambiada o borrada;
 - fail2ban parado.

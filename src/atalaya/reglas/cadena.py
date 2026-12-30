@@ -42,6 +42,10 @@ MAXIMO_LINEAS = 30
 REPETIR = 7200
 METODOS = {"password": "con contraseña", "publickey": "con clave", "keyboard-interactive/pam": "con contraseña (PAM)"}
 ACTIVIDAD = ("ssh.entrada", "sistema.sesion", "sistema.apt")
+# Lo que cambia en ellos ya sale como evento de usuario o de grupo (nuevo, uid, shell, sudo): contarlos sería contar
+# dos veces. /etc/shadow no está: cambiar la contraseña de una cuenta que ya existe (root) sí es un paso.
+CUENTAS = ("/etc/passwd", "/etc/group", "/etc/gshadow")
+SHADOW = "/etc/shadow"
 
 
 def _dato(evento: Evento, campo: str) -> str:
@@ -49,17 +53,26 @@ def _dato(evento: Evento, campo: str) -> str:
 
 
 def es_paso(evento: Evento) -> bool:
-    """Un paso para quedarse, según el ADR 0020. Lo que coincide con lo que instaló apt no lo es."""
+    """Un paso para quedarse, según el ADR 0020. Lo que coincide con lo que instaló apt no lo es, ni lo que
+    desaparece (borrar no es quedarse), ni los ficheros de cuentas (ya salen como usuario o grupo)."""
     tipo, cambio = evento.tipo, evento.datos.get("cambio")
     return (
         (tipo == "sistema.usuario" and cambio in ("nuevo", "uid", "shell"))
         or (tipo == "sistema.grupo" and cambio == "entra")
         or (tipo == "sistema.clave" and cambio in ("nueva", "cambiada"))
-        or (tipo == "sistema.fichero" and (evento.datos.get("apt") != 1 or cambio == "permisos"))
+        or (tipo == "sistema.fichero" and (evento.datos.get("apt") != 1 or cambio == "permisos")
+            and cambio != "desaparecido" and evento.datos.get("ruta") not in CUENTAS)
         or (tipo == "sistema.puerto" and cambio == "abierto" and evento.datos.get("ambito") == "red")
         or (tipo == "sistema.nftables" and cambio in ("cambiada", "borrada"))
         or (tipo == "fail2ban.estado" and cambio == "para")
     )
+
+
+def _pasos(todos: "list[Evento]") -> "list[Evento]":
+    """Los pasos, sin /etc/shadow cuando a la vez cambia un usuario: es la cuenta nueva o borrada, no otra contraseña."""
+    con_usuario = {e.momento for e in todos if e.tipo == "sistema.usuario"}
+    return [e for e in todos if es_paso(e) and not (e.tipo == "sistema.fichero" and e.datos.get("ruta") == SHADOW
+                                                     and e.momento in con_usuario)]
 
 
 def _identidad(evento: Evento) -> str:
@@ -161,9 +174,8 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
 
     anclas = _anclas(todos, set(opciones["usuarios_de_confianza"]))
     unidos: "dict[int, dict[str, Evento]]" = {}
-    for evento in todos:
-        if not es_paso(evento):
-            continue
+    pasos_de_verdad = _pasos(todos)
+    for evento in pasos_de_verdad:
         cerca = [i for i, (hora, _) in enumerate(anclas) if hora <= evento.momento <= hora + ventana]
         if cerca:
             unidos.setdefault(cerca[-1], {}).setdefault(f"{evento.tipo}:{_identidad(evento)}", evento)
@@ -173,8 +185,9 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
             yield _cadena(ancla, hora, list(pasos.values()), opciones["pasos"], contexto)
 
     if opciones["fantasma"] and contexto.conectados == ():
-        for evento in eventos:
-            if es_paso(evento) and not _ignorado(evento, opciones["fantasma_ignorar"]):
+        de_esta_pasada = {id(e) for e in eventos}
+        for evento in pasos_de_verdad:
+            if id(evento) in de_esta_pasada and not _ignorado(evento, opciones["fantasma_ignorar"]):
                 aviso = _fantasma(evento, todos, ventana, contexto)
                 if aviso:
                     yield aviso

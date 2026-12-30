@@ -87,6 +87,33 @@ class EsPaso(unittest.TestCase):
                                                                "apt": 1})]), [])
 
 
+def fichero(minuto: float, ruta: str, cambio: str = "cambiado") -> Evento:
+    return Evento("sistema.fichero", AHORA + timedelta(minutes=minuto), "foto", {"ruta": ruta, "cambio": cambio})
+
+
+class PasosDeVerdad(unittest.TestCase):
+    """Lo comprobado en el laboratorio: borrar una cuenta no es quedarse, y crearla no cuenta cada fichero dos veces."""
+
+    def test_borrar_un_usuario_no_es_cadena(self):
+        borrado = Evento("sistema.usuario", AHORA + timedelta(minutes=1), "foto",
+                         {"usuario": "soporte", "cambio": "borrado"})
+        limpieza = [entrada(0), borrado] + [fichero(1, r) for r in ("/etc/passwd", "/etc/shadow", "/etc/group",
+                                                                     "/etc/gshadow")]
+        limpieza += [fichero(1, f"~soporte/{n}", "desaparecido") for n in (".bashrc", ".profile", ".bash_logout")]
+        self.assertEqual(evaluar(limpieza), [])
+        self.assertEqual(evaluar(limpieza[1:], conectados=()), [])  # ni fantasma
+
+    def test_los_ficheros_de_cuentas_no_cuentan_dos_veces(self):
+        crear = [entrada(0), usuario_nuevo(1)] + [fichero(1, r) for r in ("/etc/passwd", "/etc/shadow", "/etc/group",
+                                                                          "/etc/gshadow")]
+        self.assertEqual(evaluar(crear), [])  # un solo paso: el usuario nuevo
+
+    def test_cambiar_la_contrasena_de_root_si_es_paso(self):
+        self.assertTrue(cadena.es_paso(fichero(1, "/etc/shadow")))
+        (aviso,) = evaluar([entrada(0), fichero(1, "/etc/shadow"), paso(2, 1)])
+        self.assertIn("Ha cambiado /etc/shadow", aviso.cuerpo)
+
+
 class Cadena(unittest.TestCase):
     def test_entrada_y_tres_pasos_en_cuatro_minutos(self):
         eventos = [entrada(0), sesion(0), usuario_nuevo(1),

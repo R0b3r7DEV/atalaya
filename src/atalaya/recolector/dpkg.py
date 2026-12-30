@@ -119,6 +119,11 @@ def indice(carpeta: str, info: str = INFO, status: str = STATUS,
     return hecho
 
 
+def sin_guardar(info: str = INFO, status: str = STATUS, prefijos: "tuple[str, ...]" = PREFIJOS) -> "dict[str, str]":
+    """El índice sin caché: para `atalaya simular`, que no escribe nada."""
+    return _hacer(info, status, prefijos)
+
+
 def trabajando(proc: str = PROC) -> bool:
     """Hay un proceso llamado dpkg con el uid real y el efectivo de root.
 
