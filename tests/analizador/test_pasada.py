@@ -565,3 +565,80 @@ class ServiciosViejos(ConAnalizador):
         for malo in malos:
             with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
                 lotes._servicios(malo)
+
+
+def cosa(que="wordpress", ruta="/var/www/blog", version="6.4.2", detalle=""):
+    return {"que": que, "ruta": ruta, "version": version, "detalle": detalle}
+
+
+class SinVigilar(ConAnalizador):
+    """ADR 0019: el software que apt no actualiza, del lote al estado."""
+
+    def buscar(self, ahora, *cosas):
+        medidas = {"carga": [0.1, 0.1, 0.1], "nucleos": 2, "discos": [],
+                   "sin_vigilar": {"cosas": list(cosas), "cuantas": len(cosas)}}
+        self.lote(momento=ahora, medidas=medidas)
+        self.analizar(ahora)
+        estado = self.estado()
+        return estado["sin_vigilar_marca"], estado["dias"][ahora.date().isoformat()]["sin_vigilar"]
+
+    def test_lo_nuevo_cambia_la_marca(self):
+        dia = timedelta(days=1)
+        marca, hoy = self.buscar(AHORA, cosa())
+        self.assertEqual(marca, int(AHORA.timestamp()))
+        self.assertEqual(hoy, {"cuantas": 1, "lista": [{**cosa(), "nuevo": 1, "desde": "2026-12-28T12:00"}]})
+        marca, hoy = self.buscar(AHORA + dia, cosa())
+        self.assertEqual((marca, hoy["lista"][0]["nuevo"]), (int(AHORA.timestamp()), 0))
+        marca, hoy = self.buscar(AHORA + 2 * dia, cosa(), cosa("pip", "/usr/local/lib/python3.13/dist-packages", ""))
+        self.assertEqual(marca, int((AHORA + 2 * dia).timestamp()))
+        self.assertEqual([c["nuevo"] for c in hoy["lista"]], [0, 1])
+
+    def test_cuenta_el_total_aunque_no_quepa(self):
+        medidas = {"carga": [0.1, 0.1, 0.1], "nucleos": 2, "discos": [],
+                   "sin_vigilar": {"cosas": [cosa()], "cuantas": 250}}
+        self.lote(momento=AHORA, medidas=medidas)
+        self.analizar(AHORA)
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["sin_vigilar"]["cuantas"], 250)
+        titulos = [m["titulo"] for m in self.mensajes() if m["tipo"] == "sistema.sin_vigilar"]
+        self.assertEqual(titulos, ["Hay software que apt no actualiza: WordPress 6.4.2 en /var/www/blog y 249 más"])
+
+    def test_cambiar_de_version_o_desaparecer_no_cambia_la_marca(self):
+        dia = timedelta(days=1)
+        pip = cosa("pip", "/usr/local/lib/python3.13/dist-packages", "")
+        primera, _ = self.buscar(AHORA, cosa(), pip)
+        self.assertEqual(self.buscar(AHORA + dia, cosa(version="6.5"), pip)[0], primera)
+        self.assertEqual(self.buscar(AHORA + 2 * dia, cosa(version="6.5"))[0], primera)
+        marca, hoy = self.buscar(AHORA + 3 * dia)
+        self.assertEqual((marca, hoy), (None, {"cuantas": 0, "lista": []}))
+        self.assertEqual(self.estado()["sin_vigilar"], {})
+        self.assertEqual(self.buscar(AHORA + 4 * dia, pip)[0], int((AHORA + 4 * dia).timestamp()))
+
+    def test_el_parte_y_el_informe_semanal(self):
+        from atalaya.analizador import parte
+        self.assertIsNone(parte.sin_vigilar({}))
+        pip = cosa("pip", "/usr/local/lib/python3.13/dist-packages", "", "2 paquetes: a 1, b 2")
+        _, hoy = self.buscar(AHORA, cosa(), pip)
+        self.assertEqual(parte.sin_vigilar(hoy),
+                         "Sin vigilar por apt: WordPress 6.4.2 en /var/www/blog, 2 paquetes de pip.")
+        self.assertEqual(parte.sin_vigilar({"cuantas": 0, "lista": []}), "Sin vigilar por apt: nada fuera de apt.")
+        vacio = estados.dia({"dias": {}}, "x")
+        self.assertEqual(parte.juntar([{**vacio, "sin_vigilar": hoy}, vacio])["sin_vigilar"], hoy)
+        cuerpo = self.mensajes()
+        self.assertTrue(any(m["titulo"].startswith("Hay software que apt no actualiza") for m in cuerpo))
+
+    def test_lote_con_forma_mala_es_invalido(self):
+        buena = {"cosas": [cosa(), cosa("docker", "web", "", "imagen nginx:1.25")], "cuantas": 5}
+        self.assertEqual(lotes._sin_vigilar(buena), buena)
+        malas = [
+            [], {"cosas": []}, {"cosas": [], "cuantas": -1}, {"cosas": [cosa()], "cuantas": 0},
+            {"cosas": ["no"], "cuantas": 1}, {"cosas": [cosa(que="raro")], "cuantas": 1},
+            {"cosas": [{**cosa(), "x": 1}], "cuantas": 1}, {"cosas": [cosa(ruta="relativa")], "cuantas": 1},
+            {"cosas": [cosa("docker", "/web")], "cuantas": 1}, {"cosas": [cosa(detalle="a\nb")], "cuantas": 1},
+            {"cosas": [cosa(version="v" * 41)], "cuantas": 1}, {"cosas": [cosa()] * 101, "cuantas": 101},
+            {"cosas": [cosa(ruta="/var/www/10.0.0.1")], "cuantas": 1},
+            {"cosas": [cosa(version="1.2.3.4")], "cuantas": 1},
+        ]
+        for mala in malas:
+            with self.subTest(mala=mala), self.assertRaises(lotes.LoteInvalido):
+                lotes._sin_vigilar(mala)
+        self.assertEqual(lotes._sin_vigilar({"cosas": [cosa(ruta="(ruta con una IP)")], "cuantas": 1})["cuantas"], 1)

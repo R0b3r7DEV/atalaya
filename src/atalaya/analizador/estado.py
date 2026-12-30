@@ -23,6 +23,7 @@ MAXIMO_PUERTOS = 200    # puertos distintos de nftables por día; los demás, en
 MAXIMO_AVISOS = 200
 MAXIMO_PROBLEMAS = 50
 MAXIMO_REPETIDOS = 500
+MAXIMO_SIN_VIGILAR = 20  # cosas sin vigilar que se guardan para el parte del día
 MAXIMO_GRUPOS = 300     # grupos de cupo distintos por día (R6); los demás cuentan en el de su tipo
 
 VACIO = {
@@ -39,6 +40,8 @@ VACIO = {
     "semanal": "",            # semana ISO («2026-S52») del último informe semanal dejado
     "seguridad_desde": None,  # desde cuándo hay parches de seguridad sin instalar (ADR 0018)
     "servicios_desde": None,  # desde cuándo hay servicios con librerías viejas (ADR 0018)
+    "sin_vigilar": {},          # «que:ruta» del software que apt no actualiza -> desde cuándo (ADR 0019)
+    "sin_vigilar_marca": None,  # cuándo apareció la última cosa nueva; None si no hay nada
 }
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},
@@ -48,6 +51,7 @@ DIA = {
     "paquetes": {}, "paises_paquetes": {}, "carga_max": 0, "discos": {},
     "actualizaciones": {},  # lo último que se supo de si el servidor está al día (ADR 0018)
     "servicios_viejos": {},  # y de los servicios con librerías viejas
+    "sin_vigilar": {},  # la última búsqueda del día: cuantas y una lista corta (ADR 0019); {} si no se buscó
     # Por entrada de la configuración: lotes, bytes y eventos. Para que «atalaya comprobar» diga cuál no da nada.
     "entrada_lotes": {}, "entrada_bytes": {}, "entrada_eventos": {},
 }

@@ -14,6 +14,7 @@ from tests.recolector.test_journald import ConJournalctl
 ENTRADA = "2026-12-28T11:58:01+01:00 h sshd-session[1]: Accepted password for lab from 203.0.113.7 port 1 ssh2\n"
 FALLO = "2026-12-28T11:59:20+01:00 h sshd-session[3]: Failed password for root from 198.51.100.9 port 3 ssh2\n"
 FOTO = b"foto 1\nusuario root 0 0 shell\n"
+SIN_VIGILAR = {"cosas": [{"que": "programa", "ruta": "/opt/a", "version": "", "detalle": ""}], "cuantas": 1}
 MEDIDAS = {"carga": (0.1, 0.2, 0.3), "nucleos": 2, "discos": [{"punto": "/", "uso": 40}]}
 
 
@@ -48,7 +49,8 @@ class Leer(ConJournalctl):
         antes = arbol(self.carpeta)
         leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl,
                              lambda ignorar: FOTO, lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,),
-                             al_dia(), lambda: [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}])
+                             al_dia(), lambda: [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}],
+                             lambda: (SIN_VIGILAR, []))
         self.assertEqual([e[0] for e in leido.entradas], ["kern", "ssh"])  # por orden de nombre
         self.assertEqual(lote.entradas["ssh"][1], (ENTRADA + FALLO).encode())
         llamada = self.llamadas()[0]
@@ -56,11 +58,21 @@ class Leer(ConJournalctl):
         self.assertNotIn("--cursor-file", llamada)
         self.assertEqual((lote.foto, lote.medidas["carga"], leido.problemas), (FOTO, [0.1, 0.2, 0.3], []))
         self.assertEqual((lote.medidas["actualizaciones"], leido.actualizaciones), (AL_DIA, True))
+        self.assertEqual((lote.medidas["sin_vigilar"], leido.sin_vigilar), (SIN_VIGILAR, True))
         nginx = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}]
         self.assertEqual((lote.servicios, leido.servicios), (nginx, True))
         despues = arbol(self.carpeta)
         despues.pop(os.path.join(self.bin, "llamadas.txt"))  # lo apunta el journalctl de mentira
         self.assertEqual(despues, antes)
+
+    def test_si_la_busqueda_falla_lo_dice(self):
+        self.escribir("conf/atalaya.conf", "[foto]\nactiva = no\n")
+        fallo = "software sin vigilar: la búsqueda como nobody no ha funcionado"
+        leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl, None,
+                             lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,), al_dia(), lambda: [],
+                             lambda: (None, [fallo]))
+        self.assertEqual((leido.sin_vigilar, "sin_vigilar" in lote.medidas), (False, False))
+        self.assertIn(fallo, leido.problemas)
 
     def test_lo_que_no_se_puede_leer_es_un_problema(self):
         self.escribir("conf/atalaya.conf", (

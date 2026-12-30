@@ -59,6 +59,14 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         # nombres, separados por comas («systemd» es el proceso 1); ficheros: las librerías; dias y desde (AAAA-MM-DD):
         # cuánto llevan así. cuantos = 0: ninguno.
         "sistema.servicios_viejos": frozenset({"cuantos", "servicios", "ficheros", "dias", "desde"}),
+        # Software que apt no actualiza (ADR 0019), una cosa por evento. que: programa, pip, npm, wordpress,
+        # composer, npm_proyecto, python o docker; ruta (o el nombre del contenedor); version y detalle, si se
+        # saben; nuevo: 1 si no estaba en la búsqueda anterior; desde: cuándo se vio por primera vez
+        # (AAAA-MM-DDTHH:MM). La regla hace la clave con el «desde» más nuevo de lo que no se ignora.
+        "sistema.sin_vigilar": frozenset({"que", "ruta", "version", "detalle", "nuevo", "desde"}),
+        # Y el resumen de la búsqueda: cuantas cosas, cuantas nuevas, y marca: cuándo apareció la última nueva
+        # (AAAA-MM-DDTHH:MM; vacía si no hay nada). Mientras no cambie, el aviso es el mismo.
+        "sistema.sin_vigilar_resumen": frozenset({"cuantas", "nuevas", "marca"}),
     }
 )
 

@@ -11,6 +11,10 @@ Atalaya lee los registros del servidor (SSH, fail2ban, nftables), hace una foto
 de lo que un atacante cambia para quedarse (usuarios, claves, sudo, puertos) y
 mide la CPU y los discos. Mira también si el servidor está al día: parches de
 seguridad, actualizaciones automáticas, reinicio pendiente y fin del soporte.
+Una vez al día dice qué software no actualiza apt (programas en /opt y
+/usr/local, pip y npm del sistema, WordPress y sus plugins, proyectos en
+/var/www y /srv, contenedores de Docker). No mira /home ni más de 4 niveles
+dentro de /var/www y /srv.
 Avisa de lo urgente y deja un parte diario y un
 informe semanal. Ninguna IP sale del servidor.
 .PP

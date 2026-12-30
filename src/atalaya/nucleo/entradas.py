@@ -44,6 +44,13 @@ MEDIDAS: Mapping[str, Opcion] = {
         "Si es «no», no se mira si el servidor está al día: parches, reinicio, fin del soporte (ADR 0018).",
     ),
     "actualizaciones_cada": Opcion(Duracion(600, 86400), "1h", "Cada cuánto se mira si el servidor está al día."),
+    "sin_vigilar": Opcion(
+        Booleano(), "sí",
+        "Si es «no», no se mira el software que apt no actualiza: WordPress, pip, npm, Docker, /opt (ADR 0019).",
+    ),
+    "sin_vigilar_cada": Opcion(
+        Duracion(3600, 7 * 86400), "1d", "Cada cuánto se mira el software que apt no actualiza."
+    ),
 }
 COMUN: Mapping[str, Opcion] = {
     "tipo": Opcion(Elegir(("fichero", "journald")), OBLIGATORIA, "De dónde se leen las líneas."),

@@ -23,6 +23,8 @@ NOMBRES = {
     "recursos.disco": "medidas de los discos", "recursos.carga": "medidas de la carga",
     "sistema.actualizaciones": "comprobaciones de si el servidor está al día",
     "sistema.servicios_viejos": "comprobaciones de servicios con librerías viejas",
+    "sistema.sin_vigilar": "software que apt no actualiza",
+    "sistema.sin_vigilar_resumen": "búsquedas de software que apt no actualiza",
 }
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 PASADAS_DIA = 24 * 60 // 2  # el temporizador del analizador va cada 2 minutos
@@ -41,7 +43,7 @@ def juntar(dias: "list[dict]") -> dict:
         for clave, valor in dia.items():
             if clave == "carga_max":
                 total[clave] = max(total[clave], valor)
-            elif clave in ("actualizaciones", "servicios_viejos"):
+            elif clave in ("actualizaciones", "servicios_viejos", "sin_vigilar"):
                 if valor:
                     total[clave] = dict(valor)  # lo último que se supo
 
@@ -98,6 +100,16 @@ def al_dia(datos: dict, servicios: "dict | None" = None) -> "str | None":
     return "Al día: " + "; ".join(partes) + "." if partes else None
 
 
+def sin_vigilar(datos: dict) -> "str | None":
+    """La línea del software que apt no actualiza (ADR 0019); None si ese día no se ha buscado."""
+    if not isinstance(datos, dict) or not isinstance(datos.get("cuantas"), int):
+        return None
+    from atalaya.reglas.sin_vigilar import resumen_corto
+
+    lista = [c for c in datos.get("lista", []) if isinstance(c, dict)]
+    return f"Sin vigilar por apt: {resumen_corto(lista, datos['cuantas'])}."
+
+
 def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, pasadas_esperadas: int,
             por_dia: "list[str] | None" = None) -> str:
     lineas = []
@@ -143,11 +155,12 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
                            sorted(dia["discos"].items(), key=lambda x: (-x[1], x[0]))[:5])
         lineas.append(f"Recursos: carga más alta, {dia['carga_max']} % de los núcleos (media de 15 minutos)."
                       + (f" Discos, lo más lleno: {discos}." if discos else ""))
-    linea = al_dia(dia["actualizaciones"], dia["servicios_viejos"])
-    if linea:
-        lineas.append(linea)
+    for linea in (al_dia(dia["actualizaciones"], dia["servicios_viejos"]), sin_vigilar(dia["sin_vigilar"])):
+        if linea:
+            lineas.append(linea)
     propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo", "nftables.paquete", "recursos.disco", "recursos.carga",
-               "sistema.actualizaciones", "sistema.servicios_viejos")
+               "sistema.actualizaciones", "sistema.servicios_viejos", "sistema.sin_vigilar",
+               "sistema.sin_vigilar_resumen")
     otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in propios}
     if otros:
         lineas.append("Otros eventos: " + _lista(otros, 10) + ".")

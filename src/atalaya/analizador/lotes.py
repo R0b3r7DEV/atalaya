@@ -109,6 +109,36 @@ def _actualizaciones(crudo: object) -> dict:
     return dict(crudo)
 
 
+QUE_SIN_VIGILAR = frozenset({"programa", "pip", "npm", "wordpress", "composer", "npm_proyecto", "python", "docker"})
+RUTA_SIN_VIGILAR = re.compile(r"/[^\x00-\x1f\x7f]{0,199}|\(ruta con una IP\)")
+CONTENEDOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}|\(ruta con una IP\)")
+TEXTO_SIN_VIGILAR = re.compile(r"[^\x00-\x1f\x7f]*")
+MAXIMO_SIN_VIGILAR = 100
+
+
+def _sin_vigilar(crudo: object) -> dict:
+    """El software que apt no actualiza (ADR 0019), con su forma exacta. Nada con una IP (R16)."""
+    if (
+        not isinstance(crudo, dict) or set(crudo) != {"cosas", "cuantas"} or not isinstance(crudo["cosas"], list)
+        or not _entero(crudo["cuantas"], 0, 1_000_000, nulo=False)
+        or not len(crudo["cosas"]) <= min(crudo["cuantas"], MAXIMO_SIN_VIGILAR)
+    ):
+        raise LoteInvalido("lote.json: software sin vigilar no válido")
+    for cosa in crudo["cosas"]:
+        if not isinstance(cosa, dict) or set(cosa) != {"que", "ruta", "version", "detalle"}:
+            raise LoteInvalido("lote.json: software sin vigilar con una cosa no válida")
+        que, ruta, version, detalle = cosa["que"], cosa["ruta"], cosa["version"], cosa["detalle"]
+        patron = CONTENEDOR if que == "docker" else RUTA_SIN_VIGILAR
+        if (
+            que not in QUE_SIN_VIGILAR or not all(isinstance(v, str) for v in (ruta, version, detalle))
+            or not patron.fullmatch(ruta) or len(version) > 40 or len(detalle) > 200
+            or not TEXTO_SIN_VIGILAR.fullmatch(version) or not TEXTO_SIN_VIGILAR.fullmatch(detalle)
+            or any(unidad_con_ip(v) for v in (ruta, version, detalle))
+        ):
+            raise LoteInvalido("lote.json: software sin vigilar con una cosa no válida")
+    return {"cosas": [dict(c) for c in crudo["cosas"]], "cuantas": crudo["cuantas"]}
+
+
 UNIDAD = re.compile(r"(systemd|[A-Za-z0-9@._:\\-]{1,100}\.service)")
 FICHERO = re.compile(r"[A-Za-z0-9._+-]{1,100}")
 MAXIMO_SERVICIOS = 50
@@ -135,7 +165,7 @@ def _servicios(crudo: object) -> list:
 def _medidas(crudo: object) -> dict:
     """Las medidas del lote, con su forma exacta. Lo que no la tenga invalida el lote entero (como la foto)."""
     base = {"carga", "nucleos", "discos"}
-    if not isinstance(crudo, dict) or set(crudo) not in (base, base | {"actualizaciones"}):
+    if not isinstance(crudo, dict) or not base <= set(crudo) <= base | {"actualizaciones", "sin_vigilar"}:
         raise LoteInvalido("lote.json: medidas no válidas")
     carga, nucleos, discos = crudo["carga"], crudo["nucleos"], crudo["discos"]
     if not (isinstance(carga, list) and len(carga) == 3 and all(_numero(c, 0, 1_000_000) for c in carga)):
@@ -157,6 +187,8 @@ def _medidas(crudo: object) -> dict:
     medidas = {"carga": [float(c) for c in carga], "nucleos": nucleos, "discos": limpios}
     if "actualizaciones" in crudo:
         medidas["actualizaciones"] = _actualizaciones(crudo["actualizaciones"])
+    if "sin_vigilar" in crudo:
+        medidas["sin_vigilar"] = _sin_vigilar(crudo["sin_vigilar"])
     return medidas
 
 

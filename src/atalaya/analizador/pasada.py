@@ -342,6 +342,32 @@ def _servicios(lote, estado: dict) -> Evento:
     })
 
 
+def _sin_vigilar(lote, estado: dict) -> list[Evento]:
+    """El software que apt no actualiza, como eventos (ADR 0019). El analizador recuerda desde cuándo está cada cosa;
+    la marca solo cambia cuando aparece algo nuevo: si cambia una versión o desaparece algo, el aviso es el mismo."""
+    cosas, cuantas, momento = lote.medidas["sin_vigilar"]["cosas"], lote.medidas["sin_vigilar"]["cuantas"], lote.momento
+    ahora = int(momento.timestamp())
+    antes = estado["sin_vigilar"] if isinstance(estado["sin_vigilar"], dict) else {}
+    claves = [f"{c['que']}:{c['ruta']}" for c in cosas]
+    nuevas = [clave not in antes for clave in claves]
+    estado["sin_vigilar"] = {
+        clave: antes[clave] if type(antes.get(clave)) is int else ahora for clave in claves
+    }
+    if any(nuevas):
+        estado["sin_vigilar_marca"] = ahora
+    if not cosas:
+        estado["sin_vigilar_marca"] = None
+    def minuto(segundos: "int | None") -> str:
+        return datetime.fromtimestamp(segundos, momento.tzinfo).strftime("%Y-%m-%dT%H:%M") if segundos else ""
+
+    eventos = [Evento("sistema.sin_vigilar_resumen", momento, "medidas",
+                      {"cuantas": cuantas, "nuevas": sum(nuevas), "marca": minuto(estado["sin_vigilar_marca"])})]
+    for cosa, nueva, clave in zip(cosas, nuevas, claves):
+        datos = {**cosa, "nuevo": int(nueva), "desde": minuto(estado["sin_vigilar"][clave])}
+        eventos.append(Evento("sistema.sin_vigilar", momento, "medidas", datos))
+    return eventos
+
+
 def _medidas(lote, estado: "dict | None" = None) -> list[Evento]:
     """Las medidas del lote como eventos (ADR 0011). Un punto de montaje que no puede salir (lleva algo con forma de
     IP, como /mnt/10.0.0.1) va como «(un disco)»: la medida cuenta igual."""
@@ -356,6 +382,8 @@ def _medidas(lote, estado: "dict | None" = None) -> list[Evento]:
             eventos.append(Evento("recursos.disco", lote.momento, "medidas", {"punto": "(un disco)", **datos}))
     if "actualizaciones" in medidas and estado is not None:
         eventos.append(_actualizaciones(lote, estado))
+    if "sin_vigilar" in medidas and estado is not None:
+        eventos.extend(_sin_vigilar(lote, estado))
     return eventos
 
 
@@ -389,6 +417,11 @@ def _contar(estado: dict, evento: Evento, ahora: datetime) -> None:
         dia["actualizaciones"] = dict(evento.datos)
     elif evento.tipo == "sistema.servicios_viejos":
         dia["servicios_viejos"] = dict(evento.datos)
+    elif evento.tipo == "sistema.sin_vigilar_resumen":
+        dia["sin_vigilar"] = {"cuantas": int(evento.datos.get("cuantas", 0)), "lista": []}
+    elif evento.tipo == "sistema.sin_vigilar" and isinstance(dia["sin_vigilar"].get("lista"), list):
+        if len(dia["sin_vigilar"]["lista"]) < estados.MAXIMO_SIN_VIGILAR:
+            dia["sin_vigilar"]["lista"].append(dict(evento.datos))
     elif evento.tipo == "recursos.disco":
         punto = str(evento.datos.get("punto", "?"))
         if punto in dia["discos"] or len(dia["discos"]) < estados.MAXIMO_DISCOS:
