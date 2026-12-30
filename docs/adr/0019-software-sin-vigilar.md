@@ -64,6 +64,14 @@ La regla nueva `sin_vigilar`:
 va como urgente, con el grupo `sin_vigilar`, que tiene su propio cupo y no gasta el de los ataques. El título deja
 claro que no es un ataque. Como sale una vez al mes, no hace ruido.
 
+### Comprobado en el laboratorio
+
+En los dos servidores (Debian 13 y Ubuntu 26.04) se crearon, de prueba, un WordPress de `www-data` con un plugin y su
+`wp-config.php`, un paquete de pip para todo el sistema y `/opt/prueba-atalaya`. La unidad real `atalaya-sistema`,
+dentro de su caja, los encontró los tres, con la versión de WordPress y la del plugin, y sin problemas. El analizador
+dejó un solo aviso urgente, con las tres cosas marcadas como nuevas. Al borrarlas, el estado quedó vacío. Docker no
+está en el laboratorio: esa parte la prueban solo las pruebas, con contenedores de mentira.
+
 ## Por qué
 
 - Es lo que más ayuda a quien instala y se olvida: sin esto, Atalaya diría «al día» en un servidor con un WordPress
