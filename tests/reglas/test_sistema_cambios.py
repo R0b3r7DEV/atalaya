@@ -69,3 +69,82 @@ class SistemaCambios(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SitiosNuevos(unittest.TestCase):
+    """ADR 0020: los sitios para quedarse que mira la foto 2."""
+
+    def test_unidad_nueva_es_critica(self):
+        rutas = ["/etc/systemd/system/puerta.service", "/etc/systemd/system/multi-user.target.wants/puerta.service",
+                 "/usr/lib/systemd/system/puerta.service", "/etc/cron.hourly/x", "/etc/cron.daily/x",
+                 "/etc/cron.weekly/x", "/etc/cron.monthly/x", "/var/spool/cron/atjobs/a0001", "/etc/profile.d/x.sh",
+                 "/etc/update-motd.d/99-x", "/etc/pam.d/sshd", "/etc/udev/rules.d/99-x.rules",
+                 "/etc/modules-load.d/x.conf", "/etc/ld.so.conf.d/x.conf", "/etc/profile", "/etc/bash.bashrc",
+                 "/etc/environment", "/etc/rc.local"]
+        for ruta in rutas:
+            with self.subTest(ruta=ruta):
+                (aviso,) = avisos("sistema.fichero", ruta=ruta, cambio="aparecido")
+                self.assertIs(aviso.gravedad, Gravedad.CRITICO)
+        (aviso,) = avisos("sistema.fichero", ruta="/etc/profile.dx", cambio="aparecido")
+        self.assertIs(aviso.gravedad, Gravedad.URGENTE)
+
+    def test_bashrc_de_un_usuario_es_critico(self):
+        for ruta in ("~lab/.bashrc", "~lab/crontab", "~lab/.config/systemd/user/x.service"):
+            with self.subTest(ruta=ruta):
+                (aviso,) = avisos("sistema.fichero", ruta=ruta, cambio="cambiado")
+                self.assertIs(aviso.gravedad, Gravedad.CRITICO)
+                self.assertEqual(aviso.titulo, f"Ha cambiado {ruta}")
+
+    def test_ignorar_un_fichero_de_usuario(self):
+        tipo = sistema_cambios.OPCIONES["ignorar_ficheros"].tipo
+        self.assertEqual(tipo.convertir("~lab/.bashrc, /etc/shadow"), ("~lab/.bashrc", "/etc/shadow"))
+        for malo in ("~/x", "~LAB/x", "etc/x"):
+            with self.subTest(malo=malo), self.assertRaises(ValueError):
+                tipo.convertir(malo)
+        self.assertEqual(avisos("sistema.fichero", {**OPCIONES, "ignorar_ficheros": ("~lab/.bashrc",)},
+                                ruta="~lab/.bashrc", cambio="cambiado"), [])
+
+    def test_lo_de_apt_solo_va_al_parte(self):
+        (aviso,) = avisos("sistema.fichero", ruta="/etc/pam.d/sshd", cambio="cambiado", apt=1)
+        self.assertIs(aviso.gravedad, Gravedad.PARTE)
+        self.assertIn("Coincide con lo que instaló apt.", aviso.cuerpo)
+        self.assertNotIn(sistema_cambios.CONSEJO, aviso.cuerpo)
+
+    def test_dice_si_apt_estaba_trabajando(self):
+        import dataclasses
+        from datetime import timedelta
+
+        def con_apt(minutos: int, en_recientes: bool) -> str:
+            apt = Evento("sistema.apt", AHORA - timedelta(minutes=minutos), "sesiones", {"ultima": "x"})
+            cambio = Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/pam.d/sshd", "cambio": "cambiado"})
+            ctx = dataclasses.replace(contexto(), recientes=(apt,) if en_recientes else ())
+            (aviso,) = sistema_cambios.evaluar([cambio] if en_recientes else [apt, cambio], OPCIONES, ctx)
+            return aviso.cuerpo
+
+        frase = "A esa hora apt estaba instalando paquetes: puede ser eso."
+        self.assertIn(frase, con_apt(10, True))
+        self.assertIn(frase, con_apt(0, False))
+        self.assertNotIn(frase, con_apt(16, True))
+
+    def test_describir_da_el_titulo(self):
+        casos = [
+            (Evento("sistema.usuario", AHORA, "foto", {"usuario": "intruso", "cambio": "nuevo"}),
+             "Usuario nuevo: intruso"),
+            (Evento("sistema.grupo", AHORA, "foto", {"grupo": "sudo", "usuario": "intruso", "cambio": "entra"}),
+             "intruso ahora está en el grupo sudo"),
+            (Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/cron.d/x", "cambio": "aparecido"}),
+             "Ha aparecido /etc/cron.d/x"),
+            (Evento("sistema.puerto", AHORA, "foto", {"protocolo": "tcp", "puerto": 4444, "ambito": "red",
+                                                      "cambio": "abierto"}), "Puerto nuevo a la escucha: tcp 4444"),
+            (Evento("sistema.clave", AHORA, "foto", {"usuario": "lab", "fichero": "authorized_keys",
+                                                     "cambio": "nueva"}), "Clave de SSH nueva de lab"),
+            (Evento("sistema.nftables", AHORA, "foto", {"tabla": "inet x", "cambio": "nueva"}),
+             "Tabla nueva de nftables: inet x"),
+        ]
+        for evento, titulo in casos:
+            with self.subTest(titulo=titulo):
+                self.assertEqual(sistema_cambios.describir(evento), titulo)
+                (aviso,) = sistema_cambios.evaluar([evento], {**OPCIONES, "puertos_locales": True}, contexto())
+                self.assertEqual(aviso.titulo, titulo)
+        self.assertEqual(sistema_cambios.describir(Evento("sistema.apt", AHORA, "sesiones", {"ultima": "x"})),
+                         "sistema.apt")
