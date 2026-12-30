@@ -1,6 +1,6 @@
 # 0016. El laboratorio ataca: una batería de ataques reproducible, con el aviso que debe salir
 
-Fecha: 2026-12-29 · Estado: propuesta
+Fecha: 2026-12-29 · Estado: aceptada
 
 Las pruebas de los contenedores comprueban que cada pieza hace lo que dice: dada una línea, sale un evento; dado un
 evento, sale un aviso. No comprueban lo que importa a quien instala Atalaya: que, si alguien ataca su servidor, le
