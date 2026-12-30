@@ -57,9 +57,9 @@ laboratorio de pruebas.
       minutos y la regla `recursos` avisa si un disco se llena o la CPU no para; probado en el laboratorio.
 - [x] Fuentes: SSH (auth.log y journald), fail2ban y nftables. Usuarios, sudo y puertos van en la foto del sistema;
       CPU y disco, en las medidas.
-- [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
+- [x] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
 
-- [ ] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el
+- [x] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el
       2026-12-28 se coló `//etc/shadow`), así que se hace imposible la clase entera de ataque:
   1. Lista de **permitidas** (`/var/log` y unidades de journald); fuera de ella, solo con una excepción revisada.
      Las prohibidas quedan como segunda capa.
