@@ -116,6 +116,7 @@ Una salida saca los avisos del servidor por otro canal ([ADR 0021](adr/0021-corr
 - `enviar(envio, opciones, clave)` devuelve la lista de destinatarios que no se han aceptado, vacía si ha ido bien.
 - Si no ha salido, lanza `NoEnviado` (de `atalaya.salidas.correo`) con **un texto fijo, sin la clave ni lo que conteste
   el otro lado**. Ese texto se enseña y se guarda. De cualquier otro error solo se enseña su tipo.
+- Si lo que se rechaza es el texto, `NoEnviado(motivo, contenido=True)`: el envío lo repite en el momento sin él.
 - No reintenta: de eso se ocupa el envío. Con un límite de tiempo en cada conexión.
 - Siempre cifrada y con el certificado comprobado (R17).
 - El destino sale de `opciones`, nunca del texto.

@@ -48,11 +48,15 @@ países, lo único de Atalaya que tiene red, y lo único que ve la clave.
    que ser ficheros normales, del usuario `atalaya`, con un solo enlace y de 64 KB como mucho; y con los campos y
    tamaños exactos del formato. Vuelve a limpiar el texto y a comprobar que no lleva ninguna IP (R16). Lo que no
    cumple se aparta sin mandarlo, y el correo dice cuántos han sido.
-2. Rompe los enlaces del texto (`://` y `www.`): un nombre de fichero o de usuario no puede poner un enlace para pinchar
+2. Rompe los enlaces del texto (`://`, `mailto:` y los dominios sueltos, como `evil[.]com`): un nombre de fichero o de usuario no puede poner un enlace para pinchar
    en un correo que parece de confianza. La atribución de DB-IP la pone el envío, no el mensaje.
 3. Manda el correo y, solo cuando el servidor de correo lo ha aceptado, apunta los mensajes como mandados y los borra.
 
-El destinatario, el remitente y el servidor salen de la configuración, nunca del mensaje. Lo peor que puede hacer un
+**Si el proveedor rechaza el texto** (un 5xx después de enviarlo, como hace un filtro de correo basura), el correo sale en
+el momento sin él: solo la gravedad, el tipo y la hora de cada aviso. El texto se guarda en `envio/rechazados`, hasta 20.
+Si no, bastaría con meter en un aviso algo que parezca correo basura (el nombre de un fichero) para callar todos los demás.
+
+El destinatario, el remitente, el servidor de correo y el nombre del asunto salen de la configuración, nunca del mensaje. Lo peor que puede hacer un
 analizador comprometido es mandar avisos falsos a la dirección de siempre.
 
 **TLS siempre (R17).** Puerto 465 (TLS desde el principio) o 587 (STARTTLS obligatorio), TLS 1.2 como mínimo y el
@@ -88,7 +92,10 @@ construirlo, para las pruebas.
 - **Si el correo falla** (la red, el proveedor, la clave), los mensajes esperan y se reintenta a los 2, 4, 8… minutos,
   como mucho cada hora. Una clave corregida se nota sola.
 - **Freno:** tras 10 correos en una hora, los avisos se juntan y sale uno cada 15 minutos. No se tira ninguno: el que
-  provoque ruido no gasta el límite diario del proveedor ni deja sin salir el aviso que importa.
+  provoque ruido no gasta el límite diario del proveedor ni deja sin salir el aviso que importa. Las pruebas tienen su
+  propio tope: una por pasada y 10 por hora.
+- **El fallo se apunta antes de conectar**, y lo que el servidor ha aceptado se borra aunque no haya sitio en el disco para
+  apuntarlo. Ni una pasada cortada a medias ni un disco lleno hacen que se insista o se repita cada minuto.
 - **La primera vez**, lo que llevaba esperando más de un día va en un único correo de resumen: cuántos avisos de cada
   tipo y los títulos de los críticos.
 
@@ -127,7 +134,8 @@ si fuera su carpeta personal, la foto la vería ilegible y lo contaría como un 
 Para que el analizador pueda atravesar `/var/lib/atalaya` sin leerla, las carpetas del camino se abren con `O_PATH`. Cada
 tramo sigue sin admitir enlaces.
 
-`atalaya config` pasa a necesitar `sudo`. Al purgar el paquete se borran también el usuario, los grupos y la clave.
+`atalaya config` pasa a necesitar `sudo`. No poder leer la configuración es un error: nunca se usan los valores por
+defecto en su lugar (R21). `comprobar` mira que los dos usuarios estén de verdad en el grupo. Al purgar el paquete se borran también el usuario, los grupos y la clave.
 
 **No se esconde que Atalaya está instalada.** Cualquiera puede verlo en `dpkg -l` o en `systemctl list-timers`, y root
 lo ve todo. Lo que se esconde es cómo está configurada.
@@ -170,6 +178,19 @@ lo ve todo. Lo que se esconde es cómo está configurada.
 - **Solo SMTP con usuario y clave.** Ni servidores sin contraseña ni OAuth.
 - Los avisos pueden acabar en el correo no deseado: `probar-correo` lo recuerda.
 
-**Por comprobar en el laboratorio antes de aceptarlo:** `OnSuccess=` con las condiciones, y `LoadCredential=` dentro de
-la caja de la unidad, con las versiones de systemd de los cuatro sistemas; el cambio de permisos al actualizar un
-servidor que ya tiene Atalaya; y un envío entero contra un servidor SMTP de prueba, porque el laboratorio no tiene red.
+## Comprobado en el laboratorio
+
+En Debian 13 (systemd 257) y Ubuntu 26.04 (systemd 259), contra un servidor SMTP de prueba con su propia autoridad:
+
+- Sin clave o con `salida/` vacía, la unidad no arranca y no cuenta como fallo. Con las dos cosas, manda: 80 y 43 mensajes
+  que esperaban, en 4 y 3 correos.
+- Tras el analizador arranca siempre, también si este muere a mitad.
+- **Del cambio al correo**, 60 y 81 segundos con el usuario de prueba.
+- Con el servidor de correo parado, los avisos esperan; al volver, llegan una sola vez.
+- El analizador gasta como mucho 0,08 s de CPU por pasada: pasar cada minuto no se nota.
+- Al actualizar, permisos y grupos nuevos sin perder nada de lo que esperaba, y `www-data` ya no lee `/etc/atalaya`.
+- **Encontró un fallo:** la carpeta personal de `atalaya-envio` era la de sus datos, y la foto lo contó como seis cambios
+  críticos y una cadena de ataque. Por eso no tiene.
+
+En Debian 12 y Ubuntu 24.04 se ha comprobado en contenedores: las unidades, con su systemd, y la instalación, la
+actualización y el borrado. No el envío dentro de la unidad.

@@ -61,7 +61,7 @@ No hay que reiniciar nada. El primer correo de verdad puede traer un resumen de 
 - **Al momento**, lo grave. Si hay varios avisos a la vez, van juntos en un correo, primero los más graves.
 - **Una vez al día**, el parte. **Una vez a la semana**, el informe.
 
-Nunca llevan una IP, ni enlaces para pinchar. Si un correo «de Atalaya» te pide entrar en una página, no es de Atalaya.
+Nunca llevan una IP, ni enlaces para pinchar: los dominios salen como `ejemplo[.]com`. Si un correo «de Atalaya» te pide entrar en una página, no es de Atalaya.
 
 Tu proveedor de correo sí ve el contenido: qué ha pasado, a qué hora, desde qué país y con qué cuenta.
 
@@ -75,6 +75,7 @@ Tu proveedor de correo sí ve el contenido: qué ha pasado, a qué hora, desde q
 | No acepta el usuario o la clave | Si hace falta una contraseña de aplicación, y que la clave esté en una sola línea |
 | No contesta, o no se puede conectar | El nombre y el puerto. Algunos proveedores de VPS cierran la salida al 465 y al 587 hasta que se pide abrirlos |
 | El certificado no vale | Que el nombre sea el que da el proveedor, y que la hora del servidor esté bien |
+| Dice que ha salido sin el texto | El proveedor lo ha tomado por correo basura. El texto está en el servidor: `sudo ls /var/lib/atalaya/envio/rechazados` |
 | Ha salido, pero no llega | El correo no deseado. Si el dominio de `de` es tuyo, sus registros SPF y DKIM |
 
 Mientras el correo falla no se pierde nada: los avisos esperan y se reintenta a los 2, 4, 8… minutos, como mucho cada
