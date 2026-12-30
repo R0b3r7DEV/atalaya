@@ -1,6 +1,6 @@
 # 0018. Avisar si el servidor no está al día
 
-Fecha: 2026-12-30 · Estado: propuesta
+Fecha: 2026-12-30 · Estado: aceptada
 
 Atalaya avisa cuando alguien ataca o cuando alguien se ha quedado dentro. Pero muchos ataques entran porque el
 servidor no está al día: un fallo con parche desde hace meses, un núcleo actualizado que nunca se cargó, o una versión
