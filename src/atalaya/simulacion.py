@@ -49,6 +49,7 @@ class Leido:
     medidas: bool = False
     actualizaciones: bool = False  # si se ha mirado si el servidor está al día (ADR 0018)
     servicios: bool = False  # si se han mirado los servicios con librerías viejas (ADR 0018)
+    sin_vigilar: bool = False  # si se ha buscado el software que apt no actualiza (ADR 0019)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -56,20 +57,22 @@ class Leido:
 
 
 def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=None, hacer_medidas=None,
-         dueno: int = 0, hasta: str = "/", permitidas=None, hacer_actualizaciones=None, hacer_servicios=None):
+         dueno: int = 0, hasta: str = "/", permitidas=None, hacer_actualizaciones=None, hacer_servicios=None,
+         hacer_sin_vigilar=None):
     """Lee como el recolector, sin escribir nada. Devuelve (Leido, lote en memoria).
 
     Lanza ErrorConfiguracion si la configuración no vale, igual que el recolector.
     """
     from .analizador import lotes
     from .nucleo import entradas as entradas_
-    from .recolector import actualizaciones, ajustes, foto, journald, medidas, procesos, seguir
+    from .recolector import actualizaciones, ajustes, foto, journald, medidas, procesos, seguir, sin_vigilar
 
     journalctl = journalctl or journald.JOURNALCTL
     hacer_foto = hacer_foto or foto.hacer
     hacer_medidas = hacer_medidas or medidas.hacer
     hacer_actualizaciones = hacer_actualizaciones or actualizaciones.hacer
     hacer_servicios = hacer_servicios or procesos.viejos
+    hacer_sin_vigilar = hacer_sin_vigilar or sin_vigilar.hacer
     leidos = ajustes.leer_todo(carpeta, dueno, hasta, permitidas or entradas_.PERMITIDAS)
     resultado = Leido()
     lote = lotes.Lote("simulacion", ahora)
@@ -106,10 +109,14 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
             if leidos.medidas.actualizaciones:  # siempre, sin esperar a que toque: es lo que diría ahora
                 crudo["actualizaciones"], problemas = hacer_actualizaciones()
                 resultado.problemas.extend(limpiar(problema, 300) for problema in problemas)
+            if leidos.medidas.sin_vigilar:  # también siempre: lo que diría hoy
+                crudo["sin_vigilar"], problemas = hacer_sin_vigilar()
+                resultado.problemas.extend(limpiar(problema, 300) for problema in problemas)
             # Por JSON y por la misma validación que al leer un lote: el analizador recibe exactamente eso.
             lote.medidas = lotes._medidas(json.loads(json.dumps(crudo)))
             resultado.medidas = True
             resultado.actualizaciones = "actualizaciones" in crudo
+            resultado.sin_vigilar = "sin_vigilar" in crudo
         except (OSError, ValueError, lotes.LoteInvalido) as error:
             resultado.problemas.append(limpiar(f"medidas del sistema: {error}", 300))
         if leidos.medidas.actualizaciones:  # lo que mira atalaya-procesos; simular ya corre como root
@@ -275,6 +282,7 @@ def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str) -> "
     lineas.append(f"  carga y discos: {'sí' if leido.medidas else 'no'}.")
     lineas.append(f"  si el servidor está al día: {'sí' if leido.actualizaciones else 'no'}.")
     lineas.append(f"  servicios con librerías viejas: {'sí' if leido.servicios else 'no'}.")
+    lineas.append(f"  software que apt no actualiza: {'sí' if leido.sin_vigilar else 'no'}.")
     lineas.append("")
     lineas.append(f"Aplica {_veces(len(respuesta['reglas']), 'regla')}:")
     for nombre, opciones in respuesta["reglas"]:

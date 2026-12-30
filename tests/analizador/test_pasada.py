@@ -604,6 +604,19 @@ class SinVigilar(ConAnalizador):
         self.assertEqual(self.estado()["sin_vigilar"], {})
         self.assertEqual(self.buscar(AHORA + 4 * dia, pip)[0], int((AHORA + 4 * dia).timestamp()))
 
+    def test_el_parte_y_el_informe_semanal(self):
+        from atalaya.analizador import parte
+        self.assertIsNone(parte.sin_vigilar({}))
+        pip = cosa("pip", "/usr/local/lib/python3.13/dist-packages", "", "2 paquetes: a 1, b 2")
+        _, hoy = self.buscar(AHORA, cosa(), pip)
+        self.assertEqual(parte.sin_vigilar(hoy),
+                         "Sin vigilar por apt: WordPress 6.4.2 en /var/www/blog, 2 paquetes de pip.")
+        self.assertEqual(parte.sin_vigilar({"cuantas": 0, "lista": []}), "Sin vigilar por apt: nada fuera de apt.")
+        vacio = estados.dia({"dias": {}}, "x")
+        self.assertEqual(parte.juntar([{**vacio, "sin_vigilar": hoy}, vacio])["sin_vigilar"], hoy)
+        cuerpo = self.mensajes()
+        self.assertTrue(any(m["titulo"].startswith("Hay software que apt no actualiza") for m in cuerpo))
+
     def test_lote_con_forma_mala_es_invalido(self):
         buena = {"cosas": [cosa(), cosa("docker", "web", "", "imagen nginx:1.25")], "cuantas": 5}
         self.assertEqual(lotes._sin_vigilar(buena), buena)
