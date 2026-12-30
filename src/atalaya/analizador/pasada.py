@@ -275,6 +275,12 @@ def _foto(lote, estado, hoy, resumen) -> list[Evento]:
         try:
             anterior = fotos.interpretar(estado["foto"].encode("utf-8"))
             eventos = fotos.diferencias(anterior, nueva, lote.momento)
+            for sitio in fotos.nuevos_sitios(anterior, nueva):
+                if sitio not in hoy["vigila_desde_hoy"]:
+                    hoy["vigila_desde_hoy"].append(sitio)
+            perdidos = fotos.sitios_perdidos(anterior, nueva)
+            if perdidos:
+                resumen.problemas.append("la foto del sistema ya no mira: " + ", ".join(perdidos))
         except (ValueError, ContratoRoto) as error:
             resumen.problemas.append(f"no se ha podido comparar la foto del sistema: {error}")
     if nueva.raras:

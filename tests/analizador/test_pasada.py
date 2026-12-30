@@ -104,6 +104,20 @@ class Pasada(ConAnalizador):
         self.assertEqual(titulos, ["Usuario nuevo: intruso", "intruso ahora está en el grupo sudo"])
         self.assertTrue(all(m["gravedad"] == "critico" and m["clase"] == "aviso" for m in self.mensajes()))
 
+    def test_de_foto_1_a_foto_2_apunta_lo_que_vigila_desde_hoy(self):
+        self.lote(foto=FOTO)
+        self.analizar()
+        nueva = FOTO.replace("foto 1\n", "foto 2\nmira base\n") + "mira cron\nhuella /etc/cron.d/x " + "a" * 64 + \
+            " 0 0644\nmira systemd\nmira entrar\nmira puertas\n"
+        self.lote(foto=nueva, momento=AHORA + timedelta(minutes=2))
+        resumen = self.analizar(AHORA + timedelta(minutes=2))
+        self.assertEqual(resumen.avisos, 0)
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["vigila_desde_hoy"],
+                         ["cron", "systemd", "entrar", "puertas"])
+        self.lote(foto=nueva.replace("mira puertas\n", ""), momento=AHORA + timedelta(minutes=4))
+        resumen = self.analizar(AHORA + timedelta(minutes=4))
+        self.assertIn("la foto del sistema ya no mira: puertas", resumen.problemas)
+
     def test_permisos_de_los_mensajes(self):
         self.lote(foto=FOTO)
         self.analizar()

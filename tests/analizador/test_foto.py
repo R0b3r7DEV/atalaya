@@ -3,7 +3,7 @@ import unittest
 from atalaya.analizador import foto
 from tests.ayuda import AHORA
 
-H1, H2 = "a" * 64, "b" * 64
+H1, H2, H3 = "a" * 64, "b" * 64, "c" * 64
 BASE = f"""foto 1
 huella /etc/passwd {H1} 0 0644
 huella /etc/shadow {H1} 0 0640
@@ -45,7 +45,7 @@ class Interpretar(unittest.TestCase):
 
     def test_otra_version_no_vale(self):
         with self.assertRaises(ValueError):
-            foto.interpretar(b"foto 2\n")
+            foto.interpretar(b"foto 3\n")
 
 
 class Diferencias(unittest.TestCase):
@@ -90,8 +90,6 @@ class Diferencias(unittest.TestCase):
         ])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class Parte(unittest.TestCase):
@@ -152,3 +150,121 @@ class ParteRecursos(unittest.TestCase):
         self.assertIn("Recursos: carga más alta, 40 % de los núcleos (media de 15 minutos). Discos, lo más lleno: "
                       "/ 50 %, /var 10 %.", cuerpo)
         self.assertNotIn("Otros eventos", cuerpo)
+
+
+def foto_2(base: str = BASE, cron: str = "", systemd: str = "", entrar: str = "", puertas: str = "") -> str:
+    """Una foto 2 con lo de la foto 1 en «base» y lo que se le pase en cada sitio."""
+    return (base.replace("foto 1\n", "foto 2\nmira base\n") + "mira cron\n" + cron + "mira systemd\n" + systemd
+            + "mira entrar\n" + entrar + "mira puertas\n" + puertas)
+
+
+class Foto2(unittest.TestCase):
+    """ADR 0020: la foto va por sitios; lo de un sitio nuevo es la línea base, no un aviso."""
+
+    def test_lee_los_sitios(self):
+        f = foto.interpretar(foto_2(cron=f"huella /etc/cron.d/x {H1} 0 0644 apt\n").encode())
+        self.assertEqual(f.sitios, {"base", "cron", "systemd", "entrar", "puertas"})
+        self.assertEqual((f.sitio_de["/etc/cron.d/x"], f.sitio_de["/etc/passwd"]), ("cron", "base"))
+        self.assertEqual((f.ficheros["/etc/cron.d/x"], f.apt), (f"{H1} 0 0644", {"/etc/cron.d/x"}))
+        self.assertEqual(f.raras, 0)
+
+    def test_foto_1_es_todo_base(self):
+        f = foto.interpretar(BASE.encode())
+        self.assertEqual(f.sitios, {"base"})
+        self.assertEqual(f.sitio_de["/etc/shadow"], "base")
+
+    def test_lineas_raras_de_la_foto_2(self):
+        raro = (f"foto 2\nhuella /etc/a {H1} 0 0644\nmira base\nmira inventado\nhuella /etc/b {H1} 0 0644\n"
+                f"mira cron\nusuario lab 1000 1000 shell\nhuella /etc/c error apt\nmira cron\n")
+        f = foto.interpretar(raro.encode())
+        # antes de «mira», un sitio que no existe y lo que va en él, un usuario fuera de base, la marca apt en un
+        # estado y un sitio repetido
+        self.assertEqual(f.raras, 6)
+        self.assertEqual((f.ficheros, f.usuarios), ({}, {}))
+        self.assertEqual(f.sitios, {"base", "cron"})
+
+    def test_de_foto_1_a_foto_2_no_da_eventos_de_lo_nuevo(self):
+        muchos = "".join(f"huella /etc/cron.d/f{i} {H1} 0 0644\n" for i in range(200))
+        despues = foto_2(BASE + "usuario intruso 1001 1001 shell\n", cron=muchos,
+                         systemd="enlace /etc/systemd/system/x.service /dev/null\n",
+                         entrar=f"huella ~lab/.bashrc {H1} 1000 0644\n")
+        self.assertEqual(cambios(BASE, despues), [
+            ("sistema.usuario", {"usuario": "intruso", "cambio": "nuevo", "detalle": "uid 1001, shell"}),
+        ])
+        self.assertEqual(foto.nuevos_sitios(foto.interpretar(BASE.encode()), foto.interpretar(despues.encode())),
+                         ["cron", "systemd", "entrar", "puertas"])
+
+    def test_un_sitio_que_deja_de_estar_no_da_desaparecidos(self):
+        antes = foto_2(cron=f"huella /etc/cron.d/x {H1} 0 0644\n")
+        despues = antes.replace("mira cron\n", "").replace(f"huella /etc/cron.d/x {H1} 0 0644\n", "")
+        self.assertEqual(cambios(antes, despues), [])
+        self.assertEqual(foto.sitios_perdidos(foto.interpretar(antes.encode()), foto.interpretar(despues.encode())),
+                         ["cron"])
+
+    def test_marca_apt_en_el_evento(self):
+        antes = foto_2(puertas=f"huella /etc/pam.d/sshd {H3} 0 0644 apt\nhuella /etc/pam.d/otro {H3} 0 0644\n")
+        despues = antes.replace(H3, H2)
+        self.assertEqual(cambios(antes, despues), [
+            ("sistema.fichero", {"ruta": "/etc/pam.d/otro", "cambio": "cambiado"}),
+            ("sistema.fichero", {"ruta": "/etc/pam.d/sshd", "cambio": "cambiado", "apt": 1}),
+        ])
+
+    def test_solo_cambia_la_marca_no_avisa(self):
+        antes = foto_2(puertas=f"huella /etc/pam.d/sshd {H1} 0 0644\n")
+        self.assertEqual(cambios(antes, antes.replace(" 0644\n", " 0644 apt\n")), [])
+        self.assertEqual(cambios(antes.replace(" 0644\n", " 0644 apt\n"), antes), [])
+
+    def test_enlace_que_cambia_de_destino(self):
+        antes = foto_2(systemd="enlace /etc/systemd/system/sshd.service /usr/lib/systemd/system/ssh.service\n")
+        despues = antes.replace("/usr/lib/systemd/system/ssh.service", "/var/tmp/x.service")
+        enlace_a_fichero = antes.replace("enlace /etc/systemd/system/sshd.service /usr/lib/systemd/system/ssh.service",
+                                         f"huella /etc/systemd/system/sshd.service {H1} 0 0644")
+        self.assertEqual(cambios(antes, despues), [
+            ("sistema.fichero", {"ruta": "/etc/systemd/system/sshd.service", "cambio": "cambiado",
+                                 "detalle": "enlace: /usr/lib/systemd/system/ssh.service → /var/tmp/x.service"}),
+        ])
+        self.assertEqual(cambios(antes, enlace_a_fichero), [
+            ("sistema.fichero", {"ruta": "/etc/systemd/system/sshd.service", "cambio": "cambiado",
+                                 "detalle": "enlace: /usr/lib/systemd/system/ssh.service → un fichero"}),
+        ])
+        self.assertEqual(cambios(antes, antes.replace("enlace /etc/systemd/system/sshd.service "
+                                                      "/usr/lib/systemd/system/ssh.service\n", "")), [
+            ("sistema.fichero", {"ruta": "/etc/systemd/system/sshd.service", "cambio": "desaparecido"}),
+        ])
+
+    def test_fichero_de_usuario_con_tilde(self):
+        antes = foto_2(entrar=f"huella ~lab/.bashrc {H3} 1000 0644\n")
+        f = foto.interpretar(antes.encode())
+        self.assertEqual((f.ficheros["~lab/.bashrc"], f.sitio_de["~lab/.bashrc"]), (f"{H3} 1000 0644", "entrar"))
+        self.assertEqual(cambios(antes, antes.replace(H3, H2)), [
+            ("sistema.fichero", {"ruta": "~lab/.bashrc", "cambio": "cambiado"}),
+        ])
+        self.assertEqual(foto.interpretar(b"foto 2\nmira entrar\nhuella ~LAB/x " + H1.encode() + b" 0 0644\n"
+                                          b"huella ~/x " + H1.encode() + b" 0 0644\n").raras, 2)
+
+    def test_un_nombre_con_forma_de_ip_no_ciega_la_foto(self):
+        # Un nombre de fichero no puede tumbar la comparación entera: el evento sale, con la IP tapada (R16).
+        antes = foto_2(cron=f"huella /etc/cron.d/ok {H1} 0 0644\n")
+        despues = antes.replace("/etc/cron.d/ok", "/etc/cron.d/10.0.0.1")
+        self.assertEqual(cambios(antes, despues), [
+            ("sistema.fichero", {"ruta": "/etc/cron.d/##.#.#.#", "cambio": "aparecido"}),
+            ("sistema.fichero", {"ruta": "/etc/cron.d/ok", "cambio": "desaparecido"}),
+        ])
+
+
+class ParteVigilaDesdeHoy(unittest.TestCase):
+    def test_el_parte_dice_lo_que_vigila_desde_hoy(self):
+        from atalaya.analizador import estado, parte
+
+        dia = estado.dia({"dias": {}}, "2026-12-30")
+        dia["vigila_desde_hoy"] = ["cron", "systemd", "entrar", "puertas"]
+        cuerpo = parte._cuerpo(dia, None, 10, str, 720)
+        self.assertIn("Atalaya vigila desde hoy: cron de cada usuario, systemd, lo que se ejecuta al entrar, "
+                      "puertas traseras.", cuerpo)
+        self.assertNotIn("vigila desde hoy", parte._cuerpo(estado.dia({"dias": {}}, "x"), None, 10, str, 720))
+        semana = parte.juntar([dia, dia])
+        self.assertEqual(semana["vigila_desde_hoy"], ["cron", "systemd", "entrar", "puertas"])
+
+
+if __name__ == "__main__":
+    unittest.main()
