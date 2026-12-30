@@ -42,10 +42,10 @@ MAXIMO_LINEAS = 30
 REPETIR = 7200
 METODOS = {"password": "con contraseña", "publickey": "con clave", "keyboard-interactive/pam": "con contraseña (PAM)"}
 ACTIVIDAD = ("ssh.entrada", "sistema.sesion", "sistema.apt")
-# Lo que cambia en ellos ya sale como evento de usuario o de grupo (nuevo, uid, shell, sudo): contarlos sería contar
-# dos veces. /etc/shadow no está: cambiar la contraseña de una cuenta que ya existe (root) sí es un paso.
-CUENTAS = ("/etc/passwd", "/etc/group", "/etc/gshadow")
-SHADOW = "/etc/shadow"
+# Un cambio de contenido en ellos a la vez que un evento de usuario o de grupo es el mismo paso (crear o borrar una
+# cuenta): contarlo sería contar dos veces. Sin ese evento sí es un paso (la contraseña de root escrita a mano), y un
+# cambio de dueño o de permisos lo es siempre.
+CUENTAS = ("/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow")
 
 
 def _dato(evento: Evento, campo: str) -> str:
@@ -54,14 +54,14 @@ def _dato(evento: Evento, campo: str) -> str:
 
 def es_paso(evento: Evento) -> bool:
     """Un paso para quedarse, según el ADR 0020. Lo que coincide con lo que instaló apt no lo es, ni lo que
-    desaparece (borrar no es quedarse), ni los ficheros de cuentas (ya salen como usuario o grupo)."""
+    desaparece (borrar no es quedarse). Los ficheros de cuentas, además, los filtra _pasos."""
     tipo, cambio = evento.tipo, evento.datos.get("cambio")
     return (
         (tipo == "sistema.usuario" and cambio in ("nuevo", "uid", "shell"))
         or (tipo == "sistema.grupo" and cambio == "entra")
         or (tipo == "sistema.clave" and cambio in ("nueva", "cambiada"))
         or (tipo == "sistema.fichero" and (evento.datos.get("apt") != 1 or cambio == "permisos")
-            and cambio != "desaparecido" and evento.datos.get("ruta") not in CUENTAS)
+            and cambio != "desaparecido")
         or (tipo == "sistema.puerto" and cambio == "abierto" and evento.datos.get("ambito") == "red")
         or (tipo == "sistema.nftables" and cambio in ("cambiada", "borrada"))
         or (tipo == "fail2ban.estado" and cambio == "para")
@@ -69,10 +69,13 @@ def es_paso(evento: Evento) -> bool:
 
 
 def _pasos(todos: "list[Evento]") -> "list[Evento]":
-    """Los pasos, sin /etc/shadow cuando a la vez cambia un usuario: es la cuenta nueva o borrada, no otra contraseña."""
-    con_usuario = {e.momento for e in todos if e.tipo == "sistema.usuario"}
-    return [e for e in todos if es_paso(e) and not (e.tipo == "sistema.fichero" and e.datos.get("ruta") == SHADOW
-                                                     and e.momento in con_usuario)]
+    """Los pasos, sin el cambio de un fichero de cuentas que explica un evento de usuario o de grupo de la misma foto."""
+    explicados = {e.momento for e in todos if e.tipo in ("sistema.usuario", "sistema.grupo")}
+
+    def explicado(e: Evento) -> bool:
+        return (e.tipo == "sistema.fichero" and e.datos.get("ruta") in CUENTAS and e.datos.get("cambio") == "cambiado"
+                and "detalle" not in e.datos and e.momento in explicados)  # solo contenido: con permisos, no
+    return [e for e in todos if es_paso(e) and not explicado(e)]
 
 
 def _identidad(evento: Evento) -> str:

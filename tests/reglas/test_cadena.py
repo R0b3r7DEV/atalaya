@@ -108,6 +108,15 @@ class PasosDeVerdad(unittest.TestCase):
                                                                           "/etc/gshadow")]
         self.assertEqual(evaluar(crear), [])  # un solo paso: el usuario nuevo
 
+    def test_un_cambio_de_cuentas_sin_explicar_si_es_paso(self):
+        # La contraseña de root escrita a mano en /etc/passwd no da evento de usuario: es un paso.
+        (aviso,) = evaluar([entrada(0), fichero(1, "/etc/passwd"), paso(2, 1)])
+        self.assertIn("Ha cambiado /etc/passwd", aviso.cuerpo)
+        permisos = Evento("sistema.fichero", AHORA + timedelta(minutes=1), "foto",
+                          {"ruta": "/etc/shadow", "cambio": "permisos", "detalle": "dueño y permisos: 0 0640 → 0 0666"})
+        (aviso,) = evaluar([entrada(0), usuario_nuevo(1), permisos])  # unos permisos así no los explica nadie
+        self.assertIn("2 pasos", aviso.titulo)
+
     def test_cambiar_la_contrasena_de_root_si_es_paso(self):
         self.assertTrue(cadena.es_paso(fichero(1, "/etc/shadow")))
         (aviso,) = evaluar([entrada(0), fichero(1, "/etc/shadow"), paso(2, 1)])

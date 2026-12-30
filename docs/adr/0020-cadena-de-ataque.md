@@ -126,9 +126,10 @@ Usa los eventos recientes. Un **paso para quedarse** es cualquiera de estos:
 - un usuario nuevo, o con otro uid o shell;
 - alguien que entra en un grupo con poder;
 - una clave de SSH nueva o cambiada;
-- un cambio en un fichero vigilado que no es de apt (no cuenta lo que desaparece: borrar no es quedarse; ni
-  `/etc/passwd`, `/etc/group` y `/etc/gshadow`, que ya salen como usuario o grupo; `/etc/shadow` solo cuenta si no
-  cambia a la vez un usuario: es otra contraseña, por ejemplo la de root);
+- un cambio en un fichero vigilado que no es de apt (no cuenta lo que desaparece: borrar no es quedarse; y un cambio
+  de contenido en `/etc/passwd`, `/etc/shadow`, `/etc/group` o `/etc/gshadow` no cuenta si en la misma foto hay un
+  evento de usuario o de grupo que lo explica: crear una cuenta es un paso, no cinco. Sin ese evento, o con otros
+  permisos, sí cuenta: la contraseña de root escrita a mano es un paso);
 - un puerto nuevo abierto a la red;
 - una tabla de nftables cambiada o borrada;
 - fail2ban parado.
@@ -208,6 +209,9 @@ atacante fuera lento, no se pierde nada.
 
 ## Compromiso
 
+- Quien crea un usuario y, en la misma foto, cambia la contraseña de otra cuenta tiene un paso menos en la cadena: el
+  cambio de `/etc/shadow` lo «explica» el usuario nuevo. El aviso suelto de shadow sale igual. Arreglarlo del todo
+  pide un evento por cuenta (cuándo cambió su contraseña); queda para más adelante.
 - La foto se hace cada minuto: la hora de cada paso es la de la foto que lo vio, no la exacta. El ritmo se mide en
   minutos, no en segundos.
 - Un atacante que entre y espere más de `minutos` entre cada paso no hace cadena. Sus pasos siguen avisando sueltos,
