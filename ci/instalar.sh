@@ -59,6 +59,14 @@ FIN
   como atalaya cat $conf/atalaya.conf >/dev/null || falla "el analizador no lee su configuración"
   como atalaya-envio cat $conf/atalaya.conf >/dev/null || falla "el envío no lee su configuración"
   no_puede www-data cat $conf/atalaya.conf
+  # Sin permiso, un error claro: ni los valores por defecto como si fueran los de verdad, ni un volcado de Python.
+  if como www-data atalaya config >/tmp/sin-permiso 2>&1; then
+    falla "atalaya config funciona sin permiso para leer la configuración"
+  fi
+  if ! grep -q "usa sudo" /tmp/sin-permiso || grep -q Traceback /tmp/sin-permiso; then
+    cat /tmp/sin-permiso
+    falla "atalaya config sin permiso no dice qué hacer"
+  fi
   no_puede www-data ls $datos
   no_puede atalaya-envio touch $datos/entrada/x
   no_puede atalaya-envio ls $datos/analizador

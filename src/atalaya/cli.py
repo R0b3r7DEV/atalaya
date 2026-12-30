@@ -29,8 +29,8 @@ def orden_config(carpeta: str, salida=sys.stdout) -> int:
     from .nucleo.modulos import CARPETA_EXTERNOS
 
     modulos = CARPETA_EXTERNOS if carpeta == CARPETA else os.path.join(carpeta, "modulos")
-    capas = config.leer_capas(config.ficheros_de(carpeta))
     try:
+        capas = config.leer_capas(config.ficheros_de(carpeta))
         final = config.validar(capas, esquema.crear(modulos))
     except config.ErrorConfiguracion as error:
         print(f"La configuración de {carpeta} tiene {len(error.errores)} error(es):", file=salida)

@@ -1,5 +1,6 @@
 import io
 import unittest
+from unittest import mock
 
 from atalaya import cli
 from tests.ayuda import ConCarpeta
@@ -45,6 +46,12 @@ class OrdenConfig(ConCarpeta):
         self.assertEqual(codigo, 2)
         self.assertNotIn("\x1b", texto)
         self.assertIn("1 error(es)", texto)
+
+    def test_sin_permiso_lo_dice_y_no_se_rompe(self):
+        with mock.patch("os.lstat", side_effect=PermissionError(13, "Permission denied")):
+            codigo, texto = self.ejecutar()
+        self.assertEqual(codigo, 2)
+        self.assertIn("usa sudo", texto)
 
 
 class OrdenVersion(unittest.TestCase):
