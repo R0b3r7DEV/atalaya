@@ -12,6 +12,8 @@ import stat
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from atalaya.nucleo.contratos import contiene_ip
+
 NOMBRE_LOTE = re.compile(r"lote-\d{8}T\d{6}-[0-9a-f]{16}")
 NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 VERSION = 1
@@ -77,9 +79,39 @@ def _numero(valor: object, minimo: float, maximo: float) -> bool:
     return type(valor) in (int, float) and minimo <= valor <= maximo  # type() y no isinstance: True no es un número
 
 
+AUTOMATICAS = ("activas", "apagadas", "sin-instalar")
+NUCLEO = re.compile(r"[A-Za-z0-9.+~_-]{0,64}")
+SISTEMA = re.compile(r"[A-Za-z0-9 .,()/+_-]{0,80}")
+FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
+MAXIMO_MOMENTO = 2 ** 40
+
+
+def _entero(valor: object, minimo: int, maximo: int, nulo: bool = True) -> bool:
+    return (nulo and valor is None) or (type(valor) is int and minimo <= valor <= maximo)
+
+
+def _actualizaciones(crudo: object) -> dict:
+    """Si el servidor está al día (ADR 0018), con su forma exacta. None: ese dato no se ha podido saber."""
+    claves = {"seguridad", "otras", "lista", "automaticas", "nucleo", "reinicio", "sistema", "soporte"}
+    if not isinstance(crudo, dict) or set(crudo) != claves:
+        raise LoteInvalido("lote.json: actualizaciones no válidas")
+    texto = lambda valor, patron: isinstance(valor, str) and patron.fullmatch(valor) is not None  # noqa: E731
+    if not (
+        _entero(crudo["seguridad"], 0, 1_000_000) and _entero(crudo["otras"], 0, 1_000_000)
+        and _entero(crudo["lista"], -1, MAXIMO_MOMENTO) and _entero(crudo["reinicio"], 0, MAXIMO_MOMENTO)
+        and (crudo["automaticas"] is None or crudo["automaticas"] in AUTOMATICAS)
+        and texto(crudo["nucleo"], NUCLEO) and texto(crudo["sistema"], SISTEMA)
+        and (crudo["soporte"] is None or texto(crudo["soporte"], FECHA))
+        and not contiene_ip(crudo["sistema"]) and not contiene_ip(crudo["nucleo"])
+    ):
+        raise LoteInvalido("lote.json: actualizaciones con un dato no válido")
+    return dict(crudo)
+
+
 def _medidas(crudo: object) -> dict:
     """Las medidas del lote, con su forma exacta. Lo que no la tenga invalida el lote entero (como la foto)."""
-    if not isinstance(crudo, dict) or set(crudo) != {"carga", "nucleos", "discos"}:
+    base = {"carga", "nucleos", "discos"}
+    if not isinstance(crudo, dict) or set(crudo) not in (base, base | {"actualizaciones"}):
         raise LoteInvalido("lote.json: medidas no válidas")
     carga, nucleos, discos = crudo["carga"], crudo["nucleos"], crudo["discos"]
     if not (isinstance(carga, list) and len(carga) == 3 and all(_numero(c, 0, 1_000_000) for c in carga)):
@@ -98,7 +130,10 @@ def _medidas(crudo: object) -> dict:
         ):
             raise LoteInvalido("lote.json: medidas con un disco no válido")
         limpios.append(dict(disco))
-    return {"carga": [float(c) for c in carga], "nucleos": nucleos, "discos": limpios}
+    medidas = {"carga": [float(c) for c in carga], "nucleos": nucleos, "discos": limpios}
+    if "actualizaciones" in crudo:
+        medidas["actualizaciones"] = _actualizaciones(crudo["actualizaciones"])
+    return medidas
 
 
 def leer(entrada_fd: int, nombre: str, dueno: int = 0) -> Lote:

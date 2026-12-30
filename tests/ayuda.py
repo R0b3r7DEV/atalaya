@@ -12,6 +12,15 @@ MADRID = timezone(timedelta(hours=1))  # fija: los contenedores no siempre traen
 AHORA = datetime(2026, 12, 28, 12, 0, 0, tzinfo=MADRID)
 USUARIOS = {"root", "lab", "ana"}
 PAISES = {"203.0.113.7": "ES", "198.51.100.9": "CN", "2001:db8::5": "DE"}
+# Lo que deja el recolector de un servidor al día (ADR 0018), y una función que lo da sin lanzar apt.
+AL_DIA = {
+    "seguridad": 0, "otras": 3, "lista": int(AHORA.timestamp()) - 3600, "automaticas": "activas", "nucleo": "",
+    "reinicio": None, "sistema": "Debian GNU/Linux 13 (trixie)", "soporte": "2030-06-30",
+}
+
+
+def al_dia(**cambios):
+    return lambda: ({**AL_DIA, **cambios}, [])
 
 
 def contexto(ahora: datetime = AHORA) -> Contexto:

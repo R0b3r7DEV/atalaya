@@ -21,6 +21,8 @@ class Foto:
 class Medidas:
     activa: bool = True
     cada: int = 300
+    actualizaciones: bool = True  # ADR 0018
+    actualizaciones_cada: int = 3600
 
 
 @dataclass(frozen=True)
@@ -65,5 +67,5 @@ def leer_todo(
     medidas = final["medidas"]
     return Ajustes(
         lista, Foto(foto["activa"], foto["cada"], tuple(foto["ignorar_tablas"])),
-        Medidas(medidas["activa"], medidas["cada"]),
+        Medidas(medidas["activa"], medidas["cada"], medidas["actualizaciones"], medidas["actualizaciones_cada"]),
     )

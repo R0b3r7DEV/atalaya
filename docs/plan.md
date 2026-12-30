@@ -93,6 +93,11 @@ laboratorio de pruebas.
       [informe del H3](informe-h3.md): 12 de 12 vistos la primera vez y 2 huecos conocidos.
 - [x] H-3: que el cupo no calle avisos que importan ([ADR 0017](adr/0017-cupo-de-avisos.md)): los críticos no gastan
       cupo, cron es crítico y cada fichero vigilado tiene su propio cupo.
+- [x] Avisar si el servidor no está al día ([ADR 0018](adr/0018-sistema-al-dia.md)): parches de seguridad
+      pendientes, lista de seguridad vieja, actualizaciones automáticas apagadas, reinicio pendiente y fin del
+      soporte. Con las órdenes exactas para arreglarlo, y una vez por semana si sigue igual.
+- [ ] Una regla de «cadena de ataque»: varios pasos para quedarse (usuario, sudo, clave, cron) en pocos minutos
+      después de entrar. Es el ritmo de un ataque automatizado o hecho con IA.
 - [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).
 - [ ] H-1: una fuente para los registros del servidor web (nginx y Apache), con su ADR.
 - [ ] H-5: el título del aviso de CPU dice «lleva 15 minutos» y es la media de 15 minutos.

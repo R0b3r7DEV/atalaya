@@ -33,9 +33,11 @@ VACIO = {
     "latido_avisado": None,   # ultima_foto de la que ya se avisó que faltaba la siguiente
     "recientes": {},          # clave de aviso -> cuándo se mandó (freno de repetidos)
     "repetidos": {},          # clave de aviso -> veces que se ha repetido sin mandarse
+    "recordados": {},         # clave de aviso con su «repetir» -> hasta cuándo no se vuelve a mandar (ADR 0018)
     "procesados": [],         # lotes ya contados que quizá no se pudieron borrar
     "parte": "",              # fecha del último parte dejado
     "semanal": "",            # semana ISO («2026-S52») del último informe semanal dejado
+    "seguridad_desde": None,  # desde cuándo hay parches de seguridad sin instalar (ADR 0018)
 }
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},
@@ -43,6 +45,7 @@ DIA = {
     "urgentes": {},  # URGENTE mandados por grupo de cupo (ADR 0017); los CRITICO no cuentan
     "sin_enviar": 0, "problemas": [], "descartes": 0, "sin_paises": 0, "baneos": {}, "paises_baneos": {},
     "paquetes": {}, "paises_paquetes": {}, "carga_max": 0, "discos": {},
+    "actualizaciones": {},  # lo último que se supo de si el servidor está al día (ADR 0018)
     # Por entrada de la configuración: lotes, bytes y eventos. Para que «atalaya comprobar» diga cuál no da nada.
     "entrada_lotes": {}, "entrada_bytes": {}, "entrada_eventos": {},
 }
@@ -96,6 +99,8 @@ def podar(estado: dict, ahora: int, repetir: int, lotes_presentes: "set[str]") -
     for fecha in sorted(estado["dias"])[:-DIAS]:
         del estado["dias"][fecha]
     estado["recientes"] = {k: v for k, v in estado["recientes"].items() if 0 <= ahora - v < repetir}
+    recordados = {k: v for k, v in estado["recordados"].items() if isinstance(v, int) and ahora < v}
+    estado["recordados"] = dict(sorted(recordados.items(), key=lambda x: -x[1])[:MAXIMO_REPETIDOS])  # R6
     if len(estado["repetidos"]) > MAXIMO_REPETIDOS:  # R6: las claves que más se repiten
         mayores = sorted(estado["repetidos"].items(), key=lambda x: -x[1])[:MAXIMO_REPETIDOS]
         estado["repetidos"] = dict(mayores)

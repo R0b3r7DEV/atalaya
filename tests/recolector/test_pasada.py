@@ -7,7 +7,7 @@ from unittest import mock
 from atalaya.nucleo.config import ErrorConfiguracion
 from atalaya.nucleo.ficheros import FicheroInseguro
 from atalaya.recolector import lote, pasada
-from tests.ayuda import AHORA, ConCarpeta
+from tests.ayuda import AHORA, AL_DIA, ConCarpeta, al_dia
 
 
 class Pasada(ConCarpeta):
@@ -129,11 +129,43 @@ if __name__ == "__main__":
 
 
 class ConMedidas(Pasada):
-    def pasar_con(self, momento, hacer):
+    def pasar_con(self, momento, hacer, actualizaciones=None):
         return pasada.pasada(
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=None, hacer_medidas=hacer,
+            hacer_actualizaciones=actualizaciones,
         )
+
+    def lote(self, resumen) -> dict:
+        with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
+            return json.load(fichero)
+
+    def test_si_esta_al_dia_va_con_las_medidas_cada_hora(self):
+        from datetime import timedelta
+
+        medida = {"carga": [0.1, 0.2, 0.3], "nucleos": 2, "discos": []}
+        llamadas = []
+
+        def mirar():
+            llamadas.append(1)
+            return dict(AL_DIA), ["actualizaciones: apt-config no ha funcionado"]
+
+        resumen = self.pasar_con(AHORA, lambda: dict(medida), mirar)
+        self.assertTrue(resumen.actualizaciones)
+        self.assertEqual(self.lote(resumen)["medidas"]["actualizaciones"], AL_DIA)
+        self.assertEqual(resumen.problemas, ["actualizaciones: apt-config no ha funcionado"])
+        for minutos in (5, 55):  # medidas sí, actualizaciones no: hasta que pase una hora
+            resumen = self.pasar_con(AHORA + timedelta(minutes=minutos), lambda: dict(medida), mirar)
+            self.assertNotIn("actualizaciones", self.lote(resumen)["medidas"])
+        self.assertIn("actualizaciones", self.lote(self.pasar_con(AHORA + timedelta(minutes=60),
+                                                                  lambda: dict(medida), mirar))["medidas"])
+        self.assertEqual(len(llamadas), 2)
+
+    def test_actualizaciones_desactivadas(self):
+        self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.registro}\n"
+                        "[medidas]\nactualizaciones = no\n")
+        resumen = self.pasar_con(AHORA, lambda: {"carga": [0, 0, 0], "nucleos": 1, "discos": []}, al_dia())
+        self.assertNotIn("actualizaciones", self.lote(resumen)["medidas"])
 
     def test_las_medidas_van_en_el_lote_cada_cinco_minutos(self):
         from datetime import timedelta
@@ -168,7 +200,7 @@ class Partes(Pasada):
         return pasada.pasada(
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: b"foto\n",
-            hacer_medidas=lambda: medida, parte=parte,
+            hacer_medidas=lambda: dict(medida), parte=parte, hacer_actualizaciones=al_dia(),
         )
 
     def test_registros_y_sistema_por_separado_y_con_su_estado(self):

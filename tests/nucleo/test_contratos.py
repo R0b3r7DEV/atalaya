@@ -60,6 +60,13 @@ class AvisoValida(unittest.TestCase):
         with self.assertRaises(ContratoRoto):
             Aviso("SSH", Gravedad.URGENTE, "t", "c", "c")
 
+    def test_repetir(self):
+        self.assertEqual(Aviso("sistema.puerto", Gravedad.URGENTE, "t", "c", "c").repetir, 0)
+        self.assertEqual(Aviso("sistema.puerto", Gravedad.URGENTE, "t", "c", "c", repetir=86400).repetir, 86400)
+        for malo in (-1, 31 * 86400, True, "1"):
+            with self.subTest(repetir=malo), self.assertRaises(ContratoRoto):
+                Aviso("sistema.puerto", Gravedad.URGENTE, "t", "c", "c", repetir=malo)
+
     def test_grupo_de_cupo(self):
         self.assertEqual(Aviso("sistema.puerto", Gravedad.URGENTE, "t", "c", "c").grupo, "sistema.puerto")
         aviso = Aviso("sistema.fichero", Gravedad.URGENTE, "t", "c", "c", "sistema.fichero:/etc/passwd")

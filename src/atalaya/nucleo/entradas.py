@@ -39,6 +39,11 @@ FOTO: Mapping[str, Opcion] = {
 MEDIDAS: Mapping[str, Opcion] = {
     "activa": Opcion(Booleano(), "sí", "Si es «no», no se mide la carga de la CPU ni los discos (ADR 0011)."),
     "cada": Opcion(Duracion(60, 3600), "5m", "Cada cuánto se miden la carga y los discos."),
+    "actualizaciones": Opcion(
+        Booleano(), "sí",
+        "Si es «no», no se mira si el servidor está al día: parches, reinicio, fin del soporte (ADR 0018).",
+    ),
+    "actualizaciones_cada": Opcion(Duracion(600, 86400), "1h", "Cada cuánto se mira si el servidor está al día."),
 }
 COMUN: Mapping[str, Opcion] = {
     "tipo": Opcion(Elegir(("fichero", "journald")), OBLIGATORIA, "De dónde se leen las líneas."),

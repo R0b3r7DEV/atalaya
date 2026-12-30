@@ -21,6 +21,7 @@ NOMBRES = {
     "fail2ban.baneo": "baneos de fail2ban", "fail2ban.estado": "arranques y paradas de fail2ban",
     "nftables.paquete": "paquetes apuntados por nftables",
     "recursos.disco": "medidas de los discos", "recursos.carga": "medidas de la carga",
+    "sistema.actualizaciones": "comprobaciones de si el servidor está al día",
 }
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 PASADAS_DIA = 24 * 60 // 2  # el temporizador del analizador va cada 2 minutos
@@ -39,6 +40,10 @@ def juntar(dias: "list[dict]") -> dict:
         for clave, valor in dia.items():
             if clave == "carga_max":
                 total[clave] = max(total[clave], valor)
+            elif clave == "actualizaciones":
+                if valor:
+                    total[clave] = dict(valor)  # lo último que se supo
+
             elif clave == "discos":
                 for punto, uso in valor.items():
                     total[clave][punto] = max(total[clave].get(punto, 0), uso)
@@ -50,6 +55,42 @@ def juntar(dias: "list[dict]") -> dict:
             elif isinstance(valor, list):
                 total[clave].extend(valor)
     return total
+
+
+def _dias(n) -> str:
+    return "1 día" if n == 1 else f"{n} días"
+
+
+def al_dia(datos: dict) -> "str | None":
+    """Una línea con si el servidor está al día (ADR 0018), o None si no se ha mirado."""
+    if not datos:
+        return None
+    partes = []
+    seguridad = datos.get("seguridad")
+    if isinstance(seguridad, int):
+        if seguridad:
+            dias = datos.get("seguridad_dias", 0)
+            cuantos = "1 parche" if seguridad == 1 else f"{seguridad} parches"
+            partes.append(f"{cuantos} de seguridad sin instalar (desde hace {_dias(dias)})")
+        else:
+            partes.append("sin parches de seguridad pendientes")
+        if datos.get("otras"):
+            otras = datos["otras"]
+            partes.append("1 actualización más" if otras == 1 else f"{otras} actualizaciones más")
+    lista = datos.get("lista_dias")
+    if lista == -1:
+        partes.append("sin fuente de parches de seguridad")
+    elif isinstance(lista, int):
+        partes.append("lista de seguridad de hoy" if lista == 0 else f"lista de seguridad de hace {_dias(lista)}")
+    automaticas = {"activas": "automáticas activas", "apagadas": "automáticas apagadas",
+                   "sin-instalar": "sin actualizaciones automáticas"}.get(str(datos.get("automaticas")))
+    if automaticas:
+        partes.append(automaticas)
+    if isinstance(datos.get("reinicio_dias"), int):
+        partes.append(f"reinicio pendiente desde hace {_dias(datos['reinicio_dias'])}")
+    if datos.get("soporte"):
+        partes.append(f"{datos.get('sistema') or 'sistema'} con soporte hasta el {datos['soporte']}")
+    return "Al día: " + "; ".join(partes) + "." if partes else None
 
 
 def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, pasadas_esperadas: int,
@@ -97,7 +138,11 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
                            sorted(dia["discos"].items(), key=lambda x: (-x[1], x[0]))[:5])
         lineas.append(f"Recursos: carga más alta, {dia['carga_max']} % de los núcleos (media de 15 minutos)."
                       + (f" Discos, lo más lleno: {discos}." if discos else ""))
-    propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo", "nftables.paquete", "recursos.disco", "recursos.carga")
+    linea = al_dia(dia["actualizaciones"])
+    if linea:
+        lineas.append(linea)
+    propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo", "nftables.paquete", "recursos.disco", "recursos.carga",
+               "sistema.actualizaciones")
     otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in propios}
     if otros:
         lineas.append("Otros eventos: " + _lista(otros, 10) + ".")

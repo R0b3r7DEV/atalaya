@@ -99,7 +99,9 @@ class Capas(ConCarpeta):
 
     def test_medidas(self):
         self.escribir("atalaya.conf", "[medidas]\ncada = 10m\n")
-        self.assertEqual(self.cargar()["medidas"], {"activa": True, "cada": 600})
+        self.assertEqual(self.cargar()["medidas"], {
+            "activa": True, "cada": 600, "actualizaciones": True, "actualizaciones_cada": 3600,
+        })
         for raro in ("30s", "2h"):
             self.escribir("atalaya.conf", f"[medidas]\ncada = {raro}\n")
             with self.subTest(cada=raro), self.assertRaises(ErrorConfiguracion):

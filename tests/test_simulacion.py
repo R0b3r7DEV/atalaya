@@ -8,7 +8,7 @@ from atalaya.analizador import lotes
 from atalaya.nucleo.contratos import contiene_ip
 from atalaya.nucleo.ficheros import FicheroInseguro
 from atalaya.recolector import seguir
-from tests.ayuda import AHORA, ConCarpeta
+from tests.ayuda import AHORA, AL_DIA, ConCarpeta, al_dia
 from tests.recolector.test_journald import ConJournalctl
 
 ENTRADA = "2026-12-28T11:58:01+01:00 h sshd-session[1]: Accepted password for lab from 203.0.113.7 port 1 ssh2\n"
@@ -47,13 +47,15 @@ class Leer(ConJournalctl):
         self.registros(["atalaya: IN=eth0 SRC=198.51.100.9 DST=192.0.2.1 PROTO=TCP DPT=23"])
         antes = arbol(self.carpeta)
         leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl,
-                             lambda ignorar: FOTO, lambda: MEDIDAS, self.yo, self.carpeta, (self.carpeta,))
+                             lambda ignorar: FOTO, lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,),
+                             al_dia())
         self.assertEqual([e[0] for e in leido.entradas], ["kern", "ssh"])  # por orden de nombre
         self.assertEqual(lote.entradas["ssh"][1], (ENTRADA + FALLO).encode())
         llamada = self.llamadas()[0]
         self.assertIn(f"--since=@{int((AHORA - timedelta(hours=24)).timestamp())}", llamada)
         self.assertNotIn("--cursor-file", llamada)
         self.assertEqual((lote.foto, lote.medidas["carga"], leido.problemas), (FOTO, [0.1, 0.2, 0.3], []))
+        self.assertEqual((lote.medidas["actualizaciones"], leido.actualizaciones), (AL_DIA, True))
         despues = arbol(self.carpeta)
         despues.pop(os.path.join(self.bin, "llamadas.txt"))  # lo apunta el journalctl de mentira
         self.assertEqual(despues, antes)
