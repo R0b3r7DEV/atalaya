@@ -1,0 +1,216 @@
+# 0020. La cadena de ataque y los cambios fantasma
+
+Fecha: 2026-12-30 · Estado: propuesta
+
+Atalaya ya avisa de cada paso que da un atacante para quedarse en el servidor: un usuario nuevo, alguien que entra en
+sudo, una clave de SSH, un cambio en cron ([ADR 0006](0006-foto-del-sistema.md)). Cada aviso llega suelto. Lo que no
+dice es **que esos pasos van juntos**: una entrada por SSH y, en tres minutos, un usuario, sudo y una clave. Ese ritmo
+no es el de una persona que administra su servidor: es el de un programa o el de una IA que ataca. Y quien recibe
+cuatro avisos sueltos no siempre ve que son uno solo.
+
+Tampoco ve lo contrario: un paso para quedarse **sin nadie conectado**. Si el atacante entra por la web, no hay
+entrada por SSH, pero en algún momento tendrá que crear algo en el servidor. Si no lo ha hecho apt y no había nadie
+dentro, alguien lo ha hecho a escondidas: es un cambio fantasma.
+
+Y hay sitios para quedarse que la foto no mira: el crontab de cada usuario, las unidades de systemd o lo que se
+ejecuta cuando alguien entra.
+
+Los requisitos R1 a R23 son los del [modelo de amenazas](0003-modelo-de-amenazas.md).
+
+## Decisión
+
+Cuatro piezas. Las tres primeras no son de esta regla: sirven a todas, y a la del acceso por la web que vendrá
+después.
+
+### 1. Las reglas ven los eventos recientes
+
+Hoy cada regla solo ve los eventos de su pasada (dos minutos). Una cadena dura más y se reparte entre varias.
+
+- El analizador guarda en el estado (`eventos_recientes`) los eventos **de los tipos que importan** de la última hora:
+  `ssh.entrada`, los cambios de la foto (`sistema.fichero`, `usuario`, `grupo`, `clave`, `puerto`, `nftables`),
+  `fail2ban.estado` y los dos nuevos de este ADR (`sistema.sesion` y `sistema.apt`). No guarda los que llegan a miles
+  (`ssh.fallo`, `nftables.paquete`) ni las medidas. La lista va en `contratos.py` (`RECIENTES`), junto a
+  `TIPOS_EVENTO`.
+- Como mucho **1.000 eventos**; si hay más, se quedan los más nuevos. Cada uno se guarda con su tipo, momento,
+  fuente, datos y país (el código de dos letras, nunca la IP: R16). Al leer el estado se vuelven a crear con
+  `Evento(...)`, que los valida otra vez: un estado tocado a mano no mete nada que no cumpla el contrato.
+- Las reglas los reciben en `contexto.recientes`, una tupla **solo para leer**, de los más viejos a los más nuevos,
+  sin los de la pasada en curso (esos siguen llegando como siempre). Una regla no puede escribir en el estado.
+- `contexto.conectados`: las sesiones abiertas según el último lote, para que una regla no tenga que reconstruirlas.
+- `atalaya simular` los rellena igual, con los eventos que va leyendo.
+
+Es un cambio del contrato de las reglas, compatible hacia atrás: una regla que no los usa sigue igual (`API` no
+cambia, porque solo se añaden dos campos al contexto).
+
+### 2. Quién está conectado y si apt estaba trabajando
+
+El recolector, en la parte `sistema`, añade al lote:
+
+- **Las sesiones abiertas**, con `loginctl list-sessions --no-legend` (solo la primera columna, el número) y
+  `loginctl show-session <n> -p Name -p Service -p Class -p Type -p TimestampMonotonic`, con `LC_ALL=C` y sin
+  entorno. De cada una solo se guardan el usuario, el servicio (`sshd`, `login`…), la clase y la hora de
+  inicio (`TimestampMonotonic` más el arranque: `Timestamp` sale escrito para personas); **nunca de dónde
+  viene**. Las de la clase `manager` (el `systemd --user` de cada sesión) no cuentan. Como mucho 100 sesiones.
+- **Cuándo trabajó apt por última vez**: la hora de la última línea de `/var/log/dpkg.log` (fichero de root, leído con
+  `O_NOFOLLOW` y como mucho los últimos 64 KB).
+- **Cuándo arrancó el servidor** (`btime` de `/proc/stat`).
+
+Igual que la foto, las sesiones solo van en el lote si han cambiado. El analizador compara y saca
+`sistema.sesion` (`usuario`, `servicio`, `clase`, `cambio`: abierta o cerrada, `desde`) y, si apt ha trabajado desde
+la vez anterior, `sistema.apt` (`ultima`). Estos dos eventos no avisan solos: solo los usan las reglas que los miran.
+
+Si `loginctl` falla o no hay logind (un contenedor, un sistema sin systemd), no se sabe quién está conectado:
+`contexto.conectados` es `None`, **el fantasma no avisa** y el parte dice el problema. Sin esto, cada cambio parecería
+hecho sin nadie dentro.
+
+### 3. La foto mira todos los sitios para quedarse
+
+Además de lo que ya mira, sacado de la lista de persistencia en Linux de MITRE ATT&CK (TA0003):
+
+| Qué | Dónde | Cómo |
+| --- | --- | --- |
+| cron | `/etc/cron.hourly`, `.daily`, `.weekly`, `.monthly` | Huella de cada fichero, como `/etc/cron.d` |
+| El crontab de cada usuario | `/var/spool/cron/crontabs/<usuario>` | Ver abajo: sin abrirlo como root |
+| Trabajos de at | `/var/spool/cron/atjobs` | Solo el nombre, el dueño, el tamaño y la fecha (`fstatat`, sin abrir) |
+| Unidades de systemd del sistema | `/etc/systemd/system` (con sus carpetas `*.wants` y `*.d`) | Huella de cada fichero; los enlaces, con su destino (`readlinkat`, sin seguirlos) |
+| Unidades que vienen con los paquetes | `/usr/lib/systemd/system` | Solo las que no son de ningún paquete, o las que no coinciden con lo que instaló apt |
+| Unidades de cada usuario | `~/.config/systemd/user` | Como las claves: leídas con los permisos de ese usuario |
+| Lo que se ejecuta al entrar | `/etc/profile`, `/etc/profile.d`, `/etc/bash.bashrc`, `/etc/environment`, `/etc/update-motd.d` | Huella de cada fichero |
+| Lo que se ejecuta al entrar, de cada usuario | `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout` | Como las claves |
+| Puertas traseras del sistema | `/etc/pam.d`, `/etc/rc.local`, `/etc/udev/rules.d`, `/etc/modules-load.d`, `/etc/ld.so.conf.d` | Huella de cada fichero |
+
+**El crontab de cada usuario sin abrirlo como root.** La carpeta es `1730 root:crontab`: el grupo `crontab` puede
+escribir en ella (el programa `crontab` tiene ese grupo). La regla del recolector dice que root nunca abre nada por su
+nombre en una carpeta así. Root solo lista la carpeta; para cada nombre que sea un usuario que existe, el mismo hijo
+que lee sus claves (ya sin ser root) entra con `setgroups([crontab])` y lee su propio crontab, que es suyo y `0600`. Si
+el fichero no es de ese usuario, sale `inseguro`. Así se lee solo lo que el usuario ya podía leer.
+
+**Sin cientos de avisos al actualizar Atalaya.** La foto empieza con una línea `mira <sitio>` por cada grupo de cosas
+que vigila (`mira cron-usuarios`, `mira systemd`…). Si un sitio no estaba en la foto anterior, sus líneas son el punto
+de partida: no avisan, y el parte dice «Atalaya vigila desde hoy: …». Sin esto, la primera foto tras actualizar
+daría un aviso crítico por cada fichero de `pam.d` o de systemd.
+
+**Ficheros de cada usuario.** Salen como `sistema.fichero` con la ruta `~usuario/.bashrc` (o
+`~usuario/.config/systemd/user/x.service`); el crontab, como `~usuario/crontab`.
+
+**Lo que dejó apt no es un fantasma.** dpkg guarda la huella MD5 de cada fichero que instala
+(`/var/lib/dpkg/info/*.md5sums`) y de cada fichero de configuración (`Conffiles` en `/var/lib/dpkg/status`). Si un
+fichero vigilado coincide con la de su paquete, la línea de la foto lo marca (`apt`), y el evento
+`sistema.fichero` gana el campo `apt` (1 o 0). `/var/lib/dpkg/info` ocupa decenas de MB: no se recorre en cada pasada.
+El recolector guarda en su carpeta (de root, `0700`) un índice de las rutas vigiladas con su paquete y su MD5, y solo
+lo rehace cuando cambia `/var/lib/dpkg/status`. Una unidad de
+`/usr/lib/systemd/system` que coincide con su paquete ni siquiera va en la foto: son cientos y cambian con cada
+actualización. MD5 está roto para buscar dos ficheros que choquen entre sí, pero no para crear uno con la huella de un
+fichero que ya existe (segunda preimagen): un atacante no puede hacer un fichero suyo con la huella del de Debian.
+
+**La foto espera a dpkg.** Mientras dpkg instala, los ficheros están a medio cambiar y el índice aún no tiene sus
+huellas nuevas: cada uno daría un aviso falso. Si hay un proceso de root cuyo `/proc/<pid>/exe` es `/usr/bin/dpkg`, la
+foto de esa pasada no se hace. Un atacante sin ser root no puede fingirlo: un proceso suyo que se llame `dpkg` no es
+de root, y su `exe` no se puede leer. Como mucho espera 30 minutos; después se hace igual, con el problema «dpkg lleva
+más de 30 minutos trabajando».
+
+**El grupo `crontab`, solo para el crontab.** El hijo que lee los ficheros de un usuario hoy no lleva ningún grupo
+extra. Para su crontab lleva también `crontab`, y nada más.
+
+Los cambios en los sitios nuevos son **críticos**, como los de cron y sudoers, salvo los marcados `apt`, que solo van
+en el parte. Los avisos sueltos dicen además si apt estaba trabajando a esa hora.
+
+### 4. La regla `cadena`
+
+Usa los eventos recientes. Un **paso para quedarse** es cualquiera de estos:
+
+- un usuario nuevo, o con otro uid o shell;
+- alguien que entra en un grupo con poder;
+- una clave de SSH nueva o cambiada;
+- un cambio en un fichero vigilado que no es de apt;
+- un puerto nuevo abierto a la red;
+- una tabla de nftables cambiada o borrada;
+- fail2ban parado.
+
+**Cadena tras entrar.** Una entrada por SSH (o una sesión que empieza) y, en los `minutos` siguientes (15 por
+defecto), `pasos` o más (2 por defecto). Cada paso se une a la entrada más reciente de los `minutos` anteriores; si hay
+dos entradas seguidas del mismo usuario, cuentan como una. Los pasos repetidos (el mismo fichero cambiado dos veces)
+cuentan una vez. Da un aviso **crítico**:
+
+```text
+Posible ataque en marcha: entrada de deploy y 3 pasos para quedarse en 4 minutos
+Hora de la entrada: 2026-12-30T11:02:10 (desde Rumanía, con contraseña)
+  11:03  Usuario nuevo: soporte
+  11:04  soporte ahora está en el grupo sudo
+  11:06  Clave de SSH nueva de soporte
+Este ritmo es el de un programa o un ataque automatizado, no el de una persona.
+Qué hacer ya: corta la sesión (loginctl terminate-session), bloquea la cuenta y revisa los pasos de arriba.
+```
+
+Su clave lleva la entrada y el número de pasos. Vuelve a avisar, con la lista entera, al llegar a 4, 8 y 16 pasos;
+no en cada uno. Así un ataque que da cincuenta pasos manda cuatro avisos, no cincuenta.
+
+**Fantasma.** Un paso para quedarse cuando, a la vez:
+
+- no hay ninguna sesión abierta (ni en este lote ni en el anterior);
+- no ha habido ninguna entrada por SSH en los `minutos` anteriores;
+- apt no ha trabajado en los `minutos` anteriores;
+- el servidor no acaba de arrancar (los 10 primeros minutos no cuentan: cloud-init crea usuarios y claves sin nadie
+  conectado).
+
+Da un aviso **crítico**: «Cambio sin nadie conectado: Usuario nuevo: soporte». Dice por qué es raro y que lo más
+probable es que alguien haya entrado por la web o por un servicio.
+
+**Opciones**, en `[regla.cadena]`:
+
+| Opción | Por defecto | Para qué |
+| --- | --- | --- |
+| `minutos` | 15 | La ventana, de 5 a 60 |
+| `pasos` | 2 | Cuántos pasos tras entrar hacen una cadena, de 2 a 10 |
+| `fantasma` | sí | «no» en servidores que se cambian sin sesión (Plesk, Puppet…) |
+| `fantasma_ignorar` | vacío | Rutas (con `*`) cuyos cambios sin sesión no avisan |
+| `usuarios_de_confianza` | vacío | Cuentas que hacen cadenas a propósito (Ansible); sus pasos siguen avisando sueltos |
+
+Los avisos sueltos **siguen como hoy**. La cadena va además de ellos, no en su lugar: si esta regla fallara, o el
+atacante fuera lento, no se pierde nada.
+
+## Por qué
+
+- **El ritmo es la señal.** Una persona tarda en crear un usuario, darle sudo y poner una clave; un programa lo hace en
+  segundos. Juntar los pasos es lo único que distingue un ataque automatizado de un administrador, y es lo que pide el
+  plan.
+- **Quien entra por la web no deja entrada por SSH.** El fantasma es la otra cara: no hace falta saber por dónde entró,
+  basta con ver que algo ha cambiado sin nadie dentro.
+- **Los eventos recientes son para todas las reglas.** La regla del acceso por la web (una shell bajo el servidor web
+  y, después, un usuario nuevo) y las de cada cliente necesitan lo mismo. Hacerlo una vez, validado por el contrato,
+  es más seguro que dejar que cada regla guarde lo suyo.
+- **Sin apt, el fantasma daría avisos falsos cada noche**: las actualizaciones automáticas crean usuarios del sistema
+  y tocan `pam.d` o `update-motd.d`. Las huellas de dpkg dicen exactamente qué es de apt, sin fiarse de la hora.
+
+## Alternativas descartadas
+
+- **Que el analizador saque un evento «cadena» ya hecho.** Más sencillo, pero la lógica queda dentro del analizador
+  y la regla de la web tendría que repetirla.
+- **Una memoria propia para cada regla.** Cada regla, también las de terceros, escribiría lo que quisiera en el
+  estado: validar que no mete una IP ni crece sin límite es mucho más difícil que validar eventos.
+- **auditd o inotify.** Dirían qué proceso hizo cada cambio, al momento. Pero son una pieza más corriendo como root
+  todo el tiempo y con muchas reglas que mantener ([ADR 0006](0006-foto-del-sistema.md)). Con la foto cada minuto basta
+  para ver el ritmo.
+- **Leer `/run/systemd/sessions/` directamente.** Es lo que usa `loginctl` por dentro, pero cada fichero empieza con
+  «This is private data. Do not parse.»: su forma puede cambiar en cualquier versión.
+- **`who` o `/run/utmp`.** No ven las sesiones sin terminal (`scp`, `sftp`, `ssh servidor orden`), que es justo como
+  trabaja un programa.
+- **`loginctl --json`.** No trae ni el servicio ni la hora de inicio, y no existe en las versiones de systemd de
+  Debian 12 y Ubuntu 24.04.
+- **Fiarse de la hora de apt para todo.** Un atacante que actúe mientras corren las actualizaciones pasaría por apt.
+  La huella de dpkg no se puede imitar.
+
+## Compromiso
+
+- La foto se hace cada minuto: la hora de cada paso es la de la foto que lo vio, no la exacta. El ritmo se mide en
+  minutos, no en segundos.
+- Un atacante que entre y espere más de `minutos` entre cada paso no hace cadena. Sus pasos siguen avisando sueltos,
+  como hoy.
+- Un fantasma hecho durante una sesión de otra persona no es fantasma: si el administrador está conectado, no se puede
+  saber quién hizo el cambio sin auditd.
+- `loginctl show-session -p` existe en todas las versiones, pero en el laboratorio solo se ha probado con systemd 257
+  (Debian 13) y 259 (Ubuntu 26.04).
+- El estado crece hasta 1.000 eventos (unos 300 KB como mucho), dentro de su límite de 8 MB.
+- Mientras dpkg trabaja (como mucho 30 minutos) no hay foto: un cambio hecho en ese rato se ve al acabar.
+- La foto mira más ficheros: unos cientos más por minuto, todos pequeños.
+- Quien use Plesk, Puppet o Ansible sin sesión tendrá que apagar el fantasma o decirle qué ignorar.

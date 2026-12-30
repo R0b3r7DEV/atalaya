@@ -642,3 +642,37 @@ class SinVigilar(ConAnalizador):
             with self.subTest(mala=mala), self.assertRaises(lotes.LoteInvalido):
                 lotes._sin_vigilar(mala)
         self.assertEqual(lotes._sin_vigilar({"cosas": [cosa(ruta="(ruta con una IP)")], "cuantas": 1})["cuantas"], 1)
+
+
+class EventosRecientes(ConAnalizador):
+    """ADR 0020: las reglas ven los eventos de las pasadas anteriores, solo para leer."""
+
+    def test_las_reglas_ven_los_eventos_de_pasadas_anteriores(self):
+        import types
+        from unittest import mock
+
+        vistos = []
+
+        def mirar(eventos, opciones, contexto_):
+            vistos.append(([e.tipo for e in contexto_.recientes], [e.tipo for e in eventos]))
+            return iter(())
+
+        espia = types.SimpleNamespace(nombre="espia", funcion=mirar, opciones={})
+        original = pasada._cargar
+
+        def cargar(*args, **kwargs):
+            cargados = original(*args, **kwargs)
+            cargados.reglas.append((espia, {}))
+            return cargados
+
+        with mock.patch.object(pasada, "_cargar", cargar):
+            self.lote(LINEAS)
+            self.analizar()
+            self.lote("2026-12-28T12:01:00+01:00 h sshd-session[9]: Failed password for root from 198.51.100.9 "
+                      "port 9 ssh2\n", momento=AHORA + timedelta(minutes=2))
+            self.analizar(AHORA + timedelta(minutes=2))
+        self.assertEqual(vistos[0][0], [])                       # la primera pasada no tiene nada de antes
+        self.assertIn("ssh.entrada", vistos[0][1])
+        self.assertEqual(vistos[1][0], ["ssh.entrada"])          # ve la entrada de la primera, no los fallos
+        self.assertEqual(vistos[1][1], ["ssh.fallo"])            # y los de su pasada, como siempre
+        self.assertFalse(contiene_ip(json.dumps(self.estado()["eventos_recientes"])))

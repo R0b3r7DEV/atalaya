@@ -42,6 +42,7 @@ VACIO = {
     "servicios_desde": None,  # desde cuándo hay servicios con librerías viejas (ADR 0018)
     "sin_vigilar": {},          # «que:ruta» del software que apt no actualiza -> desde cuándo (ADR 0019)
     "sin_vigilar_marca": None,  # cuándo apareció la última cosa nueva; None si no hay nada
+    "eventos_recientes": [],    # los de la última hora que ven todas las reglas (ADR 0020, analizador/recientes.py)
 }
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},

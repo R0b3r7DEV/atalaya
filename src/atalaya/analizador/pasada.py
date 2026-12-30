@@ -4,6 +4,7 @@ Corre como el usuario atalaya, sin red. Un módulo que falla no para a los demá
 cuenta como rara, y una regla que falla se apaga en esa pasada. Los lotes se borran después de guardar el estado.
 """
 
+import dataclasses
 import os
 import pwd
 import re
@@ -18,7 +19,7 @@ from atalaya.nucleo.texto import cortar_linea, limpiar
 
 from . import estado as estados
 from . import foto as fotos
-from . import freno, lotes, parte, salida
+from . import freno, lotes, parte, recientes, salida
 
 CARPETA_CONFIG = "/etc/atalaya"
 CARPETA_DATOS = "/var/lib/atalaya"
@@ -201,15 +202,18 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
+    previos = recientes.cargar(estado, ahora)
+    para_reglas = dataclasses.replace(contexto, recientes=previos)
     for modulo, opciones in cargados.reglas:
         try:
-            for aviso in modulo.funcion(list(eventos), opciones, contexto):
+            for aviso in modulo.funcion(list(eventos), opciones, para_reglas):
                 if isinstance(aviso, Aviso):
                     avisos.append(aviso)
         except Exception as error:  # noqa: BLE001 - un módulo roto no para a los demás (ADR 0004)
             resumen.problemas.append(
                 f"la regla {modulo.nombre} ha fallado ({type(error).__name__}); apagada en esta pasada"
             )
+    recientes.guardar(estado, previos, eventos, ahora)
     avisos.extend(_latido(estado, ajustes_foto, ahora))
     avisos.extend(_avisos_de_problemas(resumen.problemas))
     servidor = _servidor(general["servidor"])
