@@ -15,6 +15,10 @@ Una vez al día dice qué software no actualiza apt (programas en /opt y
 /usr/local, pip y npm del sistema, WordPress y sus plugins, proyectos en
 /var/www y /srv, contenedores de Docker). No mira /home ni más de 4 niveles
 dentro de /var/www y /srv.
+Junta los pasos para quedarse que llegan pocos minutos después de una
+entrada (una cadena de ataque) y avisa de los cambios hechos sin nadie
+conectado (los «fantasma»: alguien que entra por la web no deja sesión).
+Lo que instala apt no cuenta: la foto lo distingue con las huellas de dpkg.
 Avisa de lo urgente y deja un parte diario y un
 informe semanal. Ninguna IP sale del servidor.
 .PP

@@ -95,6 +95,18 @@ Un aviso que dice cómo está algo (un servidor sin parches) y no algo que acaba
 pasada. Con `repetir` (en segundos, hasta 30 días), no se vuelve a mandar en ese tiempo
 ([ADR 0018](adr/0018-sistema-al-dia.md)). Si la clave cambia, sí: que cambie cuando el problema vuelve a empezar.
 
+Una regla solo recibe los eventos de la pasada en curso, pero el `contexto` le da también lo de antes
+([ADR 0020](adr/0020-cadena-de-ataque.md)):
+
+- `contexto.recientes`: los eventos de la última hora de las pasadas anteriores (entradas por SSH, cambios de la foto,
+  sesiones, apt, fail2ban), de más viejo a más nuevo y ya validados por el contrato. Como mucho, 1000.
+- `contexto.conectados`: las sesiones abiertas (usuario, servicio, clase y desde cuándo), sin IP. Una tupla vacía es
+  «no hay nadie»; `None` es «no se sabe» (loginctl no ha funcionado): en ese caso, no supongas que no hay nadie.
+- `contexto.arranque`: cuándo arrancó el servidor, o `None`.
+
+La regla no guarda estado propio: lo que necesite recordar, lo saca de ahí. Así una regla de cliente puede juntar
+varias cosas (una shell bajo el servidor web y, después, un usuario nuevo) sin escribir nada.
+
 ## Para que entre en Atalaya
 
 Si el módulo sirve para más servidores, mejor aquí que en `/etc`: va en `src/atalaya/<tipo>/`, con sus pruebas en

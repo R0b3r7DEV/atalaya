@@ -50,6 +50,7 @@ class Leido:
     actualizaciones: bool = False  # si se ha mirado si el servidor está al día (ADR 0018)
     servicios: bool = False  # si se han mirado los servicios con librerías viejas (ADR 0018)
     sin_vigilar: bool = False  # si se ha buscado el software que apt no actualiza (ADR 0019)
+    conectados: str = "no se mira (sin foto)"  # quién está conectado, como lo vería el analizador (ADR 0020)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -58,14 +59,15 @@ class Leido:
 
 def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=None, hacer_medidas=None,
          dueno: int = 0, hasta: str = "/", permitidas=None, hacer_actualizaciones=None, hacer_servicios=None,
-         hacer_sin_vigilar=None):
+         hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None):
     """Lee como el recolector, sin escribir nada. Devuelve (Leido, lote en memoria).
 
     Lanza ErrorConfiguracion si la configuración no vale, igual que el recolector.
     """
     from .analizador import lotes
     from .nucleo import entradas as entradas_
-    from .recolector import actualizaciones, ajustes, foto, journald, medidas, procesos, seguir, sin_vigilar
+    from .recolector import actualizaciones, ajustes, dpkg, foto, journald, medidas, procesos, seguir, sesiones
+    from .recolector import sin_vigilar
 
     journalctl = journalctl or journald.JOURNALCTL
     hacer_foto = hacer_foto or foto.hacer
@@ -73,6 +75,8 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
     hacer_actualizaciones = hacer_actualizaciones or actualizaciones.hacer
     hacer_servicios = hacer_servicios or procesos.viejos
     hacer_sin_vigilar = hacer_sin_vigilar or sin_vigilar.hacer
+    hacer_sesiones = hacer_sesiones or sesiones.hacer
+    indice_dpkg = indice_dpkg or dpkg.sin_guardar  # simular no escribe nada: ni la caché del índice
     leidos = ajustes.leer_todo(carpeta, dueno, hasta, permitidas or entradas_.PERMITIDAS)
     resultado = Leido()
     lote = lotes.Lote("simulacion", ahora)
@@ -99,10 +103,22 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
         lote.entradas[entrada.nombre] = (entrada.fuente, datos, notas)
     if leidos.foto.activa:
         try:
-            lote.foto = hacer_foto(leidos.foto.ignorar_tablas)
+            apt = indice_dpkg()
+        except (OSError, ValueError) as error:
+            resultado.problemas.append(limpiar(f"índice de dpkg: {error}", 300))
+            apt = None
+        try:
+            lote.foto = hacer_foto(leidos.foto.ignorar_tablas, apt=apt)
             resultado.foto = True
         except (OSError, ValueError) as error:
             resultado.problemas.append(limpiar(f"foto del sistema: {error}", 300))
+        try:  # quién está conectado va con la foto, como en el recolector (ADR 0020)
+            lote.sesiones = lotes._sesiones(json.loads(json.dumps(hacer_sesiones())))
+            lista = lote.sesiones["lista"]
+            resultado.conectados = ("no se sabe (loginctl no ha funcionado)" if lista is None
+                                    else "1 sesión" if len(lista) == 1 else f"{len(lista)} sesiones")
+        except (OSError, ValueError, lotes.LoteInvalido) as error:
+            resultado.problemas.append(limpiar(f"sesiones: {error}", 300))
     if leidos.medidas.activa:
         try:
             crudo = hacer_medidas()
@@ -285,6 +301,7 @@ def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str) -> "
     lineas.append(f"  si el servidor está al día: {'sí' if leido.actualizaciones else 'no'}.")
     lineas.append(f"  servicios con librerías viejas: {'sí' if leido.servicios else 'no'}.")
     lineas.append(f"  software que apt no actualiza: {'sí' if leido.sin_vigilar else 'no'}.")
+    lineas.append(f"  quién está conectado: {limpiar(leido.conectados, 100)}.")
     lineas.append("")
     lineas.append(f"Aplica {_veces(len(respuesta['reglas']), 'regla')}:")
     for nombre, opciones in respuesta["reglas"]:

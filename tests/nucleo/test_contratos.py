@@ -88,3 +88,44 @@ class AvisoValida(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Recientes(unittest.TestCase):
+    """ADR 0020: los tipos que se guardan como eventos recientes y lo que el contexto da a las reglas."""
+
+    def test_los_recientes_son_tipos_que_existen(self):
+        from atalaya.nucleo.contratos import RECIENTES, TIPOS_EVENTO
+        self.assertLessEqual(RECIENTES, set(TIPOS_EVENTO))
+        self.assertIn("ssh.entrada", RECIENTES)
+        self.assertNotIn("ssh.fallo", RECIENTES)
+        self.assertNotIn("nftables.paquete", RECIENTES)
+
+    def test_tipos_nuevos(self):
+        Evento("sistema.sesion", AHORA, "sesiones",
+               {"usuario": "lab", "servicio": "sshd", "clase": "user", "cambio": "abierta",
+                "desde": "2026-12-28T11:58:01"})
+        Evento("sistema.apt", AHORA, "sesiones", {"ultima": "2026-12-28T03:10:00"})
+        Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/pam.d/sshd", "cambio": "cambiado", "apt": 1})
+
+    def test_el_contexto_trae_recientes_vacios_y_conectados_sin_saber(self):
+        from tests.ayuda import contexto
+        hecho = contexto()
+        self.assertEqual(hecho.recientes, ())
+        self.assertIsNone(hecho.conectados)
+        self.assertIsNone(hecho.arranque)
+
+
+class IpAlCortar(unittest.TestCase):
+    """Una IP que solo aparece al cortar un texto largo no tumba el aviso: se tapa (R16)."""
+
+    def test_se_tapa_la_ip_que_crea_el_corte(self):
+        titulo = "a" * 112 + "1.2.3.4567.service"  # cortado a 120 acabaría en «1.2.3.4…»
+        self.assertFalse(contiene_ip(titulo))
+        aviso = Aviso("sistema.fichero", Gravedad.CRITICO, titulo, "c", "c")
+        self.assertFalse(contiene_ip(aviso.titulo))
+        self.assertTrue(aviso.titulo.startswith("a" * 100))
+
+    def test_una_ip_de_verdad_sigue_sin_pasar(self):
+        for titulo in ("desde 198.51.100.9", "desde 198.51.100.9 " + "a" * 200):
+            with self.subTest(titulo=titulo), self.assertRaises(ContratoRoto):
+                Aviso("sistema.fichero", Gravedad.CRITICO, titulo, "c", "c")

@@ -2,7 +2,10 @@ import copy
 import json
 import os
 import re
+import types
+import unittest
 from datetime import timedelta
+from unittest import mock
 
 from atalaya.analizador import estado as estados
 from atalaya.analizador import freno, lotes, pasada
@@ -35,14 +38,14 @@ class ConAnalizador(ConCarpeta):
         self.escribir("conf/atalaya.conf", texto)
 
     def lote(self, datos: str = "", foto: "str | None" = None, momento=AHORA, problemas=None, otras=(),
-             medidas=None) -> str:
+             medidas=None, sesiones=None) -> str:
         recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
         entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
         try:
             partes = [("ssh", "ssh_authlog", datos.encode(), [])] if datos else []
             partes += [(nombre, fuente, texto.encode(), []) for nombre, fuente, texto in otras]
             return lote.escribir(recogida, entrada, os.getgid(), momento, partes, problemas,
-                                 foto.encode() if foto is not None else None, medidas)
+                                 foto.encode() if foto is not None else None, medidas, None, sesiones)
         finally:
             os.close(recogida)
             os.close(entrada)
@@ -103,6 +106,20 @@ class Pasada(ConAnalizador):
         titulos = sorted(m["titulo"] for m in self.mensajes())
         self.assertEqual(titulos, ["Usuario nuevo: intruso", "intruso ahora está en el grupo sudo"])
         self.assertTrue(all(m["gravedad"] == "critico" and m["clase"] == "aviso" for m in self.mensajes()))
+
+    def test_de_foto_1_a_foto_2_apunta_lo_que_vigila_desde_hoy(self):
+        self.lote(foto=FOTO)
+        self.analizar()
+        nueva = FOTO.replace("foto 1\n", "foto 2\nmira base\n") + "mira cron\nhuella /etc/cron.d/x " + "a" * 64 + \
+            " 0 0644\nmira systemd\nmira entrar\nmira puertas\n"
+        self.lote(foto=nueva, momento=AHORA + timedelta(minutes=2))
+        resumen = self.analizar(AHORA + timedelta(minutes=2))
+        self.assertEqual(resumen.avisos, 0)
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["vigila_desde_hoy"],
+                         ["cron", "systemd", "entrar", "puertas"])
+        self.lote(foto=nueva.replace("mira puertas\n", ""), momento=AHORA + timedelta(minutes=4))
+        resumen = self.analizar(AHORA + timedelta(minutes=4))
+        self.assertIn("la foto del sistema ya no mira: puertas", resumen.problemas)
 
     def test_permisos_de_los_mensajes(self):
         self.lote(foto=FOTO)
@@ -642,3 +659,192 @@ class SinVigilar(ConAnalizador):
             with self.subTest(mala=mala), self.assertRaises(lotes.LoteInvalido):
                 lotes._sin_vigilar(mala)
         self.assertEqual(lotes._sin_vigilar({"cosas": [cosa(ruta="(ruta con una IP)")], "cuantas": 1})["cuantas"], 1)
+
+
+class EventosRecientes(ConAnalizador):
+    """ADR 0020: las reglas ven los eventos de las pasadas anteriores, solo para leer."""
+
+    def test_las_reglas_ven_los_eventos_de_pasadas_anteriores(self):
+        import types
+        from unittest import mock
+
+        vistos = []
+
+        def mirar(eventos, opciones, contexto_):
+            vistos.append(([e.tipo for e in contexto_.recientes], [e.tipo for e in eventos]))
+            return iter(())
+
+        espia = types.SimpleNamespace(nombre="espia", funcion=mirar, opciones={})
+        original = pasada._cargar
+
+        def cargar(*args, **kwargs):
+            cargados = original(*args, **kwargs)
+            cargados.reglas.append((espia, {}))
+            return cargados
+
+        with mock.patch.object(pasada, "_cargar", cargar):
+            self.lote(LINEAS)
+            self.analizar()
+            self.lote("2026-12-28T12:01:00+01:00 h sshd-session[9]: Failed password for root from 198.51.100.9 "
+                      "port 9 ssh2\n", momento=AHORA + timedelta(minutes=2))
+            self.analizar(AHORA + timedelta(minutes=2))
+        self.assertEqual(vistos[0][0], [])                       # la primera pasada no tiene nada de antes
+        self.assertIn("ssh.entrada", vistos[0][1])
+        self.assertEqual(vistos[1][0], ["ssh.entrada"])          # ve la entrada de la primera, no los fallos
+        self.assertEqual(vistos[1][1], ["ssh.fallo"])            # y los de su pasada, como siempre
+        self.assertFalse(contiene_ip(json.dumps(self.estado()["eventos_recientes"])))
+
+
+def espiar(vistos: list):
+    """Una regla de prueba que apunta lo que le llega, metida en la pasada como si fuera del paquete."""
+    import types
+    from unittest import mock
+
+    def mirar(eventos, opciones, contexto_):
+        vistos.append({"eventos": list(eventos), "contexto": contexto_})
+        return iter(())
+
+    espia = types.SimpleNamespace(nombre="espia", funcion=mirar, opciones={})
+    original = pasada._cargar
+
+    def cargar(*args, **kwargs):
+        cargados = original(*args, **kwargs)
+        cargados.reglas.append((espia, {}))
+        return cargados
+
+    return mock.patch.object(pasada, "_cargar", cargar)
+
+
+LAB = {"usuario": "lab", "servicio": "sshd", "clase": "user", "tipo": "tty", "desde": int(AHORA.timestamp()) - 60}
+
+
+class Sesiones(ConAnalizador):
+    """ADR 0020: las sesiones del lote se convierten en eventos y el contexto dice quién está conectado."""
+
+    def pasar(self, sesiones, minutos=0):
+        vistos = []
+        momento = AHORA + timedelta(minutes=minutos)
+        with espiar(vistos):
+            self.lote(momento=momento, sesiones=sesiones)
+            resumen = self.analizar(momento)
+        return vistos[0], resumen
+
+    def test_primera_vez_no_da_eventos(self):
+        visto, _ = self.pasar({"lista": [LAB], "apt": 0, "arranque": 100})
+        self.assertEqual([e.tipo for e in visto["eventos"]], [])
+        self.assertEqual(visto["contexto"].conectados, ({k: LAB[k] for k in ("usuario", "servicio", "clase",
+                                                                              "desde")},))
+        self.assertEqual(int(visto["contexto"].arranque.timestamp()), 100)
+
+    def test_sesion_que_se_abre_y_se_cierra(self):
+        self.pasar({"lista": [], "apt": 0, "arranque": 100})
+        visto, _ = self.pasar({"lista": [LAB], "apt": 0, "arranque": 100}, 1)
+        (abierta,) = visto["eventos"]
+        self.assertEqual((abierta.tipo, abierta.datos["cambio"], abierta.datos["usuario"]),
+                         ("sistema.sesion", "abierta", "lab"))
+        self.assertEqual(int(abierta.momento.timestamp()), LAB["desde"])
+        self.assertEqual(abierta.datos["desde"], abierta.momento.strftime("%Y-%m-%dT%H:%M:%S"))
+        visto, _ = self.pasar({"lista": [], "apt": 0, "arranque": 100}, 2)
+        (cerrada,) = visto["eventos"]
+        self.assertEqual((cerrada.datos["cambio"], cerrada.momento), ("cerrada", AHORA + timedelta(minutes=2)))
+        self.assertEqual(visto["contexto"].conectados, ())
+        self.assertIn("sistema.sesion", [e.tipo for e in visto["contexto"].recientes])
+
+    def test_apt_ha_trabajado(self):
+        hace = int(AHORA.timestamp()) - 300
+        visto, _ = self.pasar({"lista": [], "apt": hace, "arranque": 100})
+        (apt,) = visto["eventos"]
+        self.assertEqual((apt.tipo, int(apt.momento.timestamp())), ("sistema.apt", hace))
+        visto, _ = self.pasar({"lista": [LAB], "apt": hace, "arranque": 100}, 1)
+        self.assertNotIn("sistema.apt", [e.tipo for e in visto["eventos"]])  # sin trabajar otra vez, nada
+
+    def test_conectados_none_si_no_se_sabe(self):
+        visto, _ = self.pasar({"lista": None, "apt": 0, "arranque": 0})
+        self.assertIsNone(visto["contexto"].conectados)
+        self.assertIsNone(visto["contexto"].arranque)
+        visto, _ = self.pasar({"lista": [LAB], "apt": 0, "arranque": 0}, 1)
+        self.assertEqual(visto["eventos"], [])  # de no saber a saber: no es que se acaben de abrir todas
+        vistos = []
+        with espiar(vistos):
+            self.analizar(AHORA + timedelta(minutes=2))  # sin lote nuevo: se queda lo último que se supo
+        self.assertEqual(len(vistos[0]["contexto"].conectados), 1)
+
+    def test_lote_con_sesion_rara_no_vale(self):
+        raras = [
+            {"lista": [{**LAB, "usuario": "Root;rm"}], "apt": 0, "arranque": 1},
+            {"lista": [{**LAB, "servicio": "s" * 40}], "apt": 0, "arranque": 1},
+            {"lista": [{**LAB, "desde": -1}], "apt": 0, "arranque": 1},
+            {"lista": [{**LAB, "ip": "203.0.113.7"}], "apt": 0, "arranque": 1},
+            {"lista": [LAB] * 101, "apt": 0, "arranque": 1},
+            {"lista": "nadie", "apt": 0, "arranque": 1},
+            {"lista": [], "apt": "ayer", "arranque": 1},
+            {"lista": [], "apt": 0},
+            {"lista": [], "apt": True, "arranque": 1},
+            [],
+        ]
+        for i, rara in enumerate(raras):
+            with self.subTest(rara=rara):
+                self.lote(momento=AHORA + timedelta(seconds=i), sesiones=rara)
+                resumen = self.analizar(AHORA + timedelta(seconds=i))
+                self.assertTrue(any("descartado" in p and "sesi" in p for p in resumen.problemas), resumen.problemas)
+        self.assertEqual(self.estado()["sesiones"], {})
+
+
+FOTO_SIN_INDICE = "foto 2\nmira base\nmira systemd\n{systemd}"
+
+
+class ReglaQueFalla(ConAnalizador):
+    """Un evento con el que una regla falla solo se pierde a sí mismo, como las líneas de una fuente."""
+
+    def test_solo_se_pierde_ese_evento(self):
+        def regla(eventos, opciones, contexto):
+            for evento in eventos:
+                if evento.datos.get("usuario") == "malo":
+                    raise RuntimeError("no me gusta")
+                if evento.tipo == "sistema.usuario":
+                    yield Aviso("prueba.regla", Gravedad.CRITICO, evento.datos["usuario"], "c", evento.datos["usuario"])
+
+        original = pasada._cargar
+
+        def cargar(*args, **kwargs):
+            cargados = original(*args, **kwargs)
+            cargados.reglas[:] = [(types.SimpleNamespace(nombre="prueba", funcion=regla), {})]
+            return cargados
+
+        self.lote(foto=FOTO)
+        self.analizar()
+        self.lote(foto=FOTO + "usuario malo 1001 1001 shell\nusuario otro 1002 1002 shell\n")
+        with mock.patch.object(pasada, "_cargar", cargar):
+            resumen = self.analizar()
+        self.assertIn("otro", [m["titulo"] for m in self.mensajes()])
+        self.assertIn("la regla prueba ha fallado con 1 evento (RuntimeError); los demás se han mirado",
+                      resumen.problemas)
+
+
+class SinIndice(ConAnalizador):
+    def test_una_unidad_puesta_mientras_falta_el_indice_avisa_al_volver(self):
+        lib = "/usr/lib/systemd/system"
+        self.lote(foto=FOTO_SIN_INDICE.format(systemd=f"carpeta {lib} 0 0755\n"))
+        self.analizar()
+        self.lote(foto=FOTO_SIN_INDICE.format(systemd=f"carpeta {lib} sin-indice\n"))
+        self.assertIn(f"sin el índice de dpkg no se ha mirado: {lib}", self.analizar().problemas)
+        self.lote(foto=FOTO_SIN_INDICE.format(systemd=f"carpeta {lib} 0 0755\nhuella {lib}/mala.service "
+                                              + "a" * 64 + " 0 0644\n"))
+        self.analizar()
+        self.assertIn(f"Ha aparecido {lib}/mala.service", [m["titulo"] for m in self.mensajes()])
+
+
+class DatosImposibles(unittest.TestCase):
+    def test_una_hora_que_no_cabe_en_una_fecha_no_vale(self):
+        from atalaya.analizador import lotes
+
+        for hora in (2**40 - 1, 253402214400):
+            with self.subTest(hora=hora), self.assertRaises(lotes.LoteInvalido):
+                lotes._sesiones({"lista": [], "apt": hora, "arranque": 0})
+
+    def test_un_null_en_el_estado_no_vale(self):
+        from atalaya.analizador import estado
+
+        self.assertFalse(estado._tipos_bien({"apt_ultima": None}, estado.VACIO))
+        self.assertFalse(estado._tipos_bien({"vigila_desde_hoy": None}, estado.DIA))
+        self.assertTrue(estado._tipos_bien({"foto": None}, estado.VACIO))

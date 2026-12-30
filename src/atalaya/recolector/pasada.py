@@ -21,7 +21,7 @@ from atalaya.nucleo import entradas
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas, escribir_atomico
 from atalaya.nucleo.texto import limpiar
 
-from . import actualizaciones, ajustes, foto, journald, lote, medidas, procesos, seguir, sin_vigilar
+from . import actualizaciones, ajustes, dpkg, foto, journald, lote, medidas, procesos, seguir, sesiones, sin_vigilar
 
 CARPETA_CONFIG = "/etc/atalaya"
 CARPETA_DATOS = "/var/lib/atalaya"
@@ -30,6 +30,7 @@ MAXIMO_LOTE = 64 * 1024 * 1024
 MAXIMO_ESTADO = 1024 * 1024
 ESTADO = "estado.json"
 # parte -> su fichero de estado. «procesos» va aparte, en su unidad, por el permiso que necesita (ADR 0018).
+ESPERA_DPKG = 1800  # la foto espera a dpkg como mucho media hora (ADR 0020)
 PARTES = {"todo": ESTADO, "registros": ESTADO, "sistema": "estado-sistema.json", "procesos": "estado-procesos.json"}
 
 
@@ -43,6 +44,7 @@ class Resumen:
     actualizaciones: bool = False  # y si el servidor está al día (ADR 0018)
     servicios: bool = False  # los servicios con librerías viejas (ADR 0018)
     sin_vigilar: bool = False  # el software que apt no actualiza (ADR 0019)
+    sesiones: bool = False  # quién está conectado, cuándo trabajó apt y el arranque (ADR 0020)
     problemas: list = field(default_factory=list)
 
 
@@ -75,6 +77,8 @@ class Estado:
     medido: "int | None" = None       # cuándo se midieron la carga y los discos
     actualizado: "int | None" = None  # cuándo se miró si el servidor está al día (ADR 0018)
     buscado: "int | None" = None      # cuándo se buscó el software que apt no actualiza (ADR 0019)
+    sesiones: "str | None" = None     # huella de las últimas sesiones mandadas (ADR 0020)
+    foto_esperando: "int | None" = None  # desde cuándo la foto espera a que dpkg acabe (ADR 0020)
 
 
 def _momento_valido(valor: object) -> bool:
@@ -104,7 +108,15 @@ def _leer_estado(recogida_fd: int, fichero: str = ESTADO) -> "tuple[Estado, list
         medido, actualizado, buscado = crudo.get("medidas"), crudo.get("actualizaciones"), crudo.get("sin_vigilar")
         if not all(_momento_valido(m) for m in (medido, actualizado, buscado)):
             raise ValueError("estado")
-        return Estado(dict(entradas_), ultima, medido, actualizado, buscado), []
+        huella_sesiones = crudo.get("sesiones")
+        if huella_sesiones is not None and not (
+            isinstance(huella_sesiones, str) and re.fullmatch(r"[0-9a-f]{64}", huella_sesiones)
+        ):
+            raise ValueError("estado")
+        esperando = crudo.get("foto_esperando")
+        if not _momento_valido(esperando):
+            raise ValueError("estado")
+        return Estado(dict(entradas_), ultima, medido, actualizado, buscado, huella_sesiones, esperando), []
     except (TypeError, KeyError, ValueError, RecursionError, AttributeError):
         return Estado(), [
             "el estado del recolector estaba roto; se empieza de cero (desde el final de cada entrada)"
@@ -121,6 +133,10 @@ def _guardar_estado(recogida: str, estado: Estado, fichero: str = ESTADO) -> Non
         datos["actualizaciones"] = estado.actualizado
     if estado.buscado is not None:
         datos["sin_vigilar"] = estado.buscado
+    if estado.sesiones is not None:
+        datos["sesiones"] = estado.sesiones
+    if estado.foto_esperando is not None:
+        datos["foto_esperando"] = estado.foto_esperando
     escribir_atomico(os.path.join(recogida, fichero), (json.dumps(datos, indent=1) + "\n").encode("utf-8"), 0o600)
 
 
@@ -139,6 +155,9 @@ def pasada(
     hacer_actualizaciones=actualizaciones.hacer,
     hacer_servicios=procesos.viejos,
     hacer_sin_vigilar=sin_vigilar.hacer,
+    hacer_sesiones=sesiones.hacer,
+    indice_dpkg=dpkg.indice,
+    dpkg_trabajando=dpkg.trabajando,
 ) -> Resumen:
     """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras.
 
@@ -163,6 +182,8 @@ def pasada(
         hacer_foto = hacer_medidas = hacer_actualizaciones = hacer_sin_vigilar = None
     if parte != "procesos" or not leidos.medidas.actualizaciones:
         hacer_servicios = None
+    if hacer_foto is None:  # quién está conectado y lo de dpkg solo sirven junto a la foto (ADR 0020)
+        hacer_sesiones = indice_dpkg = dpkg_trabajando = None
     recogida = os.path.join(datos, "recogida")
     comprobar_carpetas(recogida, dueno, hasta)  # la carpeta propia: de root y nadie más escribe (R10)
     recogida_fd = abrir_carpeta_sin_enlaces(recogida)
@@ -170,7 +191,8 @@ def pasada(
         compartida_fd = lote.comprobar_compartida(os.path.join(datos, "entrada"), dueno, grupo)
         try:
             return _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
-                           hacer_medidas, parte, hacer_actualizaciones, hacer_servicios, hacer_sin_vigilar)
+                           hacer_medidas, parte, hacer_actualizaciones, hacer_servicios, hacer_sin_vigilar,
+                           hacer_sesiones, indice_dpkg, dpkg_trabajando)
         finally:
             os.close(compartida_fd)
     finally:
@@ -179,7 +201,7 @@ def pasada(
 
 def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
             hacer_medidas=None, parte="todo", hacer_actualizaciones=None, hacer_servicios=None,
-            hacer_sin_vigilar=None) -> Resumen:
+            hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, dpkg_trabajando=None) -> Resumen:
     resumen = Resumen()
     if lote.pendientes(compartida_fd) >= lote.MAXIMO_PENDIENTES:
         resumen.atrasado = True  # no se avanza: los registros esperan en su sitio (ADR 0005)
@@ -211,6 +233,9 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
         if datos or set(notas) - {"primera vez", "cortado"}:
             partes.append((entrada.nombre, entrada.fuente, datos, notas))
             resumen.bytes += len(datos)
+    hacer_foto, esperando = _esperar_dpkg(hacer_foto, dpkg_trabajando, previo.foto_esperando, momento, resumen)
+    if hacer_foto is not None and indice_dpkg is not None:
+        hacer_foto = _con_indice(hacer_foto, indice_dpkg, recogida, resumen)
     datos_foto, ultima = _foto(hacer_foto, leidos.foto, previo.foto, momento, resumen)
     datos_medidas, medido = _medidas(hacer_medidas, leidos.medidas, previo.medido, momento, resumen)
     actualizado, buscado = previo.actualizado, previo.buscado
@@ -218,17 +243,20 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
         actualizado = _actualizaciones(hacer_actualizaciones, leidos.medidas, actualizado, momento, datos_medidas,
                                        resumen)
         buscado = _sin_vigilar(hacer_sin_vigilar, leidos.medidas, buscado, momento, datos_medidas, resumen)
+    datos_sesiones, huella_sesiones = _sesiones(hacer_sesiones, previo.sesiones, datos_foto is not None, resumen)
     servicios = None
     if hacer_servicios is not None:
         try:
             servicios = hacer_servicios()
         except OSError as error:
             resumen.problemas.append(limpiar(f"servicios con librerías viejas: {error}", 300))
-    if partes or resumen.problemas or datos_foto is not None or datos_medidas is not None or servicios is not None:
+    if partes or resumen.problemas or any(d is not None for d in (datos_foto, datos_medidas, servicios,
+                                                                    datos_sesiones)):
         resumen.lote = lote.escribir(
             recogida_fd, compartida_fd, grupo, momento, partes, resumen.problemas, datos_foto, datos_medidas,
-            servicios,
+            servicios, datos_sesiones,
         )
+        resumen.sesiones = datos_sesiones is not None
         resumen.servicios = servicios is not None
         resumen.foto = datos_foto is not None
         resumen.medidas = datos_medidas is not None
@@ -237,7 +265,8 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
     # Después del lote: si algo falla antes, se vuelve a leer lo mismo.
     for nuevo_cursor, cursor in cursores:
         os.replace(nuevo_cursor, cursor)
-    _guardar_estado(recogida, Estado(nuevo, ultima, medido, actualizado, buscado), fichero)
+    _guardar_estado(recogida, Estado(nuevo, ultima, medido, actualizado, buscado, huella_sesiones, esperando),
+                    fichero)
     return resumen
 
 
@@ -284,6 +313,46 @@ def _medidas(hacer_medidas, ajustes_medidas, medido, momento, resumen) -> "tuple
     except (OSError, ValueError) as error:
         resumen.problemas.append(limpiar(f"medidas del sistema: {error}", 300))
         return None, ahora  # no se reintenta en cada pasada: en la siguiente que toque
+
+
+def _esperar_dpkg(hacer_foto, dpkg_trabajando, esperando, momento, resumen):
+    """Mientras dpkg instala, la foto no se hace: los ficheros están a medio cambiar (ADR 0020). Como mucho, media
+    hora; después se hace igual y se dice. Devuelve la función de la foto (o None) y desde cuándo se espera."""
+    if hacer_foto is None or dpkg_trabajando is None or not dpkg_trabajando():
+        return hacer_foto, None
+    ahora = int(momento.timestamp())
+    esperando = esperando if esperando is not None and esperando <= ahora else ahora
+    if ahora - esperando < ESPERA_DPKG:
+        return None, esperando
+    resumen.problemas.append("dpkg lleva más de 30 minutos trabajando; la foto se hace igual")
+    return hacer_foto, esperando
+
+
+def _con_indice(hacer_foto, indice_dpkg, recogida, resumen):
+    """La foto con el índice de dpkg, para marcar lo que dejó apt. Si el índice falla, la foto va sin él."""
+    try:
+        apt = indice_dpkg(recogida)
+    except (OSError, ValueError) as error:
+        resumen.problemas.append(limpiar(f"índice de dpkg: {error}", 300))
+        apt = None
+    return lambda ignorar: hacer_foto(ignorar, apt=apt)
+
+
+def _sesiones(hacer_sesiones, ultima, con_foto, resumen) -> "tuple[dict | None, str | None]":
+    """Quién está conectado (ADR 0020), si ha cambiado desde lo último mandado o si va la foto. Si no, None."""
+    if hacer_sesiones is None:
+        return None, ultima
+    try:
+        datos = hacer_sesiones()
+    except (OSError, ValueError) as error:
+        resumen.problemas.append(limpiar(f"sesiones: {error}", 300))
+        return None, ultima
+    huella = hashlib.sha256(json.dumps(datos, sort_keys=True).encode("utf-8")).hexdigest()
+    if huella == ultima and not con_foto:
+        return None, ultima
+    if datos["lista"] is None:  # solo cuando se manda: no en cada pasada
+        resumen.problemas.append("sesiones: loginctl no ha funcionado; no se sabe quién está conectado")
+    return datos, huella
 
 
 def _foto(hacer_foto, ajustes_foto, ultima, momento, resumen) -> "tuple[bytes | None, dict | None]":

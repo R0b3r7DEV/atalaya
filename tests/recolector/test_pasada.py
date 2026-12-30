@@ -276,7 +276,7 @@ class Partes(Pasada):
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: b"foto\n",
             hacer_medidas=lambda: dict(medida), parte=parte, hacer_actualizaciones=al_dia(),
-            hacer_sin_vigilar=None,
+            hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, dpkg_trabajando=None,
         )
 
     def test_registros_y_sistema_por_separado_y_con_su_estado(self):
@@ -301,3 +301,109 @@ class Partes(Pasada):
     def test_parte_desconocida(self):
         with self.assertRaises(ValueError):
             self.pasar_parte("otra")
+
+
+class Sesiones(Pasada):
+    """ADR 0020: quién está conectado va en el lote solo si ha cambiado (o con la foto, que es el latido)."""
+
+    def pasar_sesiones(self, momento, hacer, foto=b"foto 2\n", parte="sistema"):
+        return pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
+            (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: foto, hacer_medidas=None, parte=parte,
+            hacer_sesiones=hacer, indice_dpkg=None, dpkg_trabajando=None,
+        )
+
+    def manifiesto(self, resumen) -> dict:
+        if resumen.lote is None:
+            return {}
+        with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
+            return json.load(fichero)
+
+    def test_las_sesiones_solo_van_si_cambian(self):
+        from datetime import timedelta
+
+        una = {"lista": [{"usuario": "lab", "servicio": "sshd", "clase": "user", "tipo": "tty", "desde": 5}],
+               "apt": 7, "arranque": 1}
+        primera = self.pasar_sesiones(AHORA, lambda: una)
+        self.assertEqual(self.manifiesto(primera)["sesiones"], una)
+        self.assertTrue(primera.sesiones)
+        igual = self.pasar_sesiones(AHORA + timedelta(minutes=1), lambda: una)
+        self.assertNotIn("sesiones", self.manifiesto(igual))
+        self.assertFalse(igual.sesiones)
+        nadie = {**una, "lista": []}
+        cambio = self.pasar_sesiones(AHORA + timedelta(minutes=2), lambda: nadie)
+        self.assertEqual(self.manifiesto(cambio)["sesiones"], nadie)
+        # Con la foto del latido (cambia la foto), van también aunque no cambien.
+        latido = self.pasar_sesiones(AHORA + timedelta(minutes=3), lambda: nadie, foto=b"foto 2\nusuario x 1 1 shell\n")
+        self.assertEqual(self.manifiesto(latido)["sesiones"], nadie)
+
+    def test_sin_foto_ni_registros_no_se_miran(self):
+        self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.registro}\n"
+                        "[foto]\nactiva = no\n")
+        self.pasar_sesiones(AHORA, lambda: self.fail("sin foto no se miran las sesiones"))
+        self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.registro}\n")
+        self.pasar_sesiones(AHORA, lambda: self.fail("la parte registros no mira las sesiones"), parte="registros")
+
+    def test_si_loginctl_falla_se_dice_solo_al_mandar(self):
+        from datetime import timedelta
+
+        nada = {"lista": None, "apt": 0, "arranque": 1}
+        primera = self.pasar_sesiones(AHORA, lambda: nada)
+        self.assertEqual(primera.problemas, ["sesiones: loginctl no ha funcionado; no se sabe quién está conectado"])
+        segunda = self.pasar_sesiones(AHORA + timedelta(minutes=1), lambda: nada)
+        self.assertEqual(segunda.problemas, [])
+
+
+class EsperaDpkg(Pasada):
+    """ADR 0020: mientras dpkg instala, la foto espera, como mucho media hora; y lleva el índice de dpkg."""
+
+    def pasar_foto(self, momento, trabajando, pedidas, indice=None):
+        def hacer(ignorar, apt=None):
+            pedidas.append(apt)
+            return b"foto 2\nmira base\n" + str(momento).encode()
+
+        return pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
+            (os.path.join(self.carpeta, "log"),), hacer_foto=hacer, hacer_medidas=None, parte="sistema",
+            hacer_sesiones=None, indice_dpkg=indice, dpkg_trabajando=lambda: trabajando,
+        )
+
+    def test_la_foto_espera_a_dpkg_como_mucho_media_hora(self):
+        from datetime import timedelta
+
+        pedidas = []
+        primera = self.pasar_foto(AHORA, True, pedidas)
+        self.assertFalse(primera.foto)
+        self.assertEqual(pedidas, [])
+        casi = self.pasar_foto(AHORA + timedelta(minutes=29), True, pedidas)
+        self.assertFalse(casi.foto)
+        media = self.pasar_foto(AHORA + timedelta(minutes=30), True, pedidas)
+        self.assertTrue(media.foto)
+        self.assertEqual(media.problemas, ["dpkg lleva más de 30 minutos trabajando; la foto se hace igual"])
+        acaba = self.pasar_foto(AHORA + timedelta(minutes=31), False, pedidas)
+        self.assertTrue(acaba.foto)
+        self.assertEqual(acaba.problemas, [])
+        otra = self.pasar_foto(AHORA + timedelta(minutes=32), True, pedidas)  # otra vez: espera de nuevo
+        self.assertFalse(otra.foto)
+
+    def test_la_foto_recibe_el_indice_de_dpkg(self):
+        pedidas, carpetas = [], []
+
+        def indice(carpeta):
+            carpetas.append(carpeta)
+            return {"/etc/pam.d/sshd": "0" * 32}
+
+        self.pasar_foto(AHORA, False, pedidas, indice)
+        self.assertEqual(pedidas, [{"/etc/pam.d/sshd": "0" * 32}])
+        self.assertEqual(carpetas, [os.path.join(self.datos, "recogida")])
+
+    def test_si_el_indice_falla_la_foto_se_hace_sin_el(self):
+        pedidas = []
+
+        def roto(carpeta):
+            raise OSError("disco lleno")
+
+        resumen = self.pasar_foto(AHORA, False, pedidas, roto)
+        self.assertTrue(resumen.foto)
+        self.assertEqual(pedidas, [None])
+        self.assertEqual(resumen.problemas, ["índice de dpkg: disco lleno"])

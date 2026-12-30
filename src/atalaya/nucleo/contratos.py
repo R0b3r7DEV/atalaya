@@ -28,7 +28,8 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         # Intento fallido. usuario solo si la cuenta existe (R8); existe: 1 o 0; metodo: password, usuario…
         "ssh.fallo": frozenset({"usuario", "existe", "metodo"}),
         # Cambios entre dos fotos del sistema (ADR 0006, ADR 0007). cambio: qué ha pasado; detalle: antes y ahora.
-        "sistema.fichero": frozenset({"ruta", "cambio", "detalle"}),     # aparecido, desaparecido, cambiado…
+        # sistema.fichero: apt es 1 si el fichero coincide con la huella de su paquete en dpkg (ADR 0020).
+        "sistema.fichero": frozenset({"ruta", "cambio", "detalle", "apt"}),  # aparecido, desaparecido, cambiado…
         "sistema.usuario": frozenset({"usuario", "cambio", "detalle"}),  # nuevo, borrado, uid, shell
         "sistema.grupo": frozenset({"grupo", "usuario", "cambio"}),      # entra, sale
         "sistema.clave": frozenset({"usuario", "fichero", "cambio"}),    # nueva, cambiada, borrada, inseguro
@@ -67,8 +68,20 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         # Y el resumen de la búsqueda: cuantas cosas, cuantas nuevas, y marca: cuándo apareció la última nueva
         # (AAAA-MM-DDTHH:MM; vacía si no hay nada). Mientras no cambie, el aviso es el mismo.
         "sistema.sin_vigilar_resumen": frozenset({"cuantas", "nuevas", "marca"}),
+        # Quién está conectado (ADR 0020): una sesión de logind que se abre o se cierra. servicio: sshd, login…;
+        # clase: user…; desde: cuándo empezó (AAAA-MM-DDTHH:MM:SS). Nunca de dónde viene.
+        "sistema.sesion": frozenset({"usuario", "servicio", "clase", "cambio", "desde"}),
+        # apt ha trabajado: ultima es la hora de la última línea de dpkg.log (AAAA-MM-DDTHH:MM:SS).
+        "sistema.apt": frozenset({"ultima"}),
     }
 )
+
+# Los tipos que el analizador guarda una hora para que todas las reglas los vean (ADR 0020, contexto.recientes). No
+# están los que llegan a miles (ssh.fallo, nftables.paquete) ni las medidas.
+RECIENTES: frozenset[str] = frozenset({
+    "ssh.entrada", "sistema.fichero", "sistema.usuario", "sistema.grupo", "sistema.clave", "sistema.puerto",
+    "sistema.nftables", "fail2ban.estado", "sistema.sesion", "sistema.apt",
+})
 
 _TIPO_AVISO = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 _PAIS = re.compile(r"[A-Z]{2}")
@@ -120,7 +133,11 @@ def _validar_texto(nombre: str, valor: str, maximo: int) -> str:
         raise ContratoRoto(f"{nombre}: tiene que ser texto")
     limpio = limpiar(valor, maximo)
     if contiene_ip(limpio):
-        raise ContratoRoto(f"{nombre}: lleva una IP, y ninguna IP sale de la fuente (R16)")
+        if contiene_ip(limpiar(valor, maximo + 200)):
+            raise ContratoRoto(f"{nombre}: lleva una IP, y ninguna IP sale de la fuente (R16)")
+        # Solo parece una IP por el corte («…1.2.3.4567» cortado en «…1.2.3.4»): se tapa el final. Lanzar aquí dejaría
+        # que el nombre de un fichero tumbara un aviso.
+        limpio = limpio[:-50] + re.sub(r"[0-9:]", "#", limpio[-50:])
     return limpio
 
 
@@ -194,3 +211,9 @@ class Contexto:
     pais: Callable[[str], str]                # IP -> código de país; la IP no sale de la fuente (R16)
     usuario_existe: Callable[[str], bool]     # para R8
     nombre_pais: Callable[[str], str] = lambda codigo: codigo
+    # ADR 0020. recientes: los eventos de RECIENTES de la última hora, de pasadas anteriores, de más viejo a más
+    # nuevo (los de la pasada en curso llegan como siempre). conectados: las sesiones abiertas según el último lote,
+    # cada una {usuario, servicio, clase, desde}; None si no se sabe. arranque: cuándo arrancó el servidor.
+    recientes: "tuple[Evento, ...]" = ()
+    conectados: "tuple[Mapping[str, str], ...] | None" = None
+    arranque: "datetime | None" = None

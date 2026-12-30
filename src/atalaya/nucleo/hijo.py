@@ -16,10 +16,12 @@ import time
 from typing import Callable
 
 
-def como(uid: int, gid: int, funcion: "Callable[[], bytes]", tiempo: float, maximo: int) -> "bytes | None":
-    """Lo que devuelve funcion() en un hijo con el uid y el gid dados y sin grupos extra, o None si falla o tarda.
+def como(uid: int, gid: int, funcion: "Callable[[], bytes]", tiempo: float, maximo: int,
+         grupos: "tuple[int, ...]" = ()) -> "bytes | None":
+    """Lo que devuelve funcion() en un hijo con el uid y el gid dados, o None si falla o tarda.
 
-    La respuesta se corta en «maximo» bytes; si el hijo manda más, la respuesta no vale.
+    Sin grupos extra, salvo los de «grupos» (el de crontab para leer el crontab del usuario, ADR 0020). La
+    respuesta se corta en «maximo» bytes; si el hijo manda más, la respuesta no vale.
     """
     lectura, escritura = os.pipe()
     try:
@@ -32,10 +34,12 @@ def como(uid: int, gid: int, funcion: "Callable[[], bytes]", tiempo: float, maxi
         codigo = 1
         try:
             os.close(lectura)
-            os.setgroups([])
+            os.setgroups(list(grupos))
             os.setgid(gid)
             os.setuid(uid)
-            if os.getuid() != uid or os.geteuid() != uid or (uid != 0 and os.getgroups() not in ([], [gid])):
+            if os.getuid() != uid or os.geteuid() != uid or (
+                uid != 0 and set(os.getgroups()) - {gid} != set(grupos) - {gid}
+            ):
                 raise PermissionError("no se ha podido dejar de ser root")
             vista = memoryview(funcion()[: maximo + 1])
             while vista:

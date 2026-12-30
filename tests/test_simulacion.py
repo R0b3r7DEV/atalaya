@@ -15,6 +15,8 @@ ENTRADA = "2026-12-28T11:58:01+01:00 h sshd-session[1]: Accepted password for la
 FALLO = "2026-12-28T11:59:20+01:00 h sshd-session[3]: Failed password for root from 198.51.100.9 port 3 ssh2\n"
 FOTO = b"foto 1\nusuario root 0 0 shell\n"
 SIN_VIGILAR = {"cosas": [{"que": "programa", "ruta": "/opt/a", "version": "", "detalle": ""}], "cuantas": 1}
+SESIONES = {"lista": [{"usuario": "lab", "servicio": "sshd", "clase": "user", "tipo": "tty", "desde": 100}],
+            "apt": 0, "arranque": 50}
 MEDIDAS = {"carga": (0.1, 0.2, 0.3), "nucleos": 2, "discos": [{"punto": "/", "uso": 40}]}
 
 
@@ -47,10 +49,18 @@ class Leer(ConJournalctl):
         ))
         self.registros(["atalaya: IN=eth0 SRC=198.51.100.9 DST=192.0.2.1 PROTO=TCP DPT=23"])
         antes = arbol(self.carpeta)
+        pedidas = []
+
+        def foto(ignorar, apt=None):
+            pedidas.append(apt)
+            return FOTO
+
         leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl,
-                             lambda ignorar: FOTO, lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,),
+                             foto, lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,),
                              al_dia(), lambda: [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}],
-                             lambda: (SIN_VIGILAR, []))
+                             lambda: (SIN_VIGILAR, []), lambda: dict(SESIONES), lambda: {"/etc/pam.d/sshd": ""})
+        self.assertEqual(pedidas, [{"/etc/pam.d/sshd": ""}])  # la foto, con lo que dejó apt (ADR 0020)
+        self.assertEqual((lote.sesiones, leido.conectados), (SESIONES, "1 sesión"))
         self.assertEqual([e[0] for e in leido.entradas], ["kern", "ssh"])  # por orden de nombre
         self.assertEqual(lote.entradas["ssh"][1], (ENTRADA + FALLO).encode())
         llamada = self.llamadas()[0]
@@ -72,6 +82,7 @@ class Leer(ConJournalctl):
                              lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,), al_dia(), lambda: [],
                              lambda: (None, [fallo]))
         self.assertEqual((leido.sin_vigilar, "sin_vigilar" in lote.medidas), (False, False))
+        self.assertEqual((lote.sesiones, leido.conectados), (None, "no se mira (sin foto)"))
         self.assertIn(fallo, leido.problemas)
 
     def test_lo_que_no_se_puede_leer_es_un_problema(self):
@@ -173,4 +184,18 @@ class LeerRespuesta(ComoAtalaya):
         self.assertIn("ssh: journald, unidad ssh.service [31m, fuente ssh_authlog: 120 bytes y 1 evento.", texto)
         self.assertIn("[critico]", texto)
         self.assertIn("no salen del servidor", texto)
+        self.assertIn("  quién está conectado: no se mira (sin foto).", texto)
         self.assertEqual(s.informe(leido, None, 24, self.datos)[1], 2)  # el hijo no ha contestado bien
+
+    def test_una_simulacion_con_sesiones_puede_ver_una_cadena(self):
+        # 24 horas de registros de una vez: la entrada y los pasos llegan en el mismo lote (ADR 0020).
+        nueva = FOTO + b"usuario soporte 1001 1001 shell\ngrupo sudo 27 soporte\n"
+        estado = json.loads(json.dumps(estados.VACIO))
+        estado["foto"] = FOTO.decode() + "grupo sudo 27\n"
+        self.escribir("datos/analizador/estado.json", json.dumps(estado), 0o600)
+        lote = lotes.Lote("simulacion", AHORA + timedelta(minutes=2), {"ssh": ("ssh_authlog", ENTRADA.encode(), [])},
+                          foto=nueva, sesiones=dict(SESIONES))
+        datos = s.como_atalaya(os.path.join(self.carpeta, "conf"), self.datos, lote, 24, AHORA + timedelta(minutes=2),
+                               self.yo, self.carpeta)
+        tipos = [a.tipo for _, a in s.leer_respuesta(datos)["avisos"]]
+        self.assertIn("cadena.ataque", tipos)

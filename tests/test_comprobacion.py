@@ -37,6 +37,13 @@ class Hijo(unittest.TestCase):
         quien = lambda: json.dumps([os.getuid(), os.geteuid(), os.getgid(), os.getgroups()]).encode()  # noqa: E731
         self.assertEqual(json.loads(hijo.como(OTRO, OTRO, quien, 5, 100)), [OTRO, OTRO, OTRO, []])
 
+    @COMO_ROOT
+    def test_hijo_con_grupo_extra(self):
+        # ADR 0020: para leer su crontab, el hijo lleva el grupo crontab, y solo ese.
+        quien = lambda: json.dumps([os.getuid(), os.getgid(), os.getgroups()]).encode()  # noqa: E731
+        self.assertEqual(json.loads(hijo.como(OTRO, OTRO, quien, 5, 100, grupos=(OTRO + 1,))),
+                         [OTRO, OTRO, [OTRO + 1]])
+
 
 class Carpetas(ConCarpeta):
     def esperadas(self, modo_b=0o2770):

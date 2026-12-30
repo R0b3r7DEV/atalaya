@@ -4,6 +4,7 @@ Corre como el usuario atalaya, sin red. Un módulo que falla no para a los demá
 cuenta como rara, y una regla que falla se apaga en esa pasada. Los lotes se borran después de guardar el estado.
 """
 
+import dataclasses
 import os
 import pwd
 import re
@@ -18,7 +19,7 @@ from atalaya.nucleo.texto import cortar_linea, limpiar
 
 from . import estado as estados
 from . import foto as fotos
-from . import freno, lotes, parte, salida
+from . import freno, lotes, parte, recientes, salida
 
 CARPETA_CONFIG = "/etc/atalaya"
 CARPETA_DATOS = "/var/lib/atalaya"
@@ -198,18 +199,17 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
             eventos.extend(_medidas(lote, estado))
         if lote.servicios is not None:
             eventos.append(_servicios(lote, estado))
+        if lote.sesiones is not None:
+            eventos.extend(_sesiones(lote, estado))
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
+    previos = recientes.cargar(estado, ahora)
+    para_reglas = dataclasses.replace(contexto, recientes=previos, conectados=_conectados(estado),
+                                      arranque=_arranque(estado, ahora))
     for modulo, opciones in cargados.reglas:
-        try:
-            for aviso in modulo.funcion(list(eventos), opciones, contexto):
-                if isinstance(aviso, Aviso):
-                    avisos.append(aviso)
-        except Exception as error:  # noqa: BLE001 - un módulo roto no para a los demás (ADR 0004)
-            resumen.problemas.append(
-                f"la regla {modulo.nombre} ha fallado ({type(error).__name__}); apagada en esta pasada"
-            )
+        avisos.extend(_evaluar(modulo, eventos, opciones, para_reglas, resumen))
+    recientes.guardar(estado, previos, eventos, ahora)
     avisos.extend(_latido(estado, ajustes_foto, ahora))
     avisos.extend(_avisos_de_problemas(resumen.problemas))
     servidor = _servidor(general["servidor"])
@@ -230,6 +230,29 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
     for problema in resumen.problemas:
         if len(hoy["problemas"]) < estados.MAXIMO_PROBLEMAS:
             hoy["problemas"].append(limpiar(problema, 200))
+
+
+def _evaluar(modulo, eventos, opciones, contexto, resumen) -> list[Aviso]:
+    """Los avisos de una regla. Si falla, se le vuelven a dar los eventos de uno en uno: solo se pierden los que la
+    hacen fallar, no los demás de la pasada (un nombre raro no puede callar un usuario nuevo)."""
+    try:
+        return [a for a in modulo.funcion(list(eventos), opciones, contexto) if isinstance(a, Aviso)]
+    except Exception as error:  # noqa: BLE001 - un módulo roto no para a los demás (ADR 0004)
+        fallo = type(error).__name__
+    avisos, malos = [], 0
+    for evento in eventos:
+        try:
+            avisos.extend([a for a in modulo.funcion([evento], opciones, contexto) if isinstance(a, Aviso)])
+        except Exception:  # noqa: BLE001
+            malos += 1
+            if malos >= MAXIMO_RARAS:
+                break
+    if malos >= min(len(eventos), MAXIMO_RARAS):
+        resumen.problemas.append(f"la regla {modulo.nombre} ha fallado ({fallo}); apagada en esta pasada")
+    else:
+        resumen.problemas.append(f"la regla {modulo.nombre} ha fallado con {malos} evento{'s' if malos != 1 else ''} "
+                                 f"({fallo}); los demás se han mirado")
+    return avisos
 
 
 def _interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen) -> list[Evento]:
@@ -258,23 +281,93 @@ def _interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen) -> 
 
 def _foto(lote, estado, hoy, resumen) -> list[Evento]:
     try:
-        nueva = fotos.interpretar(lote.foto)
+        texto, ciegas = fotos.completar(estado["foto"] or "", lote.foto.decode("utf-8", "replace"))
+        nueva = fotos.interpretar(texto.encode("utf-8"))
     except ValueError as error:
         resumen.problemas.append(f"foto del lote {lote.nombre}: {error}")
         return []
     hoy["fotos"] += 1
+    if ciegas:
+        resumen.problemas.append("sin el índice de dpkg no se ha mirado: " + ", ".join(ciegas))
     eventos = []
     if estado["foto"] is not None:
         try:
             anterior = fotos.interpretar(estado["foto"].encode("utf-8"))
             eventos = fotos.diferencias(anterior, nueva, lote.momento)
+            for sitio in fotos.nuevos_sitios(anterior, nueva):
+                if sitio not in hoy["vigila_desde_hoy"]:
+                    hoy["vigila_desde_hoy"].append(sitio)
+            perdidos = fotos.sitios_perdidos(anterior, nueva)
+            if perdidos:
+                resumen.problemas.append("la foto del sistema ya no mira: " + ", ".join(perdidos))
         except (ValueError, ContratoRoto) as error:
             resumen.problemas.append(f"no se ha podido comparar la foto del sistema: {error}")
     if nueva.raras:
         resumen.problemas.append(f"la foto del sistema tiene {nueva.raras} líneas que no se entienden")
-    estado["foto"] = lote.foto.decode("utf-8", "replace")
+    estado["foto"] = texto
     estado["ultima_foto"] = int(lote.momento.timestamp())
     return eventos
+
+
+def _clave_sesion(sesion: dict) -> tuple:
+    return (sesion["usuario"], sesion["servicio"], sesion["desde"])
+
+
+def _sesiones(lote, estado) -> list[Evento]:
+    """Las sesiones que se han abierto o cerrado desde el lote anterior, y si apt ha trabajado (ADR 0020).
+
+    La primera vez, o al pasar de no saber quién estaba a saberlo, solo se apunta: no es que se acaben de abrir todas.
+    """
+    nuevas, momento, zona = lote.sesiones, lote.momento, lote.momento.tzinfo
+    eventos = []
+
+    def hora(segundos: int) -> datetime:
+        return datetime.fromtimestamp(segundos, zona)
+
+    if nuevas["apt"] > estado["apt_ultima"]:
+        cuando = hora(nuevas["apt"])
+        eventos.append(Evento("sistema.apt", cuando, "sesiones", {"ultima": cuando.strftime("%Y-%m-%dT%H:%M:%S")}))
+        estado["apt_ultima"] = nuevas["apt"]
+    estado["arranque"] = nuevas["arranque"]
+    antes = estado["sesiones"].get("lista") if isinstance(estado["sesiones"], dict) else None
+    if nuevas["lista"] is not None and isinstance(antes, list):
+        previas = {_clave_sesion(s): s for s in antes if isinstance(s, dict) and _sesion_bien(s)}
+        ahora_ = {_clave_sesion(s): s for s in nuevas["lista"]}
+        for clave in sorted(set(ahora_) - set(previas)):
+            sesion = ahora_[clave]
+            eventos.append(_evento_sesion(sesion, "abierta", hora(sesion["desde"])))
+        for clave in sorted(set(previas) - set(ahora_)):
+            eventos.append(_evento_sesion(previas[clave], "cerrada", momento))
+    estado["sesiones"] = {"lista": nuevas["lista"]}
+    return eventos
+
+
+def _sesion_bien(sesion: dict) -> bool:
+    return all(isinstance(sesion.get(c), str) for c in ("usuario", "servicio", "clase")) and type(
+        sesion.get("desde")) is int
+
+
+def _evento_sesion(sesion: dict, cambio: str, momento: datetime) -> Evento:
+    desde = datetime.fromtimestamp(sesion["desde"], momento.tzinfo).strftime("%Y-%m-%dT%H:%M:%S")
+    return Evento("sistema.sesion", momento, "sesiones", {
+        "usuario": sesion["usuario"], "servicio": sesion["servicio"], "clase": sesion["clase"], "cambio": cambio,
+        "desde": desde,
+    })
+
+
+def _conectados(estado) -> "tuple[dict, ...] | None":
+    """Las sesiones abiertas según el último lote que las trajo; None si no se sabe (ADR 0020)."""
+    guardadas = estado["sesiones"]
+    lista = guardadas.get("lista") if isinstance(guardadas, dict) else None
+    if not isinstance(lista, list):
+        return None
+    return tuple({c: s[c] for c in ("usuario", "servicio", "clase", "desde")} for s in lista
+                 if isinstance(s, dict) and _sesion_bien(s))
+
+
+def _arranque(estado, ahora: datetime) -> "datetime | None":
+    segundos = estado["arranque"]
+    return datetime.fromtimestamp(segundos, ahora.tzinfo) if type(segundos) is int and segundos > 0 else None
 
 
 def _dias(desde: int, hasta: datetime) -> int:

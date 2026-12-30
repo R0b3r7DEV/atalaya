@@ -61,6 +61,7 @@ def escribir(
     foto: "bytes | None" = None,
     medidas: "dict | None" = None,
     servicios: "list | None" = None,
+    sesiones: "dict | None" = None,
 ) -> str:
     """Monta el lote en la carpeta propia y lo mueve a la compartida. Devuelve su nombre.
 
@@ -68,6 +69,7 @@ def escribir(
     que el analizador avise (un registro que deja de leerse es también una señal). foto: la foto del sistema, si
     toca mandarla (ADR 0006). medidas: la carga y los discos, si toca (ADR 0011); van dentro de lote.json, como
     servicios: los que siguen con librerías viejas (ADR 0018).
+    sesiones: quién está conectado, cuándo trabajó apt y el arranque (ADR 0020).
     """
     nombre = f"lote-{momento.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(8)}"
     temporal = "." + nombre
@@ -92,6 +94,8 @@ def escribir(
             manifiesto["medidas"] = medidas
         if servicios is not None:
             manifiesto["servicios"] = servicios
+        if sesiones is not None:
+            manifiesto["sesiones"] = sesiones
         texto = json.dumps(manifiesto, ensure_ascii=False, sort_keys=True, indent=1) + "\n"
         _escribir(carpeta, "lote.json", texto.encode("utf-8"), grupo)
         os.fchown(carpeta, -1, grupo)

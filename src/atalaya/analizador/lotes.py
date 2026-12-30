@@ -39,6 +39,7 @@ class Lote:
     foto: "bytes | None" = None
     medidas: "dict | None" = None  # validadas: carga, nucleos y discos (ADR 0011)
     servicios: "list | None" = None  # validados: los que siguen con librerías viejas (ADR 0018)
+    sesiones: "dict | None" = None  # validadas: quién está conectado, apt y el arranque (ADR 0020)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -162,6 +163,40 @@ def _servicios(crudo: object) -> list:
     return limpios
 
 
+_USUARIO = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\$?")
+_PALABRA = re.compile(r"[a-z0-9_-]{1,32}")
+MAXIMO_SESIONES = 100
+
+
+def _segundos(valor: object) -> bool:
+    return type(valor) is int and 0 <= valor < 253402128000  # el año 9999: más allá, datetime falla
+
+
+def _sesiones(crudo: object) -> dict:
+    """Quién está conectado (ADR 0020), con su forma exacta: lo que no la tenga invalida el lote entero."""
+    if not isinstance(crudo, dict) or set(crudo) != {"lista", "apt", "arranque"}:
+        raise LoteInvalido("lote.json: sesiones no válidas")
+    if not _segundos(crudo["apt"]) or not _segundos(crudo["arranque"]):
+        raise LoteInvalido("lote.json: sesiones con una hora no válida")
+    lista = crudo["lista"]
+    if lista is None:
+        return {"lista": None, "apt": crudo["apt"], "arranque": crudo["arranque"]}
+    if not isinstance(lista, list) or len(lista) > MAXIMO_SESIONES:
+        raise LoteInvalido("lote.json: sesiones no válidas")
+    limpias = []
+    for sesion in lista:
+        if (
+            not isinstance(sesion, dict) or set(sesion) != {"usuario", "servicio", "clase", "tipo", "desde"}
+            or not isinstance(sesion["usuario"], str) or not _USUARIO.fullmatch(sesion["usuario"])
+            or not all(isinstance(sesion[c], str) and _PALABRA.fullmatch(sesion[c]) for c in ("servicio", "clase",
+                                                                                              "tipo"))
+            or not _segundos(sesion["desde"])
+        ):
+            raise LoteInvalido("lote.json: una sesión no válida")
+        limpias.append(dict(sesion))
+    return {"lista": limpias, "apt": crudo["apt"], "arranque": crudo["arranque"]}
+
+
 def _medidas(crudo: object) -> dict:
     """Las medidas del lote, con su forma exacta. Lo que no la tenga invalida el lote entero (como la foto)."""
     base = {"carga", "nucleos", "discos"}
@@ -249,6 +284,8 @@ def leer(entrada_fd: int, nombre: str, dueno: int = 0) -> Lote:
             lote.medidas = _medidas(manifiesto["medidas"])
         if "servicios" in manifiesto:
             lote.servicios = _servicios(manifiesto["servicios"])
+        if "sesiones" in manifiesto:
+            lote.sesiones = _sesiones(manifiesto["sesiones"])
         return lote
     finally:
         os.close(carpeta)

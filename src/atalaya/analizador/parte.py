@@ -12,6 +12,7 @@ from atalaya.nucleo import paises
 from atalaya.nucleo.contratos import Aviso, Gravedad
 
 from . import estado as estados
+from . import foto as fotos
 
 NOMBRES = {
     "ssh.entrada": "entradas por SSH", "ssh.fallo": "intentos fallidos de SSH",
@@ -47,6 +48,8 @@ def juntar(dias: "list[dict]") -> dict:
                 if valor:
                     total[clave] = dict(valor)  # lo último que se supo
 
+            elif clave == "vigila_desde_hoy":
+                total[clave].extend(v for v in valor if v not in total[clave])
             elif clave == "discos":
                 for punto, uso in valor.items():
                     total[clave][punto] = max(total[clave].get(punto, 0), uso)
@@ -155,6 +158,9 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
                            sorted(dia["discos"].items(), key=lambda x: (-x[1], x[0]))[:5])
         lineas.append(f"Recursos: carga más alta, {dia['carga_max']} % de los núcleos (media de 15 minutos)."
                       + (f" Discos, lo más lleno: {discos}." if discos else ""))
+    nuevos = [fotos.NOMBRES_SITIOS[s] for s in dia["vigila_desde_hoy"] if s in fotos.NOMBRES_SITIOS]
+    if nuevos:
+        lineas.append("Atalaya vigila desde hoy: " + ", ".join(nuevos) + ".")
     for linea in (al_dia(dia["actualizaciones"], dia["servicios_viejos"]), sin_vigilar(dia["sin_vigilar"])):
         if linea:
             lineas.append(linea)

@@ -42,10 +42,15 @@ VACIO = {
     "servicios_desde": None,  # desde cuándo hay servicios con librerías viejas (ADR 0018)
     "sin_vigilar": {},          # «que:ruta» del software que apt no actualiza -> desde cuándo (ADR 0019)
     "sin_vigilar_marca": None,  # cuándo apareció la última cosa nueva; None si no hay nada
+    "eventos_recientes": [],    # los de la última hora que ven todas las reglas (ADR 0020, analizador/recientes.py)
+    "sesiones": {},             # las últimas sesiones que llegaron: {"lista": [...] o None}; {} si nunca (ADR 0020)
+    "apt_ultima": 0,            # la última vez que trabajó apt, según dpkg.log
+    "arranque": 0,              # cuándo arrancó el servidor; 0 si no se sabe
 }
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},
     "entradas": [], "paises": {}, "avisos": [], "enviados": {}, "en_parte": {}, "frenados": {}, "repetidos": 0,
+    "vigila_desde_hoy": [],  # sitios de la foto que se empiezan a mirar ese día (ADR 0020)
     "urgentes": {},  # URGENTE mandados por grupo de cupo (ADR 0017); los CRITICO no cuentan
     "sin_enviar": 0, "problemas": [], "descartes": 0, "sin_paises": 0, "baneos": {}, "paises_baneos": {},
     "paquetes": {}, "paises_paquetes": {}, "carga_max": 0, "discos": {},
@@ -59,7 +64,7 @@ DIA = {
 
 def _tipos_bien(valor: dict, modelo: dict) -> bool:
     return isinstance(valor, dict) and all(
-        clave not in valor or valor[clave] is None or isinstance(valor[clave], type(defecto))
+        clave not in valor or isinstance(valor[clave], type(defecto))  # None solo vale si es el valor por defecto
         or (defecto is None and isinstance(valor[clave], (int, str)))
         for clave, defecto in modelo.items()
     )

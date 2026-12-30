@@ -21,3 +21,4 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0017. El cupo de avisos: los críticos no lo gastan y cada fichero tiene el suyo](0017-cupo-de-avisos.md)
 - [0018. Avisar si el servidor no está al día](0018-sistema-al-dia.md)
 - [0019. Avisar del software que apt no actualiza](0019-software-sin-vigilar.md)
+- [0020. La cadena de ataque y los cambios fantasma](0020-cadena-de-ataque.md)
