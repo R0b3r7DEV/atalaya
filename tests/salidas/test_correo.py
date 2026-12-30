@@ -155,5 +155,15 @@ class Opciones(ConCarpeta):
                     self.assertNotIn(prohibido, salida)
 
 
+class ErroresClaros(unittest.TestCase):
+    def test_un_valor_mal_escrito_ensena_un_ejemplo_y_no_la_expresion(self):
+        for opcion, malo, ejemplo in (("servidor", "smtp.ejemplo.org:25", "smtp.ejemplo.org:465"),
+                                      ("de", "avisos", "avisos@ejemplo.org"), ("para", "yo@", "avisos@ejemplo.org")):
+            with self.subTest(opcion=opcion), self.assertRaises(ValueError) as error:
+                correo.OPCIONES[opcion].tipo.convertir(malo)
+            self.assertIn(f"por ejemplo, {ejemplo}", str(error.exception))
+            self.assertNotIn("(?:", str(error.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

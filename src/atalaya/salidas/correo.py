@@ -41,12 +41,13 @@ class _Direcciones(Lista):
         return valores
 
 
+_DIRECCION_DE_CORREO = Texto(254, _DIRECCION, "avisos@ejemplo.org")
 OPCIONES = {
-    "servidor": Opcion(_Servidor(260, _DOMINIO + ":(?:465|587)"),
+    "servidor": Opcion(_Servidor(260, _DOMINIO + ":(?:465|587)", "smtp.ejemplo.org:465"),
                        ayuda="Servidor de correo y puerto: 465 (TLS) o 587 (STARTTLS)."),
     "usuario": Opcion(Texto(200, r"[!-~]{1,200}"), ayuda="Usuario con el que se entra en el servidor de correo."),
-    "de": Opcion(Texto(254, _DIRECCION), ayuda="Dirección desde la que salen los avisos."),
-    "para": Opcion(_Direcciones(Texto(254, _DIRECCION), 5), ayuda="Quién los recibe: hasta 5, separadas por comas."),
+    "de": Opcion(_DIRECCION_DE_CORREO, ayuda="Dirección desde la que salen los avisos."),
+    "para": Opcion(_Direcciones(_DIRECCION_DE_CORREO, 5), ayuda="Quién los recibe: hasta 5, separadas por comas."),
 }
 
 

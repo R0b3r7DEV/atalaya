@@ -49,6 +49,7 @@ class Tipo:
 class Texto(Tipo):
     maximo: int = 200
     patron: str | None = None
+    ejemplo: str = ""  # lo que enseña el error, si el patrón no se entiende a simple vista
     descripcion = "texto"
 
     def convertir(self, texto: str) -> str:
@@ -57,7 +58,8 @@ class Texto(Tipo):
         if any(ord(c) < 32 or ord(c) == 127 for c in texto):
             raise ValueError("lleva caracteres de control")
         if self.patron and not re.fullmatch(self.patron, texto):
-            raise ValueError(f"no tiene el formato esperado ({self.patron})")
+            pista = f"por ejemplo, {self.ejemplo}" if self.ejemplo else self.patron
+            raise ValueError(f"no tiene el formato esperado ({pista})")
         return texto
 
 
