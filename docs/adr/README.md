@@ -17,3 +17,4 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0013. `atalaya comprobar`: si está bien instalada y si vigila de verdad](0013-atalaya-comprobar.md)
 - [0014. El paquete `.deb`: reproducible, con procedencia firmada y sin dejar rastro](0014-paquete-deb.md)
 - [0015. `atalaya simular`: qué haría ahora, con el mismo código y sin tocar nada](0015-atalaya-simular.md)
+- [0016. El laboratorio ataca: una batería de ataques reproducible, con el aviso que debe salir](0016-laboratorio-ataca.md)
