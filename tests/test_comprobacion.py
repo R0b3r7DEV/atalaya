@@ -5,8 +5,10 @@ import pwd
 import time
 import unittest
 from datetime import date
+from unittest import mock
 
 from atalaya import comprobacion as c
+from atalaya import simulacion
 from atalaya.analizador import estado as estados
 from atalaya.nucleo import hijo
 from atalaya.recolector.ajustes import Entrada
@@ -43,6 +45,17 @@ class Hijo(unittest.TestCase):
         quien = lambda: json.dumps([os.getuid(), os.getgid(), os.getgroups()]).encode()  # noqa: E731
         self.assertEqual(json.loads(hijo.como(OTRO, OTRO, quien, 5, 100, grupos=(OTRO + 1,))),
                          [OTRO, OTRO, [OTRO + 1]])
+
+
+class Lectores(unittest.TestCase):
+    def test_el_grupo_que_lee_la_configuracion_y_ninguno_si_no_existe(self):
+        with mock.patch.object(c, "LECTORES", MI_GRUPO):
+            self.assertEqual(c.lectores(), (grp.getgrnam(MI_GRUPO).gr_gid,))
+        with mock.patch.object(c, "LECTORES", "no-existe-este-grupo"):
+            self.assertEqual(c.lectores(), ())
+
+    def test_simular_usa_el_mismo(self):
+        self.assertIs(simulacion.lectores, c.lectores)
 
 
 class Carpetas(ConCarpeta):

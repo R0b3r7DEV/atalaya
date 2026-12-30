@@ -3,7 +3,11 @@ import stat
 import unittest
 from pathlib import Path
 
-from atalaya.nucleo.ficheros import FicheroInseguro, comprobar_carpetas, escribir_atomico, leer_de_root, leer_seguro
+from atalaya.nucleo import hijo
+from atalaya.nucleo.ficheros import (
+    FicheroInseguro, abrir_carpeta_sin_enlaces, abrir_sin_enlaces, comprobar_carpetas, escribir_atomico, leer_de_root,
+    leer_seguro,
+)
 from tests.ayuda import ConCarpeta
 
 
@@ -73,6 +77,39 @@ class LeerDeRoot(ConCarpeta):
         if stat.S_IMODE(os.stat(os.path.dirname(self.carpeta)).st_mode) & 0o022:
             with self.assertRaises(FicheroInseguro):
                 leer_de_root(ruta, dueno_esperado=self.yo)
+
+
+class AbrirSinEnlaces(ConCarpeta):
+    @unittest.skipUnless(os.geteuid() == 0, "hace falta root (en la CI, dentro del contenedor)")
+    def test_atraviesa_una_carpeta_que_no_puede_listar(self):
+        # ADR 0021: /var/lib/atalaya es 0711. Se puede pasar por ella, pero no leerla.
+        dentro = os.path.join(self.carpeta, "dentro")
+        os.mkdir(dentro)
+        os.chmod(dentro, 0o755)
+        Path(dentro, "f").write_bytes(b"hola")
+        os.chmod(self.carpeta, 0o711)
+
+        def leer() -> bytes:
+            os.listdir(abrir_carpeta_sin_enlaces(dentro))
+            return os.read(abrir_sin_enlaces(os.path.join(dentro, "f")), 10)
+
+        self.assertEqual(hijo.como(54321, 54321, leer, 5, 100), b"hola")
+        # Leerla a ella sigue sin poder.
+        self.assertIsNone(hijo.como(54321, 54321, lambda: str(abrir_carpeta_sin_enlaces(self.carpeta)).encode(), 5, 100))
+
+    def test_un_enlace_en_medio_del_camino_no_vale(self):
+        os.makedirs(os.path.join(self.carpeta, "a", "b"))
+        Path(self.carpeta, "a", "b", "f").write_bytes(b"x")
+        os.symlink("a", os.path.join(self.carpeta, "enlace"))
+        for abrir, ruta in ((abrir_carpeta_sin_enlaces, "enlace"), (abrir_carpeta_sin_enlaces, "enlace/b"),
+                            (abrir_sin_enlaces, "enlace/b/f")):
+            with self.subTest(ruta=ruta), self.assertRaises(FicheroInseguro):
+                abrir(os.path.join(self.carpeta, ruta))
+
+    def test_la_raiz(self):
+        fd = abrir_carpeta_sin_enlaces("/")
+        self.addCleanup(os.close, fd)
+        self.assertIn("etc", os.listdir(fd))
 
 
 class EscribirAtomico(ConCarpeta):

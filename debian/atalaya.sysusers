@@ -1,2 +1,8 @@
-# El usuario del analizador y de la base de países (ADR 0007, ADR 0014). Sin shell; su carpeta la crea tmpfiles.
+# Los usuarios de Atalaya, sin shell (ADR 0007, 0014, 0021). Sus carpetas las crea tmpfiles.
+# atalaya: el analizador y la base de países. atalaya-envio: el envío, el único que tiene la clave del correo; no está
+# en el grupo atalaya, que puede escribir en la carpeta de entrada. atalaya-conf: solo para leer /etc/atalaya.
+g atalaya-conf -
 u atalaya - "Atalaya, vigilante de ataques" /var/lib/atalaya /usr/sbin/nologin
+u atalaya-envio - "Atalaya, envío de avisos" /var/lib/atalaya/envio /usr/sbin/nologin
+m atalaya atalaya-conf
+m atalaya-envio atalaya-conf

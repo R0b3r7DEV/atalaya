@@ -30,6 +30,8 @@ from .nucleo.texto import limpiar
 
 BIEN, NOTA, AVISO, MAL = "bien", "nota", "aviso", "mal"
 USUARIO = "atalaya"
+ENVIO = "atalaya-envio"
+LECTORES = "atalaya-conf"  # el grupo que lee la configuración
 CONFIG = "/etc/atalaya"
 DATOS = "/var/lib/atalaya"
 SYSCTL = "/proc/sys/fs"
@@ -52,14 +54,18 @@ PREFIJO = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
 FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
 VALOR_SYSTEMD = re.compile(r"[a-z-]{1,40}")
 PARTES = ("recoger", "sistema", "procesos", "analizar", "paises")
-# (carpeta, dueño, grupo, modo): lo que crea el paquete (ADR 0005, 0007, 0008).
+# (carpeta, dueño, grupo, modo): lo que crea el paquete (ADR 0005, 0007, 0008, 0021).
 CARPETAS = (
-    ("", "root", "root", 0o755),
+    ("", "root", "root", 0o711),
     ("recogida", "root", "root", 0o700),
     ("entrada", "root", USUARIO, 0o2770),
     ("analizador", USUARIO, USUARIO, 0o700),
-    ("salida", USUARIO, USUARIO, 0o2770),
+    ("salida", USUARIO, ENVIO, 0o2770),
+    ("envio", ENVIO, ENVIO, 0o700),
     ("paises", USUARIO, USUARIO, 0o755),
+    # Con la ruta entera: os.path.join se queda con ella (ADR 0021).
+    (CONFIG, "root", LECTORES, 0o750),
+    (CONFIG + "/credenciales", "root", "root", 0o700),
 )
 
 
@@ -91,6 +97,12 @@ def _id(nombre: str, de_grupo: bool) -> "int | None":
         return grp.getgrnam(nombre).gr_gid if de_grupo else pwd.getpwnam(nombre).pw_uid
     except KeyError:
         return None
+
+
+def lectores() -> "tuple[int, ...]":
+    """El grupo con el que un hijo sin privilegios lee la configuración (ADR 0021), si existe."""
+    gid = _id(LECTORES, True)
+    return () if gid is None else (gid,)
 
 
 def carpetas(datos: str = DATOS, esperadas=CARPETAS) -> "list[Resultado]":
@@ -465,6 +477,7 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     else:
         respuesta = leer_respuesta(hijo.como(
             cuenta.pw_uid, cuenta.pw_gid, lambda: de_atalaya(carpeta, datos, hoy), TIEMPO_HIJO, MAXIMO_RESPUESTA,
+            lectores(),
         ))
     resultados += lo_del_analizador(respuesta, hoy)
     resultados += nftables(respuesta["prefijos"] if respuesta else {})

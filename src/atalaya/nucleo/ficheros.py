@@ -124,6 +124,8 @@ def escribir_atomico(ruta: str, datos: bytes, modo: int = 0o640) -> None:
 
 
 _CARPETA = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# Para pasar por una carpeta basta con O_PATH: pide permiso de paso, no de lectura (/var/lib/atalaya es 0711).
+_DE_PASO = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _partes(ruta: str) -> list[str]:
@@ -135,13 +137,14 @@ def _partes(ruta: str) -> list[str]:
     return partes
 
 
-def _abrir_camino(partes: list[str], ruta: str) -> int:
-    """Abre las carpetas una a una desde «/», sin seguir enlaces. Devuelve el descriptor de la última."""
-    fd = os.open("/", _CARPETA)
+def _abrir_camino(partes: list[str], ruta: str, ultima: int = _DE_PASO) -> int:
+    """Abre las carpetas una a una desde «/», sin seguir enlaces. Devuelve el descriptor de la última, abierta con
+    las opciones «ultima»; las de antes, solo de paso."""
+    fd = os.open("/", _DE_PASO if partes else ultima)
     try:
-        for parte in partes:
+        for i, parte in enumerate(partes, 1):
             try:
-                siguiente = os.open(parte, _CARPETA, dir_fd=fd)
+                siguiente = os.open(parte, ultima if i == len(partes) else _DE_PASO, dir_fd=fd)
             except OSError as error:
                 if error.errno in (errno.ELOOP, errno.ENOTDIR):
                     raise FicheroInseguro(f"{ruta}: «{parte}» es un enlace simbólico o no es una carpeta") from None
@@ -156,7 +159,7 @@ def _abrir_camino(partes: list[str], ruta: str) -> int:
 
 def abrir_carpeta_sin_enlaces(ruta: str) -> int:
     """Capa 2 de R12 (ADR 0005): descriptor de la carpeta, sin haber seguido ningún enlace por el camino."""
-    return _abrir_camino(_partes(ruta), ruta)
+    return _abrir_camino(_partes(ruta), ruta, _CARPETA)
 
 
 def abrir_sin_enlaces(ruta: str) -> int:

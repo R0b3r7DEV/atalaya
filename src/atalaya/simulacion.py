@@ -20,6 +20,7 @@ import pwd
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from .comprobacion import lectores
 from .nucleo import hijo
 from .nucleo.contratos import Aviso, ContratoRoto, Gravedad
 from .nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces
@@ -349,6 +350,6 @@ def simular(carpeta: str = CONFIG, datos: str = DATOS, horas: int = HORAS,
         return [f"No existe el usuario «{USUARIO}» (lo crea el paquete)."], 2
     respuesta = leer_respuesta(hijo.como(
         cuenta.pw_uid, cuenta.pw_gid, lambda: como_atalaya(carpeta, datos, lote, horas, ahora),
-        TIEMPO_HIJO, MAXIMO_RESPUESTA,
+        TIEMPO_HIJO, MAXIMO_RESPUESTA, lectores(),
     ))
     return informe(leido, respuesta, horas, datos)
