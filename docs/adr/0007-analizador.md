@@ -33,7 +33,8 @@ sin privilegios (R1, R13). Los requisitos R1 a R23 son los del [modelo de amenaz
   misma `clave`) antes de `repetir_tras` (1 h), no se manda otra vez: se cuenta, y el siguiente dice cuántas veces
   se repitió.
 - **URGENTE:** lo mismo, y además un cupo diario **por tipo** (`avisos_por_tipo`, 10). Un atacante que llena el
-  cupo de un tipo con ruido no silencia los demás.
+  cupo de un tipo con ruido no silencia los demás. (Afinado en la [ADR 0017](0017-cupo-de-avisos.md): los críticos
+  no gastan cupo y cada fichero vigilado tiene el suyo.)
 - **PARTE:** no se manda; solo cuenta en el parte diario.
 - El parte diario dice cuántos avisos se repitieron y cuántos frenó el cupo, de qué tipo.
 

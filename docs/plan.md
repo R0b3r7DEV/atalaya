@@ -57,9 +57,9 @@ laboratorio de pruebas.
       minutos y la regla `recursos` avisa si un disco se llena o la CPU no para; probado en el laboratorio.
 - [x] Fuentes: SSH (auth.log y journald), fail2ban y nftables. Usuarios, sudo y puertos van en la foto del sistema;
       CPU y disco, en las medidas.
-- [ ] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
+- [x] Configuración en `/etc/atalaya/atalaya.conf` (formato INI, `configparser`), con valores por defecto sensatos.
 
-- [ ] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el
+- [x] **Rutas que no se escapen (R12), por capas y con su ADR.** Una lista de prohibidas nunca está completa (el
       2026-12-28 se coló `//etc/shadow`), así que se hace imposible la clase entera de ataque:
   1. Lista de **permitidas** (`/var/log` y unidades de journald); fuera de ella, solo con una excepción revisada.
      Las prohibidas quedan como segunda capa.
@@ -91,7 +91,8 @@ laboratorio de pruebas.
       adivinada, claves plantadas, usuario con sudo, cron, ld.so.preload, parar fail2ban, puerta trasera y minero. Cada
       ataque, con su prueba automática (`laboratorio/ataques.sh`) y el aviso que debe salir. Resultados en el
       [informe del H3](informe-h3.md): 12 de 12 vistos la primera vez y 2 huecos conocidos.
-- [ ] H-3: que el cupo no calle avisos que importan (los críticos no gastan cupo; cron, crítico; ficheros de cuentas).
+- [x] H-3: que el cupo no calle avisos que importan ([ADR 0017](adr/0017-cupo-de-avisos.md)): los críticos no gastan
+      cupo, cron es crítico y cada fichero vigilado tiene su propio cupo.
 - [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).
 - [ ] H-1: una fuente para los registros del servidor web (nginx y Apache), con su ADR.
 - [ ] H-5: el título del aviso de CPU dice «lleva 15 minutos» y es la media de 15 minutos.

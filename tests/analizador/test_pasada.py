@@ -1,10 +1,12 @@
+import copy
 import json
 import os
 import re
 from datetime import timedelta
 
-from atalaya.analizador import lotes, pasada
-from atalaya.nucleo.contratos import contiene_ip
+from atalaya.analizador import estado as estados
+from atalaya.analizador import freno, lotes, pasada
+from atalaya.nucleo.contratos import Aviso, Gravedad, contiene_ip
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces
 from atalaya.recolector import lote
 from tests.ayuda import AHORA, ConCarpeta, contexto
@@ -221,6 +223,54 @@ class Freno(ConAnalizador):
         self.assertEqual(tipos.count("sistema.usuario"), 15)  # CRITICO: sin cupo
         self.assertEqual(resumen.frenados, 5)
         self.assertEqual(self.estado()["dias"]["2026-12-28"]["frenados"], {"sistema.puerto": 5})
+
+    def test_lo_critico_no_gasta_el_cupo_de_los_urgentes(self):
+        # H-3 (informe del H3): un /etc/ld.so.preload que aparece y desaparece 12 veces no calla el cron ni el passwd.
+        self.configurar("[atalaya]\navisos_por_tipo = 2\nrepetir_tras = 10m\n")
+        base = FOTO + f"huella /etc/passwd {H1} 0 0644\nhuella /etc/ld.so.preload ausente\n"
+        self.lote(foto=base)
+        self.analizar()
+        for i in range(1, 13):
+            ahora = AHORA + timedelta(minutes=11 * i)
+            preload = f"huella /etc/ld.so.preload {H1} 0 0644\n" if i % 2 else "huella /etc/ld.so.preload ausente\n"
+            self.lote(foto=FOTO + f"huella /etc/passwd {H1} 0 0644\n" + preload, momento=ahora)
+            self.analizar(ahora)
+        ahora = AHORA + timedelta(minutes=11 * 13)
+        self.lote(foto=FOTO + f"huella /etc/passwd {H2} 0 0644\nhuella /etc/ld.so.preload ausente\n", momento=ahora)
+        self.analizar(ahora)
+        titulos = [m["titulo"] for m in self.mensajes()]
+        self.assertEqual(sum("ld.so.preload" in t for t in titulos), 12)
+        self.assertIn("Ha cambiado /etc/passwd", titulos)
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["frenados"], {})
+
+    def test_cada_fichero_tiene_su_cupo(self):
+        # Crear un usuario cambia cuatro ficheros de cuentas a la vez: no gastan el cupo de los demás ficheros.
+        self.configurar("[atalaya]\navisos_por_tipo = 2\nrepetir_tras = 10m\n")
+        cuentas = ("/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow")
+        self.lote(foto=FOTO + "".join(f"huella {r} {H1} 0 0644\n" for r in cuentas))
+        self.analizar()
+        for i, huella in enumerate((H2, H1, H2), start=1):
+            ahora = AHORA + timedelta(minutes=11 * i)
+            self.lote(foto=FOTO + "".join(f"huella {r} {huella} 0 0644\n" for r in cuentas), momento=ahora)
+            self.analizar(ahora)
+        titulos = [m["titulo"] for m in self.mensajes()]
+        for ruta in cuentas:
+            with self.subTest(ruta=ruta):
+                self.assertEqual(titulos.count(f"Ha cambiado {ruta}"), 2)  # el tercero lo frena su propio cupo
+        dia = self.estado()["dias"]["2026-12-28"]
+        self.assertEqual(dia["frenados"], {"sistema.fichero": 4})
+        self.assertEqual(dia["urgentes"], {f"sistema.fichero:{r}": 2 for r in cuentas})
+
+    def test_los_grupos_no_crecen_sin_limite(self):
+        estado = copy.deepcopy(estados.VACIO)
+        control = freno.Freno(estado, 1, 3600, AHORA)
+        for i in range(estados.MAXIMO_GRUPOS + 5):
+            aviso = Aviso("sistema.fichero", Gravedad.URGENTE, "t", "c", f"c{i}", f"sistema.fichero:/f{i}")
+            if control.decidir(aviso):
+                control.mandado(aviso)
+        urgentes = estados.dia(estado, AHORA.date().isoformat())["urgentes"]
+        self.assertEqual(len(urgentes), estados.MAXIMO_GRUPOS + 1)  # los que sobran, en el de su tipo
+        self.assertEqual(urgentes["sistema.fichero"], 1)
 
     def test_el_mismo_aviso_no_se_repite_en_una_hora_y_luego_lo_cuenta(self):
         self.configurar("[atalaya]\navisos_por_tipo = 100\n")

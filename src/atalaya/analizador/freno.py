@@ -1,7 +1,9 @@
-"""El freno de los avisos (R7, ADR 0007): sin repetir el mismo aviso y con cupo diario por tipo.
+"""El freno de los avisos (R7, ADR 0007 y 0017): sin repetir el mismo aviso y con cupo diario por grupo.
 
-- CRITICO: sin cupo. El mismo aviso (misma clave) no se repite antes de «repetir»; se cuenta y el siguiente lo dice.
-- URGENTE: igual, y además como mucho «cupo» al día de cada tipo.
+- CRITICO: sin cupo, y no gasta el de nadie. El mismo aviso (misma clave) no se repite antes de «repetir»; se cuenta
+  y el siguiente lo dice.
+- URGENTE: igual, y además como mucho «cupo» al día de cada grupo (el tipo, o lo que diga el aviso: cada fichero, en
+  los cambios de ficheros). Solo los URGENTE mandados gastan el cupo.
 - PARTE: no se manda; solo cuenta en el parte diario.
 """
 
@@ -30,7 +32,7 @@ class Freno:
             estados.sumar(self.estado["repetidos"], aviso.clave)
             self.hoy["repetidos"] += 1
             return None
-        if aviso.gravedad is Gravedad.URGENTE and self.hoy["enviados"].get(aviso.tipo, 0) >= self.cupo:
+        if aviso.gravedad is Gravedad.URGENTE and self.hoy["urgentes"].get(self._grupo(aviso), 0) >= self.cupo:
             estados.sumar(self.hoy["frenados"], aviso.tipo)
             return None
         repetidos = self.estado["repetidos"].pop(aviso.clave, 0)
@@ -43,10 +45,18 @@ class Freno:
     def mandado(self, aviso: Aviso) -> None:
         self.estado["recientes"][aviso.clave] = self.t
         estados.sumar(self.hoy["enviados"], aviso.tipo)
+        if aviso.gravedad is Gravedad.URGENTE:
+            estados.sumar(self.hoy["urgentes"], self._grupo(aviso))
         if len(self.hoy["avisos"]) < estados.MAXIMO_AVISOS:
             self.hoy["avisos"].append(
                 {"hora": self.ahora.strftime("%H:%M"), "gravedad": aviso.gravedad.value, "titulo": aviso.titulo}
             )
+
+    def _grupo(self, aviso: Aviso) -> str:
+        """El grupo del aviso; si ya hay demasiados grupos hoy (R6), el de su tipo, que no crece."""
+        if aviso.grupo in self.hoy["urgentes"] or len(self.hoy["urgentes"]) < estados.MAXIMO_GRUPOS:
+            return aviso.grupo
+        return aviso.tipo
 
     def sin_sitio(self) -> None:
         self.hoy["sin_enviar"] += 1

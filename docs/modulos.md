@@ -87,6 +87,10 @@ puede leer lo que lee Atalaya. Instala solo módulos que hayas leído.
 `Evento` y `Aviso` se validan al crearse: tipo de evento de la lista cerrada, fecha con zona horaria, texto limpio de
 caracteres de control. Un módulo que intenta saltarse el contrato falla en ese momento, no en producción.
 
+Los avisos URGENTE tienen un cupo diario por tipo (R7). Si un tipo junta cosas que no tienen que callarse entre ellas,
+el `Aviso` puede llevar un `grupo`: el tipo y algo más, como `sistema.fichero:/etc/passwd`
+([ADR 0017](adr/0017-cupo-de-avisos.md)). Un grupo que no empieza por el tipo del aviso no pasa el contrato.
+
 ## Para que entre en Atalaya
 
 Si el módulo sirve para más servidores, mejor aquí que en `/etc`: va en `src/atalaya/<tipo>/`, con sus pruebas en

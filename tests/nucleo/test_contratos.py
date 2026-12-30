@@ -60,6 +60,14 @@ class AvisoValida(unittest.TestCase):
         with self.assertRaises(ContratoRoto):
             Aviso("SSH", Gravedad.URGENTE, "t", "c", "c")
 
+    def test_grupo_de_cupo(self):
+        self.assertEqual(Aviso("sistema.puerto", Gravedad.URGENTE, "t", "c", "c").grupo, "sistema.puerto")
+        aviso = Aviso("sistema.fichero", Gravedad.URGENTE, "t", "c", "c", "sistema.fichero:/etc/passwd")
+        self.assertEqual(aviso.grupo, "sistema.fichero:/etc/passwd")
+        for grupo in ("sistema.puerto", "sistema.ficheros", "sistema.fichero\x00:x"):
+            with self.subTest(grupo=grupo), self.assertRaises(ContratoRoto):
+                Aviso("sistema.fichero", Gravedad.URGENTE, "t", "c", "c", grupo)  # no gasta el cupo de otro tipo
+
 
 if __name__ == "__main__":
     unittest.main()
