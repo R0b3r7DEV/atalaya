@@ -126,7 +126,8 @@ def _anclas(todos: "list[Evento]") -> "list[tuple[datetime, Evento]]":
     return sorted(anclas, key=lambda a: a[0])
 
 
-def _cadena(ancla: Evento, hora: datetime, pasos: "list[Evento]", minimo: int, contexto: Contexto) -> Aviso:
+def _cadena(ancla: Evento, hora: datetime, pasos: "list[Evento]", minimo: int, contexto: Contexto,
+            tambien: "list[str]") -> Aviso:
     usuario, n = _dato(ancla, "usuario"), len(pasos)
     minutos = max(1, -(-int((pasos[-1].momento - hora).total_seconds()) // 60))
     if ancla.tipo == "ssh.entrada":
@@ -139,6 +140,8 @@ def _cadena(ancla: Evento, hora: datetime, pasos: "list[Evento]", minimo: int, c
     cuerpo += [f"- {p.momento.strftime('%H:%M')} {describir(p)}" for p in pasos[:MAXIMO_LINEAS]]
     if n > MAXIMO_LINEAS:
         cuerpo.append(f"Y {n - MAXIMO_LINEAS} más.")
+    if tambien:
+        cuerpo.append(f"{', '.join(tambien)}, de confianza, también había entrado: los pasos pueden ser suyos.")
     cuerpo.append("Este ritmo es el de un programa o un ataque automatizado, no el de una persona.")
     cuerpo.append("Qué hacer ya: corta la sesión (loginctl terminate-session), bloquea la cuenta y revisa los pasos de "
                   "arriba.")
@@ -154,19 +157,24 @@ def _cadena(ancla: Evento, hora: datetime, pasos: "list[Evento]", minimo: int, c
 def _cadenas(anclas, pasos, de_esta_pasada, ventana, opciones, contexto) -> Iterator[Aviso]:
     """Una cadena por cada entrada con bastantes pasos de ese usuario en su ventana.
 
-    Los pasos son del último que entró: si es de confianza (Ansible), no cuentan, ni se le cargan al administrador que
-    estaba dentro. Una entrada que cae en la ventana de una cadena ya dada es de esa misma cadena. Y solo se da si algo
+    Los pasos son del último que entró, sin contar las cuentas de confianza (Ansible) si había alguien más: callarlos
+    dejaría que un atacante se escondiera detrás de ellas. El aviso dice entonces que pueden ser suyos. Una entrada que cae en la ventana de una cadena ya dada es de esa misma cadena. Y solo se da si algo
     de ella es de esta pasada: al caducar la primera entrada, las siguientes no la repiten.
     """
+    confianza = opciones["usuarios_de_confianza"]
     suyos: "dict[str, list[Evento]]" = {}
+    dudosos: "dict[int, str]" = {}  # el paso -> la cuenta de confianza que había entrado después
     for paso in pasos:
-        cerca = [a for hora, a in anclas if hora <= paso.momento <= hora + ventana]
-        if cerca:
-            suyos.setdefault(_dato(cerca[-1], "usuario"), []).append(paso)
+        cerca = [_dato(a, "usuario") for hora, a in anclas if hora <= paso.momento <= hora + ventana]
+        otros = [u for u in cerca if u not in confianza]
+        if otros:
+            suyos.setdefault(otros[-1], []).append(paso)
+            if cerca[-1] in confianza:
+                dudosos[id(paso)] = cerca[-1]
     hasta: "dict[str, datetime]" = {}
     for hora, ancla in anclas:
         usuario = _dato(ancla, "usuario")
-        if usuario in opciones["usuarios_de_confianza"] or (usuario in hasta and hora <= hasta[usuario]):
+        if usuario in confianza or (usuario in hasta and hora <= hasta[usuario]):
             continue
         dentro: "dict[str, Evento]" = {}
         for paso in suyos.get(usuario, []):
@@ -175,7 +183,8 @@ def _cadenas(anclas, pasos, de_esta_pasada, ventana, opciones, contexto) -> Iter
         if len(dentro) >= opciones["pasos"]:
             hasta[usuario] = hora + ventana
             if any(id(e) in de_esta_pasada for e in (ancla, *dentro.values())):
-                yield _cadena(ancla, hora, list(dentro.values()), opciones["pasos"], contexto)
+                tambien = sorted({dudosos[id(p)] for p in dentro.values() if id(p) in dudosos})
+                yield _cadena(ancla, hora, list(dentro.values()), opciones["pasos"], contexto, tambien)
 
 
 def _ignorado(evento: Evento, patrones) -> bool:

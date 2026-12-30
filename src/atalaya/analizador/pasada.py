@@ -281,11 +281,14 @@ def _interpretar(entrada, fuente, datos, cargados, contexto, raras, resumen) -> 
 
 def _foto(lote, estado, hoy, resumen) -> list[Evento]:
     try:
-        nueva = fotos.interpretar(lote.foto)
+        texto, ciegas = fotos.completar(estado["foto"] or "", lote.foto.decode("utf-8", "replace"))
+        nueva = fotos.interpretar(texto.encode("utf-8"))
     except ValueError as error:
         resumen.problemas.append(f"foto del lote {lote.nombre}: {error}")
         return []
     hoy["fotos"] += 1
+    if ciegas:
+        resumen.problemas.append("sin el índice de dpkg no se ha mirado: " + ", ".join(ciegas))
     eventos = []
     if estado["foto"] is not None:
         try:
@@ -301,7 +304,7 @@ def _foto(lote, estado, hoy, resumen) -> list[Evento]:
             resumen.problemas.append(f"no se ha podido comparar la foto del sistema: {error}")
     if nueva.raras:
         resumen.problemas.append(f"la foto del sistema tiene {nueva.raras} líneas que no se entienden")
-    estado["foto"] = lote.foto.decode("utf-8", "replace")
+    estado["foto"] = texto
     estado["ultima_foto"] = int(lote.momento.timestamp())
     return eventos
 

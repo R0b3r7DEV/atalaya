@@ -119,7 +119,8 @@ grave (`/etc/sudoers`, `/etc/sudoers.d`, `/etc/cron.d`, `/etc/crontab` y `/etc/l
 aunque lleve la marca.
 
 **Sin el índice de dpkg**, `/usr/lib/systemd/system` no se mira en esa pasada (`sin-indice`): si no, sus cientos de
-unidades saldrían como nuevas. El problema sale en el parte.
+unidades saldrían como nuevas. El problema sale en el parte, y el analizador guarda lo último que vio de esa carpeta: lo
+que alguien añada mientras falta el índice avisa cuando vuelve.
 
 **La foto espera a dpkg.** Mientras dpkg instala, los ficheros están a medio cambiar y el índice aún no tiene sus
 huellas nuevas: cada uno daría un aviso falso. Si hay un proceso llamado `dpkg` (`/proc/<pid>/comm`) con el uid
@@ -205,7 +206,7 @@ probable es que alguien haya entrado por la web o por un servicio.
 | `pasos` | 2 | Cuántos pasos tras entrar hacen una cadena, de 2 a 10 |
 | `fantasma` | sí | «no» en servidores que se cambian sin sesión (Plesk, Puppet…) |
 | `fantasma_ignorar` | vacío | Rutas (con `*`) cuyos cambios sin sesión no avisan |
-| `usuarios_de_confianza` | vacío | Cuentas que hacen cadenas a propósito (Ansible): sus pasos no son de nadie más y siguen avisando sueltos |
+| `usuarios_de_confianza` | vacío | Cuentas que hacen cadenas a propósito (Ansible); sus pasos siguen avisando sueltos |
 
 Los avisos sueltos **siguen como hoy**. La cadena va además de ellos, no en su lugar: si esta regla fallara, o el
 atacante fuera lento, no se pierde nada.
@@ -281,6 +282,7 @@ Después se quitó todo lo de prueba (usuarios, paquete, ficheros, unidades y la
 - Un atacante que ya es root puede cambiar el registro de dpkg y esperar a que apt trabaje: un cambio suyo en
   `pam.d` iría entonces solo al parte. En sudoers y cron, no. Contra root no hay defensa completa dentro del servidor.
 - Un usuario sin shell o un puerto nuevos, justo después de apt, no suman a la cadena. Sus avisos sueltos salen igual.
-- Mientras una cuenta de confianza trabaja, los pasos de otro que entró antes no hacen cadena. Siguen los sueltos.
+- Si Ansible trabaja con el administrador conectado, la cadena sale a nombre del administrador y dice que los pasos
+  pueden ser de Ansible. Callarla dejaría que un atacante se escondiera detrás de la cuenta de confianza.
 - Los enlaces de `/etc/rc?.d` no se miran: apuntan a `/etc/init.d`, que sí.
 - Quien use Plesk, Puppet o Ansible sin sesión tendrá que apagar el fantasma o decirle qué ignorar.

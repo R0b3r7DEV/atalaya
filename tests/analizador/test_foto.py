@@ -286,6 +286,21 @@ class LoQueNoSePuedeComparar(unittest.TestCase):
         self.assertEqual(foto.interpretar(sin.encode()).raras, 0)
         self.assertEqual((cambios(antes, sin), cambios(sin, antes)), ([], []))
 
+    def test_sin_indice_se_queda_lo_ultimo_que_se_vio(self):
+        lib = "/usr/lib/systemd/system"
+        suyo = f"carpeta {lib} 0 0755\nenlace {lib}/sshd.service ssh.service\n"
+        antes = foto_2(systemd=suyo, entrar=f"huella ~ana/.bashrc {H1} 1000 0644\n")
+        sin = foto_2(systemd=f"carpeta {lib} sin-indice\n", entrar=f"huella ~ana/.bashrc {H2} 1000 0644\n")
+        completa, ciegas = foto.completar(antes, sin)
+        self.assertEqual((completa, ciegas), (sin.replace(f"carpeta {lib} sin-indice\n", suyo), [lib]))
+        # Lo que se añade en el hueco sale cuando vuelve el índice: no entra callado como línea base.
+        vuelve = foto_2(systemd=suyo + f"huella {lib}/mala.service {H1} 0 0644\n",
+                        entrar=f"huella ~ana/.bashrc {H2} 1000 0644\n")
+        self.assertEqual(cambios(completa, vuelve),
+                         [("sistema.fichero", {"ruta": f"{lib}/mala.service", "cambio": "aparecido"})])
+        # Sin nada anterior no hay qué guardar.
+        self.assertEqual(foto.completar(sin, sin), (sin, [lib]))
+
     def test_una_carpeta_que_se_empieza_a_mirar_es_linea_base(self):
         antes = foto_2()
         nueva = foto_2(puertas=f"carpeta /etc/modprobe.d 0 0755\nhuella /etc/modprobe.d/a.conf {H1} 0 0644\n")

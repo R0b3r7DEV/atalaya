@@ -84,6 +84,23 @@ def interpretar(datos: bytes) -> Foto:
     return foto
 
 
+def completar(antes: str, ahora: str) -> "tuple[str, list[str]]":
+    """La foto «ahora» con lo último que se vio de cada carpeta que no se ha podido mirar («sin-indice»), y esas
+    carpetas. Sin esto, al volver el índice todo sería línea base, y con ello lo añadido mientras faltaba."""
+    ciegas = [linea.split(" ")[1] for linea in ahora.split("\n")
+              if linea.startswith("carpeta ") and linea.endswith(" sin-indice") and linea.count(" ") == 2]
+    lineas = []
+    for linea in ahora.split("\n"):
+        partes = linea.split(" ")
+        if partes[0] == "carpeta" and partes[-1] == "sin-indice" and len(partes) == 3:
+            de_antes = [x for x in antes.split("\n") if x.split(" ")[0] in ("carpeta", "huella", "enlace")
+                        and _de_carpeta((x.split(" ") + [""])[1], {partes[1]})]
+            lineas.extend(de_antes or [linea])
+        else:
+            lineas.append(linea)
+    return "\n".join(lineas), ciegas
+
+
 def _anotar(foto: Foto, que: str, g: tuple, sitio: str) -> None:
     if que == "huella":
         foto.ficheros[g[0]] = g[1] or g[3]

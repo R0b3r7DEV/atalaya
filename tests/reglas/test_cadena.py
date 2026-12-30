@@ -294,8 +294,14 @@ class DeLaRevision(unittest.TestCase):
 
     def test_ansible_con_el_administrador_dentro(self):
         eventos = [entrada(0, "admin"), entrada(5, "ansible"), paso(6, 1), paso(6, 2), paso(6, 3)]
-        self.assertEqual(evaluar(eventos, opciones={"usuarios_de_confianza": ("ansible",)}), [])
-        self.assertEqual(len(evaluar(eventos)), 1)
+        # Los pasos pueden ser de cualquiera de los dos: callar dejaría que un atacante se escondiera detrás de Ansible.
+        (aviso,) = evaluar(eventos, opciones={"usuarios_de_confianza": ("ansible",)})
+        self.assertIn("entrada de admin y 3 pasos", aviso.titulo)
+        self.assertIn("ansible, de confianza, también había entrado: los pasos pueden ser suyos.", aviso.cuerpo)
+        # Con Ansible dentro antes que él, el último en entrar es él: sin esa duda.
+        (otro,) = evaluar([entrada(0, "ansible"), entrada(5, "admin"), paso(6, 1), paso(6, 2)],
+                          opciones={"usuarios_de_confianza": ("ansible",)})
+        self.assertNotIn("de confianza", otro.cuerpo)
 
     def test_mil_unidades_de_un_usuario_son_un_paso_y_un_fantasma(self):
         muchas = [fichero(1, f"~ana/.config/systemd/user/u{i}.service", "aparecido") for i in range(1000)]

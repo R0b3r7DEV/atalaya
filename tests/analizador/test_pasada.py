@@ -790,6 +790,9 @@ class Sesiones(ConAnalizador):
         self.assertEqual(self.estado()["sesiones"], {})
 
 
+FOTO_SIN_INDICE = "foto 2\nmira base\nmira systemd\n{systemd}"
+
+
 class ReglaQueFalla(ConAnalizador):
     """Un evento con el que una regla falla solo se pierde a sí mismo, como las líneas de una fuente."""
 
@@ -816,6 +819,19 @@ class ReglaQueFalla(ConAnalizador):
         self.assertIn("otro", [m["titulo"] for m in self.mensajes()])
         self.assertIn("la regla prueba ha fallado con 1 evento (RuntimeError); los demás se han mirado",
                       resumen.problemas)
+
+
+class SinIndice(ConAnalizador):
+    def test_una_unidad_puesta_mientras_falta_el_indice_avisa_al_volver(self):
+        lib = "/usr/lib/systemd/system"
+        self.lote(foto=FOTO_SIN_INDICE.format(systemd=f"carpeta {lib} 0 0755\n"))
+        self.analizar()
+        self.lote(foto=FOTO_SIN_INDICE.format(systemd=f"carpeta {lib} sin-indice\n"))
+        self.assertIn(f"sin el índice de dpkg no se ha mirado: {lib}", self.analizar().problemas)
+        self.lote(foto=FOTO_SIN_INDICE.format(systemd=f"carpeta {lib} 0 0755\nhuella {lib}/mala.service "
+                                              + "a" * 64 + " 0 0644\n"))
+        self.analizar()
+        self.assertIn(f"Ha aparecido {lib}/mala.service", [m["titulo"] for m in self.mensajes()])
 
 
 class DatosImposibles(unittest.TestCase):
