@@ -1,6 +1,6 @@
 # 0021. Los avisos salen por correo
 
-Fecha: 2026-12-30 · Estado: propuesta
+Fecha: 2026-12-30 · Estado: aceptada
 
 Hoy los avisos se quedan en `/var/lib/atalaya/salida`, dentro del servidor. Si una cadena de ataque salta a las tres
 de la mañana, nadie se entera hasta que entra a mirar. Y un atacante que llega a root puede borrarlos antes.
