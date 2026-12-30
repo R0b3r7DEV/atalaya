@@ -1,4 +1,4 @@
-"""«sudo atalaya probar-correo»: deja un mensaje de prueba, lanza el envío y dice si ha salido (ADR 0021).
+"""«sudo atalaya probar-correo» y «probar-latido»: lanzan la unidad de verdad y dicen si ha funcionado (ADR 0021, 0022).
 
 Hace el camino de verdad, con la unidad, su usuario y su clave: si la prueba llega, los avisos también llegan. Root
 no lee la clave ni habla con la red. El mensaje se crea en recogida/, que es de root, y se mueve a salida/ con dir_fd:
@@ -16,12 +16,13 @@ from atalaya.analizador import salida
 from atalaya.nucleo import mensajes
 from atalaya.nucleo.contratos import Aviso, Gravedad
 
-from . import buzon, consulta, pasada
+from . import buzon, consulta, guardia, pasada
 
 INTENTOS = 3
 PAUSA = 4           # segundos entre intentos: systemd deja arrancar una unidad 5 veces cada 10 segundos
 TIEMPO = 330        # la unidad tiene 5 minutos
 SYSTEMCTL = "/usr/bin/systemctl"
+LATIDO = "atalaya-latido"
 SECCION = """Falta la sección [salida.correo]. En /etc/atalaya/conf.d/correo.conf, por ejemplo:
   [salida.correo]
   servidor = smtp.ejemplo.org:465
@@ -30,13 +31,18 @@ SECCION = """Falta la sección [salida.correo]. En /etc/atalaya/conf.d/correo.co
   para = tu@ejemplo.org"""
 
 
-def _lanzar() -> None:
-    """Espera a que la unidad acabe. Si va mal no se mira aquí: lo dice lo que el envío deja apuntado."""
+def _lanzar(orden: str = "start", unidad: str = consulta.UNIDAD) -> None:
+    """Espera a que systemd acabe. Si va mal no se mira aquí: lo dice lo que la unidad deja apuntado, o comprobar."""
     try:
-        subprocess.run([SYSTEMCTL, "start", consulta.UNIDAD], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        subprocess.run([SYSTEMCTL, orden, unidad], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=TIEMPO, check=False, env={"PATH": "/usr/bin:/bin"})
     except (OSError, subprocess.TimeoutExpired):
         pass
+
+
+def _renovar() -> None:
+    """La guardia vuelve a arrancar con la clave de ahora: la que tenía cargada puede ser la vieja (ADR 0022)."""
+    _lanzar("restart", guardia.UNIDAD)
 
 
 def _dejar(datos: str, servidor: str, ahora: datetime, dueno: int, dueno_mensajes: int) -> "tuple[int, str]":
@@ -60,7 +66,7 @@ def _dejar(datos: str, servidor: str, ahora: datetime, dueno: int, dueno_mensaje
 
 def probar(datos: str, *, preguntar: "Callable[[], consulta.Respuesta | None]", lanzar: "Callable[[], None]" = _lanzar,
            clave: str = consulta.CLAVE, dueno: int = 0, dueno_mensajes: "int | None" = None,
-           ahora: "datetime | None" = None, pausa: float = PAUSA) -> "tuple[list[str], int]":
+           ahora: "datetime | None" = None, pausa: float = PAUSA, renovar: "Callable[[], None]" = _renovar) -> "tuple[list[str], int]":
     """Lo que se enseña y el código: 0 ha salido, 1 no ha salido (o no a todos) y 2 si falta algo antes de probar."""
     respuesta = preguntar()
     if respuesta is None:
@@ -96,6 +102,31 @@ def probar(datos: str, *, preguntar: "Callable[[], consulta.Respuesta | None]", 
     error = despues.estado["error"]
     if nombre not in despues.estado["pruebas"]:
         return ["No ha salido: " + (error or f"mira journalctl -u {consulta.UNIDAD}")], 1
+    renovar()
     lineas = ["Ha salido el correo de prueba" + (" para " + ", ".join(respuesta.para) if respuesta.para else "") + ".",
               "Si no lo ves en unos minutos, busca en el correo no deseado y márcalo como bueno."]
     return (lineas + ["Pero " + error], 1) if error else (lineas, 0)
+
+
+def probar_latido(*, preguntar: "Callable[[], consulta.Respuesta | None]",
+                  lanzar: "Callable[[], None]" = lambda: _lanzar("start", f"{LATIDO}.service"),
+                  arrancar: "Callable[[], None]" = lambda: _lanzar("start", f"{LATIDO}.timer"),
+                  direccion: str = consulta.DIRECCION, dueno: int = 0,
+                  ahora: "int | None" = None) -> "tuple[list[str], int]":
+    """Lo mismo que «probar», con el latido. Si ha ido bien, lo deja en marcha."""
+    problema = consulta.problema_de_clave(direccion, dueno, "la dirección del latido")
+    if problema:
+        return [problema, "La da el servicio que vigila desde fuera: cómo crearla, en docs/latido.md."], 2
+    empezado = int(time.time()) if ahora is None else ahora
+    lanzar()
+    respuesta = preguntar()
+    if respuesta is None:
+        return ["No se ha podido leer si ha latido: lanza atalaya comprobar."], 1
+    estado = respuesta.latido
+    if estado["intento"] < empezado:
+        return [f"El latido no ha llegado a lanzarse. Mira por qué: journalctl -u {LATIDO}.service"], 1
+    if estado["motivo"]:
+        return ["No ha latido: " + estado["motivo"]], 1
+    arrancar()
+    return ["Ha latido. El servicio contesta: " + (estado["respuesta"] or "(nada)"),
+            "Desde ahora, una vez por minuto. Mira en la página del servicio que ha llegado."], 0

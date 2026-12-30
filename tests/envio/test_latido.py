@@ -120,7 +120,7 @@ class Latir(ConEnvio):
         self.assertEqual(self.latir(), (True, "OK"))
         self.assertEqual(self.visitas, [SECRETO])
         self.assertEqual(self.apuntado(), {"ultimo": int(AHORA.timestamp()), "motivo": "", "respuesta": "OK",
-                                           "fallidas": []})
+                                           "fallidas": [], "intento": int(AHORA.timestamp())})
         self.assertEqual(os.stat(os.path.join(self.datos, "envio", "latido.json")).st_mode & 0o777, 0o600)
 
     def test_con_problemas_ni_se_conecta(self):
@@ -173,7 +173,7 @@ class Latir(ConEnvio):
 
     def test_estado_roto(self):
         for texto in ("", "[]", '{"ultimo": "x"}', "[" * 5000,
-                      json.dumps({**latido.VACIO, "fallidas": ["../x"]}), json.dumps({**latido.VACIO, "ultimo": -1})):
+                      json.dumps({**latido.VACIO, "fallidas": ["../x"]}), json.dumps({**latido.VACIO, "ultimo": -1}), json.dumps({**latido.VACIO, "intento": 2**40})):
             self.escribir("datos/envio/latido.json", texto, 0o600)
             self.assertEqual(latido.leer(os.path.join(self.datos, "envio")), latido.VACIO)
 

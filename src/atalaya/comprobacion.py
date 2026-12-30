@@ -25,7 +25,7 @@ from datetime import date, datetime, timedelta
 from .nucleo import hijo
 from .nucleo.config import ErrorConfiguracion
 from .nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, abrir_sin_enlaces
-from .nucleo.systemd import SYSTEMCTL
+from .nucleo.systemd import SYSTEMCTL, propiedades
 from .nucleo.systemd import ejecutar as _ejecutar
 from .nucleo.texto import limpiar
 
@@ -44,6 +44,7 @@ DIAS = 7               # lo que mira del estado del analizador
 LOTE_VIEJO = 15 * 60   # un lote sin analizar más viejo que esto: el analizador no pasa
 PAISES_VIEJA = 62      # días: la base se baja cada mes
 PARTE_VIEJO = 2        # días sin parte diario
+LATIDO_VIEJO = 5 * 60  # segundos sin latir
 DIAS_PARA_AVISAR = 2   # días con pasadas del analizador antes de avisar de una entrada sin datos o sin eventos
 NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 PREFIJO = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
@@ -297,6 +298,54 @@ def correo(respuesta, problema_clave: str, ejecutar=_ejecutar) -> "list[Resultad
     return resultados
 
 
+def latido(respuesta, existe: bool, problema: str, ahora: "float | None" = None) -> "list[Resultado]":
+    """Si alguien de fuera se enteraría de que Atalaya se ha parado (ADR 0022)."""
+    if not existe:
+        return [Resultado(AVISO, "Nadie de fuera se entera si Atalaya se para: ponle un latido (docs/latido.md).")]
+    if problema:
+        return [Resultado(MAL, problema)]
+    if respuesta is None:
+        return []  # ya lo dice lo del correo
+    ahora = time.time() if ahora is None else ahora
+    estado = respuesta.latido
+    cuando = datetime.fromtimestamp(estado["ultimo"]).strftime("%Y-%m-%d %H:%M")
+    if abs(ahora - estado["ultimo"]) < LATIDO_VIEJO:
+        return [Resultado(BIEN, f"El latido llega al servicio de fuera: el último, el {cuando}.")]
+    desde = f"no late desde el {cuando}" if estado["ultimo"] else "todavía no ha latido"
+    return [Resultado(MAL, f"Atalaya {desde}: {estado['motivo'] or 'no se sabe por qué'}. Pruébalo con: "
+                           "sudo atalaya probar-latido")]
+
+
+def guardia(respuesta, clave_de: float, ahora: "float | None" = None, reloj: "int | None" = None,
+            ejecutar=_ejecutar) -> "list[Resultado]":
+    """Si saldría un correo al parar Atalaya (ADR 0022). «clave_de»: cuándo se cambió la clave; 0, si no hay."""
+    from .envio.guardia import UNIDAD
+
+    if respuesta is None or respuesta.errores or not respuesta.salida or not clave_de:
+        return []  # sin correo no hay guardia, y eso ya se ha dicho
+    todas = propiedades([UNIDAD], ["ActiveState", "ActiveEnterTimestampMonotonic"], ejecutar)
+    if todas is None:
+        return []  # sin systemd: ya lo dice lo de las unidades
+    estado = todas.get(UNIDAD, {})
+    if estado.get("ActiveState") != "active":
+        return [Resultado(MAL, "Si alguien para Atalaya no saldrá ningún correo: la guardia está parada. "
+                               "Arráncala con: sudo systemctl start atalaya-guardia")]
+    ahora = time.time() if ahora is None else ahora
+    reloj = time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000 if reloj is None else reloj
+    desde = estado.get("ActiveEnterTimestampMonotonic", "0")
+    if clave_de > ahora - (reloj - int(desde if desde.isdecimal() else 0)) / 1_000_000:
+        return [Resultado(AVISO, "La clave del correo ha cambiado y la guardia tiene la de antes. Para que coja la "
+                                 "nueva: sudo atalaya probar-correo")]
+    return [Resultado(BIEN, "Si alguien para Atalaya o se apaga el servidor, sale un correo.")]
+
+
+def _cuando_cambio(ruta: str) -> float:
+    try:
+        return os.lstat(ruta).st_mtime
+    except OSError:
+        return 0
+
+
 def lotes(datos: str = DATOS, ahora: "float | None" = None) -> "list[Resultado]":
     """Cuántos lotes esperan al analizador y desde cuándo. Solo mira nombres y fechas: no abre ninguno."""
     from .recolector.lote import MAXIMO_PENDIENTES
@@ -511,7 +560,10 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     resultados += lo_del_analizador(respuesta, hoy)
     resultados += nftables(respuesta["prefijos"] if respuesta else {})
     resultados += unidades() + lotes(datos)
-    resultados += correo(consulta.preguntar(carpeta, datos, lectores()), consulta.problema_de_clave())
+    envio = consulta.preguntar(carpeta, datos, lectores())
+    resultados += correo(envio, consulta.problema_de_clave()) + guardia(envio, _cuando_cambio(consulta.CLAVE))
+    resultados += latido(envio, os.path.lexists(consulta.DIRECCION),
+                         consulta.problema_de_clave(consulta.DIRECCION, que="la dirección del latido"))
     return resultados
 
 

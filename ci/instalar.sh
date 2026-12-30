@@ -178,6 +178,26 @@ for orden in "latir" "despedir --credencial /no/existe"; do
   fi
 done
 
+codigo=0
+atalaya probar-latido >/tmp/probar || codigo=$?
+if [ "$codigo" -ne 2 ] || ! grep -q "Falta la dirección del latido" /tmp/probar; then
+  cat /tmp/probar
+  falla "probar-latido sin dirección (código $codigo)"
+fi
+grep -q "Nadie de fuera se entera" /tmp/comprobar || falla "comprobar no dice que falta el latido"
+printf 'https://latidos.ejemplo.org/direccion-de-mentira\n' >/etc/atalaya/credenciales/latido
+chmod 0400 /etc/atalaya/credenciales/latido
+codigo=0
+atalaya probar-latido >/tmp/probar || codigo=$?
+atalaya comprobar >/tmp/comprobar || true
+if [ "$codigo" -ne 1 ] || ! grep -q "journalctl -u atalaya-latido" /tmp/probar; then
+  cat /tmp/probar
+  falla "probar-latido sin systemd (código $codigo)"
+fi
+if grep -q "direccion-de-mentira" /tmp/probar /tmp/comprobar; then
+  falla "la dirección del latido sale por pantalla"
+fi
+
 echo "== Reinstalar"
 apt-get install -qq -y --reinstall "$deb" >/dev/null
 [ -s /var/lib/atalaya/analizador/estado.json ] || falla "reinstalar ha borrado el estado"

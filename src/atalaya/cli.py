@@ -193,6 +193,20 @@ def orden_probar_correo(carpeta: str, datos: str, salida=sys.stdout) -> int:
     return codigo
 
 
+def orden_probar_latido(carpeta: str, datos: str, salida=sys.stdout) -> int:
+    """Late una vez por el camino de verdad. 0 ha latido, 1 no, 2 si falta la dirección."""
+    from .comprobacion import lectores
+    from .envio import consulta, prueba
+
+    if os.geteuid() != 0:
+        print("atalaya probar-latido lanza el latido de verdad: lánzalo como root (sudo).", file=salida)
+        return 2
+    lineas, codigo = prueba.probar_latido(preguntar=lambda: consulta.preguntar(carpeta, datos, lectores()))
+    for linea in lineas:
+        print(limpiar(linea, 500), file=salida)
+    return codigo
+
+
 def orden_paises(datos: str, salida=sys.stdout) -> int:
     """Descarga la base de países de DB-IP Lite y deja el índice del analizador (como el usuario atalaya, con red)."""
     from . import descarga_paises
@@ -280,6 +294,7 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden.add_argument("--credencial", required=True, help="carpeta donde systemd deja la clave")
     ordenes.add_parser("latir", help="el latido: avisa a un servicio de fuera de que todo va bien (en su unidad)")
     ordenes.add_parser("probar-correo", help="manda un correo de prueba y dice si ha salido (como root)")
+    ordenes.add_parser("probar-latido", help="late una vez y dice si el servicio de fuera lo ha apuntado (como root)")
     orden = ordenes.add_parser("paises", help="descarga la base de países de DB-IP Lite (una vez al mes, con red)")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     orden = ordenes.add_parser("comprobar", help="dice si está bien instalada y si vigila de verdad (como root)")
@@ -305,6 +320,8 @@ def main(argumentos: "list[str] | None" = None) -> int:
         return orden_latir(CARPETA, "/var/lib/atalaya", sys.stdout)
     if args.orden == "probar-correo":
         return orden_probar_correo(CARPETA, "/var/lib/atalaya")
+    if args.orden == "probar-latido":
+        return orden_probar_latido(CARPETA, "/var/lib/atalaya")
     if args.orden == "paises":
         return orden_paises(args.datos)
     if args.orden == "comprobar":

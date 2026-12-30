@@ -2,7 +2,7 @@ import json
 import os
 import unittest
 
-from atalaya.envio import consulta, estado, prueba
+from atalaya.envio import consulta, estado, latido, prueba
 from atalaya.nucleo import mensajes
 from atalaya.nucleo.ficheros import FicheroInseguro
 from tests.ayuda import AHORA, ConCarpeta
@@ -29,7 +29,7 @@ class Consulta(ConCarpeta):
         respuesta = self.preguntar()
         self.assertEqual((respuesta.errores, respuesta.salida, respuesta.para, respuesta.servidor),
                          ([], "correo", ["yo@ejemplo.org"], "web-1"))
-        self.assertEqual(respuesta.estado["ultimo"], 1234)
+        self.assertEqual((respuesta.estado["ultimo"], respuesta.latido), (1234, latido.VACIO))
         self.assertNotIn("\x1b", respuesta.estado["error"])
 
     def test_sin_seccion_y_con_errores(self):
@@ -45,7 +45,8 @@ class Consulta(ConCarpeta):
         self.assertIsNotNone(consulta.interpretar(json.dumps(buena).encode()))
         for cambio in ({"extra": 1}, {"errores": "x"}, {"errores": [1]}, {"salida": "../x"}, {"para": [1]},
                        {"para": ["a"] * 50}, {"servidor": "a b"}, {"estado": {}},
-                       {"estado": {**buena["estado"], "ultimo": True}}, {"estado": {**buena["estado"], "fallos": -1}}):
+                       {"estado": {**buena["estado"], "ultimo": True}}, {"estado": {**buena["estado"], "fallos": -1}},
+                       {"latido": {}}, {"latido": {**buena["latido"], "ultimo": "x"}}):
             with self.subTest(cambio=cambio):
                 self.assertIsNone(consulta.interpretar(json.dumps({**buena, **cambio}).encode()))
         for mala in (None, b"", b"[]", b"{", b"\xff", b"[" * 100_000):
@@ -72,6 +73,8 @@ class Clave(ConCarpeta):
             self.assertIn("chmod 0400", self.problema())
         os.symlink(ruta, os.path.join(self.carpeta, "enlace"))
         self.assertIn("no es un fichero", self.problema("enlace"))
+        self.assertIn("Falta la dirección del latido",
+                      consulta.problema_de_clave(os.path.join(self.carpeta, "x"), self.yo, "la dirección del latido"))
         self.assertIn("tiene que ser de root", consulta.problema_de_clave(ruta, self.yo + 1))
 
 
@@ -84,6 +87,7 @@ class Probar(ConCarpeta):
         self.clave = self.escribir("correo", "clave\n", 0o400)
         self.respuesta = consulta.Respuesta([], "correo", ["yo@ejemplo.org"], "web-1", dict(estado.VACIO))
         self.veces = 0
+        self.renovadas: "list[int]" = []
         self.sale: "bool | None" = True   # None: la unidad no recoge el mensaje
         self.error = ""
         self.visto: "mensajes.Mensaje | None" = None
@@ -102,7 +106,8 @@ class Probar(ConCarpeta):
 
     def probar(self, **cambios) -> "tuple[str, int]":
         opciones = {"lanzar": self.lanzar, "preguntar": lambda: self.respuesta, "clave": self.clave, "dueno": self.yo,
-                    "dueno_mensajes": self.yo, "ahora": AHORA, "pausa": 0, **cambios}
+                    "dueno_mensajes": self.yo, "ahora": AHORA, "pausa": 0,
+                    "renovar": lambda: self.renovadas.append(1), **cambios}
         lineas, codigo = prueba.probar(self.datos, **opciones)
         return "\n".join(lineas), codigo
 
@@ -132,6 +137,7 @@ class Probar(ConCarpeta):
         self.sale, self.error = False, "el servidor de correo no acepta el usuario o la clave"
         texto, codigo = self.probar()
         self.assertEqual(codigo, 1)
+        self.assertEqual(len(self.renovadas), 1)  # la guardia coge la clave nueva solo si se sabe que vale
         self.assertNotIn("Ha salido", texto)
         self.assertIn(self.error, texto)
 
@@ -179,3 +185,56 @@ class Probar(ConCarpeta):
 
         self.probar(lanzar=mirar, dueno_mensajes=OTRO)
         self.assertEqual(duenos[0], (OTRO, 0o644))
+
+
+class ProbarLatido(ConCarpeta):
+    AHORA = 1_800_000_000
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.direccion = self.escribir("latido", "https://ejemplo.org/secreto\n", 0o400)
+        self.respuesta = consulta.Respuesta([], "", [], "web-1", dict(estado.VACIO), dict(latido.VACIO))
+        self.resultado: "dict | None" = {"respuesta": "OK", "ultimo": self.AHORA}
+        self.arrancados = 0
+
+    def lanzar(self) -> None:
+        if self.resultado is not None:
+            self.respuesta.latido.update(intento=self.AHORA, **self.resultado)
+
+    def arrancar(self) -> None:
+        self.arrancados += 1
+
+    def probar(self, **cambios) -> "tuple[str, int]":
+        opciones = {"preguntar": lambda: self.respuesta, "lanzar": self.lanzar, "arrancar": self.arrancar,
+                    "direccion": self.direccion, "dueno": self.yo, "ahora": self.AHORA, **cambios}
+        lineas, codigo = prueba.probar_latido(**opciones)
+        texto = "\n".join(lineas)
+        self.assertNotIn("secreto", texto)
+        return texto, codigo
+
+    def test_bien(self):
+        texto, codigo = self.probar()
+        self.assertEqual((codigo, self.arrancados), (0, 1))
+        self.assertIn("OK", texto)
+
+    def test_sin_direccion(self):
+        texto, codigo = self.probar(direccion=os.path.join(self.carpeta, "no"))
+        self.assertEqual((codigo, self.arrancados), (2, 0))
+        self.assertIn("Falta la dirección del latido", texto)
+
+    def test_no_late_y_dice_por_que(self):
+        for motivo in ("el servicio no conoce esa dirección: cópiala otra vez", "la última pasada de atalaya-recoger falló"):
+            self.resultado = {"motivo": motivo}
+            texto, codigo = self.probar()
+            self.assertEqual((codigo, self.arrancados), (1, 0))
+            self.assertIn(motivo, texto)
+
+    def test_la_unidad_no_ha_llegado_a_correr(self):
+        self.resultado = None
+        self.respuesta.latido.update(intento=self.AHORA - 60, ultimo=self.AHORA - 60)
+        texto, codigo = self.probar()
+        self.assertEqual(codigo, 1)
+        self.assertIn("journalctl -u atalaya-latido.service", texto)
+
+    def test_no_se_puede_preguntar(self):
+        self.assertEqual(self.probar(preguntar=lambda: None)[1], 1)

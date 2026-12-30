@@ -32,6 +32,7 @@ VACIO = {
     "ultimo": 0,       # el último que el servicio apuntó
     "motivo": "",      # por qué no se ha latido esta vez; vacío si sí
     "respuesta": "",   # lo que contestó el servicio
+    "intento": 0,      # la última vez que se ha mirado, se haya latido o no
     "fallidas": [],    # partes cuya última pasada acabó mal
 }
 
@@ -40,7 +41,7 @@ def vale(valor: object) -> bool:
     return (
         isinstance(valor, dict) and set(valor) == set(VACIO)
         and all(type(valor[clave]) is type(defecto) for clave, defecto in VACIO.items())
-        and 0 <= valor["ultimo"] < estados.MAXIMO_NUMERO
+        and all(0 <= valor[c] < estados.MAXIMO_NUMERO for c in ("ultimo", "intento"))
         and len(valor["fallidas"]) <= len(LIMITES) and all(isinstance(f, str) and f in LIMITES for f in valor["fallidas"])
     )
 
@@ -155,7 +156,7 @@ def pasada(carpeta_config: str, datos: str, direccion: str, *, ahora: "datetime 
         except Exception as error:  # noqa: BLE001 - su texto podría llevar la dirección
             motivos = [f"la visita ha fallado ({type(error).__name__})"]
     motivo = limpiar("; ".join(motivos), MAXIMO_TEXTO)
-    estado.update(motivo=motivo, respuesta=respuesta, fallidas=sorted(fallidas))
+    estado.update(motivo=motivo, respuesta=respuesta, fallidas=sorted(fallidas), intento=segundos)
     if not motivo:
         estado["ultimo"] = segundos
     try:
