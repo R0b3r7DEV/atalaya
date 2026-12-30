@@ -22,3 +22,4 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0018. Avisar si el servidor no está al día](0018-sistema-al-dia.md)
 - [0019. Avisar del software que apt no actualiza](0019-software-sin-vigilar.md)
 - [0020. La cadena de ataque y los cambios fantasma](0020-cadena-de-ataque.md)
+- [0021. Los avisos salen por correo](0021-correo.md)
