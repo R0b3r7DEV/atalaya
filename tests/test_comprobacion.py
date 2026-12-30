@@ -131,8 +131,8 @@ class Unidades(unittest.TestCase):
             return b"LoadState=loaded\nActiveState=inactive\nResult=success\nRaro=$(rm -rf /)\n"
 
         resultados = c.unidades(ejecutar)
-        self.assertEqual(niveles(resultados), ["bien", "mal", "mal", "aviso"])
-        self.assertIn("systemctl enable --now atalaya-analizar.timer", resultados[2].texto)
+        self.assertEqual(niveles(resultados), ["bien", "mal", "bien", "mal", "aviso"])  # recoger, sistema, procesos…
+        self.assertIn("systemctl enable --now atalaya-analizar.timer", resultados[3].texto)
         self.assertIn("journalctl -u atalaya-sistema.service", resultados[1].texto)
 
 

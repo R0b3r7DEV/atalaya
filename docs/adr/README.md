@@ -19,3 +19,4 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0015. `atalaya simular`: qué haría ahora, con el mismo código y sin tocar nada](0015-atalaya-simular.md)
 - [0016. El laboratorio ataca: una batería de ataques reproducible, con el aviso que debe salir](0016-laboratorio-ataca.md)
 - [0017. El cupo de avisos: los críticos no lo gastan y cada fichero tiene el suyo](0017-cupo-de-avisos.md)
+- [0018. Avisar si el servidor no está al día](0018-sistema-al-dia.md)

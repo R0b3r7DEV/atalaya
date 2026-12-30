@@ -9,7 +9,7 @@ from atalaya.analizador import freno, lotes, pasada
 from atalaya.nucleo.contratos import Aviso, Gravedad, contiene_ip
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces
 from atalaya.recolector import lote
-from tests.ayuda import AHORA, ConCarpeta, contexto
+from tests.ayuda import AHORA, AL_DIA, ConCarpeta, contexto
 
 H1, H2 = "a" * 64, "b" * 64
 FOTO = f"foto 1\nusuario root 0 0 shell\nusuario lab 1000 1000 shell\ngrupo sudo 27 lab\npuerto tcp 22 red\n"
@@ -468,3 +468,100 @@ class Medidas(ConAnalizador):
                 resumen = self.analizar()
                 self.assertEqual(resumen.eventos, 0)
                 self.assertTrue(any("medidas" in p for p in resumen.problemas))
+
+
+class AlDia(ConAnalizador):
+    """ADR 0018: el aviso de que el servidor no está al día, de punta a punta."""
+
+    def medir(self, ahora, **cambios):
+        actualizaciones = {**AL_DIA, "lista": int(ahora.timestamp()) - 3600, **cambios}
+        medidas = {"carga": [0.1, 0.1, 0.1], "nucleos": 2, "discos": [], "actualizaciones": actualizaciones}
+        self.lote(momento=ahora, medidas=medidas)
+        return self.analizar(ahora)
+
+    def parches(self) -> list[str]:
+        return [m["titulo"] for m in self.mensajes() if m["titulo"].startswith("Hay ")]
+
+    def test_parches_pendientes_un_aviso_por_semana_y_otro_si_vuelven_a_faltar(self):
+        dia = timedelta(days=1)
+        self.medir(AHORA, seguridad=2)
+        self.assertEqual(self.estado()["seguridad_desde"], int(AHORA.timestamp()))
+        self.medir(AHORA + dia, seguridad=2)
+        self.assertEqual(self.parches(), [])  # con un día no avisa: unattended-upgrades puede ir por detrás
+        for horas in range(48, 48 + 24 * 3, 7):  # cada pocas horas, durante tres días
+            self.medir(AHORA + timedelta(hours=horas), seguridad=2)
+        self.assertEqual(self.parches(), ["Hay 2 actualizaciones de seguridad sin instalar desde hace 2 días"])
+        self.medir(AHORA + 4 * dia, seguridad=0)
+        self.assertIsNone(self.estado()["seguridad_desde"])
+        self.medir(AHORA + 5 * dia, seguridad=1)
+        self.medir(AHORA + 7 * dia, seguridad=1)
+        self.assertEqual(len(self.parches()), 2)  # han vuelto a faltar: aviso nuevo, sin esperar a la semana
+        self.medir(AHORA + 15 * dia, seguridad=1)
+        self.assertEqual(len(self.parches()), 3)  # una semana después, se recuerda
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["repetidos"], 0)  # recordar no es repetirse
+
+    def test_el_parte_lo_dice_siempre(self):
+        self.medir(AHORA, seguridad=0, otras=3)
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["actualizaciones"]["automaticas"], "activas")
+        from atalaya.analizador import parte
+        linea = parte.al_dia(self.estado()["dias"]["2026-12-28"]["actualizaciones"])
+        self.assertEqual(linea, "Al día: sin parches de seguridad pendientes; 3 actualizaciones más; lista de "
+                                "seguridad de hoy; automáticas activas; Debian GNU/Linux 13 (trixie) con "
+                                "soporte hasta el 2030-06-30.")
+
+    def test_lo_que_no_tiene_su_forma_invalida_el_lote(self):
+        base = {"carga": [0.1, 0.1, 0.1], "nucleos": 2, "discos": []}
+        malos = [
+            {"seguridad": -1}, {"seguridad": True}, {"lista": -2}, {"automaticas": "quizá"}, {"nucleo": "a b"},
+            {"sistema": "Debian\x1b[31m"}, {"sistema": "en 198.51.100.9"}, {"soporte": "pronto"}, {"extra": 1},
+        ]
+        self.assertEqual(lotes._medidas({**base, "actualizaciones": dict(AL_DIA)})["actualizaciones"], AL_DIA)
+        for malo in malos:
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._medidas({**base, "actualizaciones": {**AL_DIA, **malo}})
+        sin = dict(AL_DIA)
+        sin.pop("soporte")
+        with self.assertRaises(lotes.LoteInvalido):
+            lotes._medidas({**base, "actualizaciones": sin})
+
+
+class ServiciosViejos(ConAnalizador):
+    """ADR 0018: los servicios que siguen con una librería vieja, del lote al aviso."""
+
+    def lote_servicios(self, momento, servicios) -> None:
+        recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
+        entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
+        try:
+            lote.escribir(recogida, entrada, os.getgid(), momento, [], None, None, None, servicios)
+        finally:
+            os.close(recogida)
+            os.close(entrada)
+        self.analizar(momento)
+
+    def test_del_lote_al_aviso_y_al_parte(self):
+        nginx = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}]
+        self.lote_servicios(AHORA, nginx)
+        self.assertEqual(self.estado()["servicios_desde"], int(AHORA.timestamp()))
+        self.assertEqual(self.mensajes(), [])  # con margen: needrestart o el administrador pueden ir por detrás
+        self.lote_servicios(AHORA + timedelta(days=1, hours=1), nginx)
+        titulos = [m["titulo"] for m in self.mensajes() if m["tipo"] == "sistema.actualizaciones"]
+        self.assertEqual(titulos, ["nginx.service sigue usando una versión vieja de libc.so.6 tras actualizar"])
+        self.lote_servicios(AHORA + timedelta(days=1, hours=2), [])
+        self.assertIsNone(self.estado()["servicios_desde"])
+        from atalaya.analizador import parte
+        self.assertEqual(parte.al_dia({}, self.estado()["dias"]["2026-12-29"]["servicios_viejos"]),
+                         "Al día: ningún servicio con librerías viejas.")
+
+    def test_lo_que_no_tiene_su_forma_invalida_el_lote(self):
+        bien = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}, {"unidad": "systemd", "ficheros": ["x.so"]}]
+        self.assertEqual(lotes._servicios(bien), bien)
+        malos = [
+            {}, [{"unidad": "nginx", "ficheros": ["libc.so.6"]}], [{"unidad": "a.service", "ficheros": []}],
+            [{"unidad": "a.service", "ficheros": ["a b.so"]}],
+            [{"unidad": "a.service", "ficheros": ["libc.so.6"], "x": 1}],
+            [{"unidad": "a.service", "ficheros": ["x"]}] * 51,
+            [{"unidad": "autossh@10.0.0.1.service", "ficheros": ["libc.so.6"]}],
+        ]
+        for malo in malos:
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._servicios(malo)

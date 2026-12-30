@@ -5,6 +5,8 @@
 - URGENTE: igual, y además como mucho «cupo» al día de cada grupo (el tipo, o lo que diga el aviso: cada fichero, en
   los cambios de ficheros). Solo los URGENTE mandados gastan el cupo.
 - PARTE: no se manda; solo cuenta en el parte diario.
+- Un aviso con «repetir» (ADR 0018) dice cómo está algo, y la regla lo da en cada pasada: no se vuelve a mandar en
+  esos segundos, ni se cuenta como repetido.
 """
 
 import dataclasses
@@ -27,6 +29,8 @@ class Freno:
         if aviso.gravedad is Gravedad.PARTE:
             estados.sumar(self.hoy["en_parte"], aviso.tipo)
             return None
+        if aviso.repetir and self.t < self.estado["recordados"].get(aviso.clave, 0):
+            return None
         anterior = self.estado["recientes"].get(aviso.clave)
         if anterior is not None and 0 <= self.t - anterior < self.repetir:
             estados.sumar(self.estado["repetidos"], aviso.clave)
@@ -44,6 +48,8 @@ class Freno:
 
     def mandado(self, aviso: Aviso) -> None:
         self.estado["recientes"][aviso.clave] = self.t
+        if aviso.repetir:
+            self.estado["recordados"][aviso.clave] = self.t + aviso.repetir
         estados.sumar(self.hoy["enviados"], aviso.tipo)
         if aviso.gravedad is Gravedad.URGENTE:
             estados.sumar(self.hoy["urgentes"], self._grupo(aviso))

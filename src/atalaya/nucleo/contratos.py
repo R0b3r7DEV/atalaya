@@ -17,6 +17,7 @@ from .texto import limpiar
 API = 1  # versión del contrato; un módulo con otra no se carga
 
 MAXIMO_CAMPO = 200
+MAXIMO_REPETIR = 30 * 86400
 
 # Lista cerrada de tipos de evento y de los campos que puede llevar cada uno (ADR 0004, «Compromiso»). Un tipo nuevo
 # es un cambio aquí, con su PR: así una regla sabe siempre qué trae cada evento.
@@ -44,6 +45,20 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         # por núcleo, en % (200 es el doble de trabajo del que pueden hacer los núcleos), y los núcleos.
         "recursos.disco": frozenset({"punto", "uso", "inodos"}),
         "recursos.carga": frozenset({"carga", "nucleos"}),
+        # Si el servidor está al día (ADR 0018). Cada campo, solo si se sabe; los días, cuántos lleva así.
+        # seguridad y otras: actualizaciones pendientes; seguridad_desde: el día (AAAA-MM-DD) en que empezaron a
+        # faltar parches; lista_dias: los de la lista de seguridad más nueva (-1: no hay fuente de seguridad);
+        # automaticas: activas, apagadas o sin-instalar; nucleo: el más nuevo sin usar; reinicio_dias: los que hace
+        # falta reiniciar; sistema: el nombre; soporte: cuándo acaba (AAAA-MM-DD) y soporte_dias, cuánto falta
+        # (negativo si ya acabó).
+        "sistema.actualizaciones": frozenset({
+            "seguridad", "seguridad_dias", "seguridad_desde", "otras", "lista_dias", "automaticas", "nucleo",
+            "reinicio_dias", "sistema", "soporte", "soporte_dias",
+        }),
+        # Servicios que siguen usando librerías o programas ya actualizados (ADR 0018). cuantos; servicios: sus
+        # nombres, separados por comas («systemd» es el proceso 1); ficheros: las librerías; dias y desde (AAAA-MM-DD):
+        # cuánto llevan así. cuantos = 0: ninguno.
+        "sistema.servicios_viejos": frozenset({"cuantos", "servicios", "ficheros", "dias", "desde"}),
     }
 )
 
@@ -51,6 +66,9 @@ _TIPO_AVISO = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 _PAIS = re.compile(r"[A-Z]{2}")
 _IPV4 = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
 _IPV6 = re.compile(r"[0-9A-Fa-f]*:[0-9A-Fa-f:.%]*:[0-9A-Fa-f:.%]*")
+
+
+_ESCAPE_SYSTEMD = re.compile(r"\\x([0-9A-Fa-f]{2})")
 
 
 class ContratoRoto(ValueError):
@@ -74,6 +92,13 @@ def contiene_ip(texto: str) -> bool:
             except ValueError:
                 pass
     return False
+
+
+def unidad_con_ip(unidad: str) -> bool:
+    """R16 para los nombres de unidades de systemd: «autossh@10.0.0.1.service» lleva una IP, aunque contiene_ip no la
+    vea (detrás viene un punto, como en una versión). Se deshacen los escapes de systemd (\\x3a es «:»)."""
+    texto = _ESCAPE_SYSTEMD.sub(lambda m: chr(int(m.group(1), 16)), unidad).removesuffix(".service")
+    return contiene_ip(texto) or any(contiene_ip(trozo.strip(".")) for trozo in re.split(r"[^0-9.]+", texto))
 
 
 class Gravedad(enum.Enum):
@@ -129,6 +154,9 @@ class Aviso:
     # El cupo diario de los URGENTE en el que cuenta (R7, ADR 0017). Vacío: el del tipo. Si no, el tipo y algo más
     # («sistema.fichero:/etc/passwd»): un módulo puede partir el cupo de su tipo, pero no gastar el de otro.
     grupo: str = ""
+    # Para un aviso que dice cómo está algo (un servidor sin parches) y no algo que acaba de pasar: no se vuelve a
+    # mandar en estos segundos, aunque la regla lo dé en cada pasada (ADR 0018). 0: lo normal, «repetir_tras».
+    repetir: int = 0
 
     def __post_init__(self) -> None:
         if not _TIPO_AVISO.fullmatch(self.tipo):
@@ -146,6 +174,8 @@ class Aviso:
         if grupo != self.tipo and not grupo.startswith(self.tipo + ":"):
             raise ContratoRoto(f"grupo de cupo de otro tipo: {grupo!r}")
         object.__setattr__(self, "grupo", grupo)
+        if type(self.repetir) is not int or not 0 <= self.repetir <= MAXIMO_REPETIR:
+            raise ContratoRoto(f"repetir: segundos entre 0 y {MAXIMO_REPETIR}")
 
 
 @dataclass(frozen=True)

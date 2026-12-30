@@ -9,7 +9,7 @@ import pwd
 import re
 import socket
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from atalaya.nucleo import config, entradas, esquema, modulos, paises
 from atalaya.nucleo.contratos import Aviso, Contexto, ContratoRoto, Evento, Gravedad
@@ -195,7 +195,9 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
         if lote.foto is not None:
             eventos.extend(_foto(lote, estado, hoy, resumen))
         if lote.medidas is not None:
-            eventos.extend(_medidas(lote))
+            eventos.extend(_medidas(lote, estado))
+        if lote.servicios is not None:
+            eventos.append(_servicios(lote, estado))
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
@@ -275,7 +277,72 @@ def _foto(lote, estado, hoy, resumen) -> list[Evento]:
     return eventos
 
 
-def _medidas(lote) -> list[Evento]:
+def _dias(desde: int, hasta: datetime) -> int:
+    return max(0, (int(hasta.timestamp()) - desde) // 86400)
+
+
+def _actualizaciones(lote, estado: dict) -> Evento:
+    """Si el servidor está al día, como evento (ADR 0018). Cuántos días llevan pendientes los parches de seguridad
+    lo sabe el analizador (apt no lo dice): guarda desde cuándo hay alguno, y lo olvida cuando ya no queda ninguno."""
+    datos_lote, momento = lote.medidas["actualizaciones"], lote.momento
+    datos: dict = {}
+    seguridad = datos_lote["seguridad"]
+    if seguridad is not None:
+        if seguridad == 0:
+            estado["seguridad_desde"] = None
+        elif estado["seguridad_desde"] is None:
+            estado["seguridad_desde"] = int(momento.timestamp())
+        datos["seguridad"], datos["otras"] = seguridad, datos_lote["otras"]
+        if seguridad:
+            desde = estado["seguridad_desde"]
+            datos["seguridad_dias"] = _dias(desde, momento)
+            datos["seguridad_desde"] = datetime.fromtimestamp(desde, momento.tzinfo).date().isoformat()
+    if datos_lote["lista"] is not None:
+        datos["lista_dias"] = -1 if datos_lote["lista"] < 0 else _dias(datos_lote["lista"], momento)
+    if datos_lote["automaticas"] is not None:
+        datos["automaticas"] = datos_lote["automaticas"]
+    if datos_lote["reinicio"] is not None:
+        datos["reinicio_dias"] = _dias(datos_lote["reinicio"], momento)
+        if datos_lote["nucleo"]:
+            datos["nucleo"] = datos_lote["nucleo"]
+    if datos_lote["sistema"]:
+        datos["sistema"] = datos_lote["sistema"]
+    if datos_lote["soporte"] is not None:
+        try:
+            fin = date.fromisoformat(datos_lote["soporte"])
+            datos["soporte"], datos["soporte_dias"] = datos_lote["soporte"], (fin - momento.date()).days
+        except ValueError:
+            pass
+    return Evento("sistema.actualizaciones", momento, "medidas", datos)
+
+
+def _unir(nombres, maximo: int = 200) -> str:
+    """Los nombres separados por comas, sin pasar de «maximo» (los que no caben, como «y N más»)."""
+    nombres = list(nombres)
+    for cuantos in range(len(nombres), 0, -1):
+        texto = ", ".join(nombres[:cuantos]) + (f" y {len(nombres) - cuantos} más" if cuantos < len(nombres) else "")
+        if len(texto) <= maximo:
+            return texto
+    return f"{len(nombres)}"
+
+
+def _servicios(lote, estado: dict) -> Evento:
+    """Los servicios con librerías viejas, como un evento (ADR 0018). Desde cuándo, como con los parches."""
+    servicios, momento = lote.servicios, lote.momento
+    if not servicios:
+        estado["servicios_desde"] = None
+        return Evento("sistema.servicios_viejos", momento, "procesos", {"cuantos": 0})
+    if estado["servicios_desde"] is None:
+        estado["servicios_desde"] = int(momento.timestamp())
+    desde = estado["servicios_desde"]
+    ficheros = sorted({fichero for servicio in servicios for fichero in servicio["ficheros"]})
+    return Evento("sistema.servicios_viejos", momento, "procesos", {
+        "cuantos": len(servicios), "servicios": _unir(s["unidad"] for s in servicios), "ficheros": _unir(ficheros),
+        "dias": _dias(desde, momento), "desde": datetime.fromtimestamp(desde, momento.tzinfo).date().isoformat(),
+    })
+
+
+def _medidas(lote, estado: "dict | None" = None) -> list[Evento]:
     """Las medidas del lote como eventos (ADR 0011). Un punto de montaje que no puede salir (lleva algo con forma de
     IP, como /mnt/10.0.0.1) va como «(un disco)»: la medida cuenta igual."""
     medidas = lote.medidas
@@ -287,6 +354,8 @@ def _medidas(lote) -> list[Evento]:
             eventos.append(Evento("recursos.disco", lote.momento, "medidas", {"punto": disco["punto"], **datos}))
         except ContratoRoto:
             eventos.append(Evento("recursos.disco", lote.momento, "medidas", {"punto": "(un disco)", **datos}))
+    if "actualizaciones" in medidas and estado is not None:
+        eventos.append(_actualizaciones(lote, estado))
     return eventos
 
 
@@ -316,6 +385,10 @@ def _contar(estado: dict, evento: Evento, ahora: datetime) -> None:
         estados.sumar(dia["paises_paquetes"], evento.pais)
     elif evento.tipo == "recursos.carga":
         dia["carga_max"] = max(dia["carga_max"], int(evento.datos.get("carga", 0)))
+    elif evento.tipo == "sistema.actualizaciones":
+        dia["actualizaciones"] = dict(evento.datos)
+    elif evento.tipo == "sistema.servicios_viejos":
+        dia["servicios_viejos"] = dict(evento.datos)
     elif evento.tipo == "recursos.disco":
         punto = str(evento.datos.get("punto", "?"))
         if punto in dia["discos"] or len(dia["discos"]) < estados.MAXIMO_DISCOS:

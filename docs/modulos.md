@@ -91,6 +91,10 @@ Los avisos URGENTE tienen un cupo diario por tipo (R7). Si un tipo junta cosas q
 el `Aviso` puede llevar un `grupo`: el tipo y algo más, como `sistema.fichero:/etc/passwd`
 ([ADR 0017](adr/0017-cupo-de-avisos.md)). Un grupo que no empieza por el tipo del aviso no pasa el contrato.
 
+Un aviso que dice cómo está algo (un servidor sin parches) y no algo que acaba de pasar, la regla lo da en cada
+pasada. Con `repetir` (en segundos, hasta 30 días), no se vuelve a mandar en ese tiempo
+([ADR 0018](adr/0018-sistema-al-dia.md)). Si la clave cambia, sí: que cambie cuando el problema vuelve a empezar.
+
 ## Para que entre en Atalaya
 
 Si el módulo sirve para más servidores, mejor aquí que en `/etc`: va en `src/atalaya/<tipo>/`, con sus pruebas en

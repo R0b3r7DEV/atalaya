@@ -29,6 +29,7 @@ también.
 | `registros` | Sigue las entradas de la configuración | `recogida/estado.json` |
 | `sistema` | La foto y las medidas, con rutas fijas del código | `recogida/estado-sistema.json` |
 | `todo` (por defecto) | Las dos, para lanzarlo a mano | `recogida/estado.json` |
+| `procesos` | Los servicios con librerías viejas ([ADR 0018](0018-sistema-al-dia.md)), en su propia unidad | `recogida/estado-procesos.json` |
 
 Cada parte hace sus propios lotes y guarda su propio estado, para que las dos unidades nunca escriban el mismo fichero
 a la vez. El analizador no nota la diferencia: un lote sin foto ni medidas, o sin registros, ya era válido.
@@ -39,6 +40,7 @@ a la vez. El analizador no nota la diferencia: un lote sin foto ni medidas, o si
 | --- | --- | --- | --- | --- |
 | `atalaya-recoger` | root | `CAP_DAC_READ_SEARCH`, `CAP_CHOWN` | `/var/log` (solo lectura) y `/var/lib/atalaya` | No |
 | `atalaya-sistema` | root | además `CAP_SETUID`, `CAP_SETGID`, `CAP_NET_ADMIN` | El sistema en solo lectura, sin secretos que no mire | No |
+| `atalaya-procesos` ([ADR 0018](0018-sistema-al-dia.md)) | root | Solo `CAP_SYS_PTRACE` y `CAP_CHOWN` | `/proc`, la configuración y `/var/lib/atalaya`; nada de `/home` | Ninguna |
 | `atalaya-analizar` | atalaya | Ninguna | Sus carpetas y la base de países (solo lectura) | No |
 | `atalaya-paises` | atalaya | Ninguna | Solo su carpeta | Solo hacia fuera |
 

@@ -181,8 +181,9 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden = ordenes.add_parser("recoger", help="una pasada del recolector (como root)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
     orden.add_argument(
-        "--parte", choices=("todo", "registros", "sistema"), default="todo",
-        help="registros (las entradas), sistema (la foto y las medidas) o todo; cada unidad de systemd hace una",
+        "--parte", choices=("todo", "registros", "sistema", "procesos"), default="todo",
+        help="registros (las entradas), sistema (la foto y las medidas), todo (las dos) o procesos (los servicios con "
+             "librerías viejas); cada unidad de systemd hace una",
     )
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     orden = ordenes.add_parser("analizar", help="una pasada del analizador (como el usuario atalaya)")

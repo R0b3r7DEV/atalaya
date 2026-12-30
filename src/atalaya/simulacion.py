@@ -47,6 +47,8 @@ class Leido:
     entradas: "list[tuple[str, str, str, str, int]]" = field(default_factory=list)
     foto: bool = False
     medidas: bool = False
+    actualizaciones: bool = False  # si se ha mirado si el servidor está al día (ADR 0018)
+    servicios: bool = False  # si se han mirado los servicios con librerías viejas (ADR 0018)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -54,18 +56,20 @@ class Leido:
 
 
 def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=None, hacer_medidas=None,
-         dueno: int = 0, hasta: str = "/", permitidas=None):
+         dueno: int = 0, hasta: str = "/", permitidas=None, hacer_actualizaciones=None, hacer_servicios=None):
     """Lee como el recolector, sin escribir nada. Devuelve (Leido, lote en memoria).
 
     Lanza ErrorConfiguracion si la configuración no vale, igual que el recolector.
     """
     from .analizador import lotes
     from .nucleo import entradas as entradas_
-    from .recolector import ajustes, foto, journald, medidas, seguir
+    from .recolector import actualizaciones, ajustes, foto, journald, medidas, procesos, seguir
 
     journalctl = journalctl or journald.JOURNALCTL
     hacer_foto = hacer_foto or foto.hacer
     hacer_medidas = hacer_medidas or medidas.hacer
+    hacer_actualizaciones = hacer_actualizaciones or actualizaciones.hacer
+    hacer_servicios = hacer_servicios or procesos.viejos
     leidos = ajustes.leer_todo(carpeta, dueno, hasta, permitidas or entradas_.PERMITIDAS)
     resultado = Leido()
     lote = lotes.Lote("simulacion", ahora)
@@ -98,11 +102,22 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
             resultado.problemas.append(limpiar(f"foto del sistema: {error}", 300))
     if leidos.medidas.activa:
         try:
+            crudo = hacer_medidas()
+            if leidos.medidas.actualizaciones:  # siempre, sin esperar a que toque: es lo que diría ahora
+                crudo["actualizaciones"], problemas = hacer_actualizaciones()
+                resultado.problemas.extend(limpiar(problema, 300) for problema in problemas)
             # Por JSON y por la misma validación que al leer un lote: el analizador recibe exactamente eso.
-            lote.medidas = lotes._medidas(json.loads(json.dumps(hacer_medidas())))
+            lote.medidas = lotes._medidas(json.loads(json.dumps(crudo)))
             resultado.medidas = True
+            resultado.actualizaciones = "actualizaciones" in crudo
         except (OSError, ValueError, lotes.LoteInvalido) as error:
             resultado.problemas.append(limpiar(f"medidas del sistema: {error}", 300))
+        if leidos.medidas.actualizaciones:  # lo que mira atalaya-procesos; simular ya corre como root
+            try:
+                lote.servicios = lotes._servicios(json.loads(json.dumps(hacer_servicios())))
+                resultado.servicios = True
+            except (OSError, lotes.LoteInvalido) as error:
+                resultado.problemas.append(limpiar(f"servicios con librerías viejas: {error}", 300))
     lote.problemas = list(resultado.problemas)
     return resultado, lote
 
@@ -258,6 +273,8 @@ def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str) -> "
             "sin_anterior": "sin una anterior con la que comparar (el analizador no ha visto ninguna)"}
     lineas.append(f"  foto del sistema: {foto[respuesta['foto']] if leido.foto else 'no se hace'}.")
     lineas.append(f"  carga y discos: {'sí' if leido.medidas else 'no'}.")
+    lineas.append(f"  si el servidor está al día: {'sí' if leido.actualizaciones else 'no'}.")
+    lineas.append(f"  servicios con librerías viejas: {'sí' if leido.servicios else 'no'}.")
     lineas.append("")
     lineas.append(f"Aplica {_veces(len(respuesta['reglas']), 'regla')}:")
     for nombre, opciones in respuesta["reglas"]:

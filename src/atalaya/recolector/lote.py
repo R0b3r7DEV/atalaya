@@ -60,12 +60,14 @@ def escribir(
     problemas: "list[str] | None" = None,
     foto: "bytes | None" = None,
     medidas: "dict | None" = None,
+    servicios: "list | None" = None,
 ) -> str:
     """Monta el lote en la carpeta propia y lo mueve a la compartida. Devuelve su nombre.
 
     partes: (entrada, fuente, datos, notas) por cada entrada que tiene algo. problemas: lo que no se pudo leer, para
     que el analizador avise (un registro que deja de leerse es también una señal). foto: la foto del sistema, si
-    toca mandarla (ADR 0006). medidas: la carga y los discos, si toca (ADR 0011); van dentro de lote.json.
+    toca mandarla (ADR 0006). medidas: la carga y los discos, si toca (ADR 0011); van dentro de lote.json, como
+    servicios: los que siguen con librerías viejas (ADR 0018).
     """
     nombre = f"lote-{momento.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(8)}"
     temporal = "." + nombre
@@ -88,6 +90,8 @@ def escribir(
             manifiesto["foto"] = {"bytes": len(foto), "huella": hashlib.sha256(foto).hexdigest()}
         if medidas is not None:
             manifiesto["medidas"] = medidas
+        if servicios is not None:
+            manifiesto["servicios"] = servicios
         texto = json.dumps(manifiesto, ensure_ascii=False, sort_keys=True, indent=1) + "\n"
         _escribir(carpeta, "lote.json", texto.encode("utf-8"), grupo)
         os.fchown(carpeta, -1, grupo)

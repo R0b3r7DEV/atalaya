@@ -9,12 +9,15 @@ atalaya \- vigilante de ataques para servidores Debian y Ubuntu
 .SH DESCRIPCIÓN
 Atalaya lee los registros del servidor (SSH, fail2ban, nftables), hace una foto
 de lo que un atacante cambia para quedarse (usuarios, claves, sudo, puertos) y
-mide la CPU y los discos. Avisa de lo urgente y deja un parte diario y un
+mide la CPU y los discos. Mira también si el servidor está al día: parches de
+seguridad, actualizaciones automáticas, reinicio pendiente y fin del soporte.
+Avisa de lo urgente y deja un parte diario y un
 informe semanal. Ninguna IP sale del servidor.
 .PP
 El trabajo lo hacen solos los temporizadores de systemd
 .RB ( atalaya\-recoger.timer ,
 .BR atalaya\-sistema.timer ,
+.BR atalaya\-procesos.timer ,
 .BR atalaya\-analizar.timer
 y
 .BR atalaya\-paises.timer ).
@@ -43,8 +46,11 @@ hasta 168): qué lee, qué reglas aplica y qué avisos dejaría para el envío. 
 el estado real del analizador, pero no cambia nada. Sale con 0 si ha ido bien, 1
 si algo no se ha podido leer y 2 si no se ha podido simular.
 .TP
-.B recoger \fR[\fB\-\-parte\fR registros|sistema|todo]
+.B recoger \fR[\fB\-\-parte\fR registros|sistema|todo|procesos]
 Como root. Una pasada del recolector.
+.B procesos
+mira los servicios que siguen usando una librería ya actualizada; va en su
+propia unidad.
 .TP
 .B analizar
 Como el usuario atalaya. Una pasada del analizador.

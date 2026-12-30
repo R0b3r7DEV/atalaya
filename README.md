@@ -4,10 +4,12 @@
 
 Atalaya vigila un servidor Linux y avisa en un lenguaje claro de lo que pasa: los ataques que se bloquean, los que
 no, las claves nuevas, los cambios en quién puede ser administrador, los puertos que se abren o un consumo de CPU
-que huele a minero. Manda un aviso al momento si algo es grave, y un parte diario con todo lo demás.
+que huele a minero. Y, antes de que pase nada, si al servidor le faltan parches de seguridad, si hace falta
+reiniciarlo o si su versión se queda sin soporte. Manda un aviso al momento si algo es grave, y un parte diario con
+todo lo demás.
 
 *Atalaya watches a Linux server and explains, in plain language, what is happening: blocked and unblocked attacks,
-new SSH keys, admin changes, new open ports. Urgent alerts right away, a daily report for the rest. No IP address
+new SSH keys, admin changes, new open ports, missing security updates. Urgent alerts right away, a daily report for the rest. No IP address
 ever leaves the server. Documentation in Spanish for now.*
 
 ## Para quién
