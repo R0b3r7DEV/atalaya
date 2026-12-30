@@ -37,7 +37,7 @@ class Ficheros(ConCarpeta):
         opciones = dict(
             ficheros=(), carpetas=(), passwd=self.escribir("etc/passwd", PASSWD),
             group=self.escribir("etc/group", GROUP), red=os.path.join(self.carpeta, "sin-red"),
-            nft=os.path.join(self.carpeta, "sin-nft"),
+            nft=os.path.join(self.carpeta, "sin-nft"), sitios=foto.NINGUNO,
         )
         opciones.update(cambios)
         return foto.hacer(**opciones).decode("utf-8")
@@ -231,6 +231,170 @@ class Claves(ConCarpeta):
         self.assertEqual(foto.como_usuario(OTRO, OTRO, ["/a"], leer=quien), ["ausente"])
 
 
+LINEA = re.compile(r"^[a-z]+( \S+)+$")
+
+
+class Sitios(ConCarpeta):
+    """ADR 0020: la foto 2, con sus sitios, y los sitios nuevos para quedarse."""
+
+    def sitios(self, **cambios):
+        return foto.Sitios(**{**foto.NINGUNO.__dict__, **cambios})
+
+    def foto(self, sitios) -> str:
+        return foto.hacer(ficheros=(), carpetas=(), passwd=self.escribir("etc/passwd", PASSWD),
+                          group=self.escribir("etc/group", GROUP), red=os.path.join(self.carpeta, "sin-red"),
+                          nft=os.path.join(self.carpeta, "sin-nft"), sitios=sitios).decode("utf-8")
+
+    def test_la_foto_2_tiene_sus_sitios_en_orden(self):
+        lineas = self.foto(foto.NINGUNO).splitlines()
+        self.assertEqual(lineas[0], "foto 2")
+        miras = [linea for linea in lineas if linea.startswith("mira ")]
+        self.assertEqual(miras, ["mira base", "mira cron", "mira systemd", "mira entrar", "mira puertas"])
+        self.assertLess(lineas.index("mira base"), lineas.index("usuario root 0 0 shell"))
+        self.assertLess(lineas.index("usuario root 0 0 shell"), lineas.index("mira cron"))
+
+    def test_cada_sitio_con_sus_ficheros(self):
+        self.escribir("cron.daily/limpiar", "#!/bin/sh\n", 0o755)
+        self.escribir("profile.d/x.sh", "export A=1\n")
+        self.escribir("pam.d/sshd", "auth required pam_unix.so\n")
+        perfil = self.escribir("profile", "umask 022\n")
+        sitios = self.sitios(cron=(os.path.join(self.carpeta, "cron.daily"),),
+                             entrar_ficheros=(perfil,), entrar_carpetas=(os.path.join(self.carpeta, "profile.d"),),
+                             puertas_carpetas=(os.path.join(self.carpeta, "pam.d"),))
+        texto = self.foto(sitios)
+        bloques = {}
+        actual = None
+        for linea in texto.splitlines():
+            if linea.startswith("mira "):
+                actual = linea[5:]
+                continue
+            bloques.setdefault(actual, []).append(linea)
+        self.assertTrue(any(l.startswith(f"huella {self.carpeta}/cron.daily/limpiar ") for l in bloques["cron"]))
+        self.assertTrue(any(l.startswith(f"huella {perfil} ") for l in bloques["entrar"]))
+        self.assertTrue(any(l.startswith(f"huella {self.carpeta}/profile.d/x.sh ") for l in bloques["entrar"]))
+        self.assertTrue(any(l.startswith(f"huella {self.carpeta}/pam.d/sshd ") for l in bloques["puertas"]))
+        for linea in texto.splitlines():
+            self.assertRegex(linea, LINEA)
+
+    def test_trabajo_de_at_no_se_abre(self):
+        carpeta = os.path.join(self.carpeta, "atjobs")
+        os.makedirs(carpeta)
+        os.mkfifo(os.path.join(carpeta, "a0001"))
+        self.escribir("atjobs/.SEQ", "1\n")
+        inicio = time.monotonic()
+        texto = self.foto(self.sitios(atjobs=carpeta))
+        self.assertLess(time.monotonic() - inicio, 5)
+        info = os.stat(os.path.join(carpeta, "a0001"), follow_symlinks=False)
+        meta = sha(f"{info.st_uid} {info.st_size} {info.st_mtime_ns} {info.st_ino}".encode())
+        self.assertIn(f"huella {carpeta}/a0001 {meta} {info.st_uid} {info.st_mode & 0o7777:04o}\n", texto)
+        self.assertNotIn(".SEQ", texto)
+
+    def test_enlace_de_systemd_con_su_destino(self):
+        base = os.path.join(self.carpeta, "systemd")
+        self.escribir("systemd/puerta.service", "[Service]\nExecStart=/tmp/x\n")
+        os.makedirs(os.path.join(base, "multi-user.target.wants"))
+        os.symlink("/etc/systemd/system/puerta.service", os.path.join(base, "multi-user.target.wants",
+                                                                       "puerta.service"))
+        os.makedirs(os.path.join(base, "otra-carpeta", "honda"))  # solo se baja a *.wants, *.requires y *.d
+        self.escribir("systemd/otra-carpeta/escondido.service", "x\n")
+        texto = self.foto(self.sitios(systemd=(base,)))
+        self.assertIn(f"enlace {base}/multi-user.target.wants/puerta.service /etc/systemd/system/puerta.service\n",
+                      texto)
+        self.assertIn(f"huella {base}/puerta.service {sha(b'[Service]' + bytes([10]) + b'ExecStart=/tmp/x' + bytes([10]))}",
+                      texto)
+        self.assertNotIn("escondido", texto)
+
+    def test_enlace_con_nombre_raro_se_limpia(self):
+        base = os.path.join(self.carpeta, "systemd")
+        os.makedirs(base)
+        os.symlink("/destino con espacio\ny salto", os.path.join(base, "raro x.service"))
+        os.symlink("/" + "a" * 500, os.path.join(base, "largo.service"))
+        texto = self.foto(self.sitios(systemd=(base,)))
+        self.assertIn(f"enlace {base}/raro_x.service /destino_con_espacio_y_salto\n", texto)
+        for linea in texto.splitlines():
+            self.assertRegex(linea, LINEA)
+            self.assertLessEqual(len(linea), 700)
+
+    def test_dos_fotos_iguales_byte_a_byte(self):
+        base = os.path.join(self.carpeta, "systemd")
+        self.escribir("systemd/b.service", "b\n")
+        self.escribir("systemd/a.service", "a\n")
+        sitios = self.sitios(systemd=(base,))
+        self.assertEqual(self.foto(sitios), self.foto(sitios))
+        lineas = [l for l in self.foto(sitios).splitlines() if l.startswith("huella")]
+        self.assertEqual(lineas, sorted(lineas))
+
+
+@COMO_ROOT
+class DeCadaUsuario(ConCarpeta):
+    """ADR 0020: el crontab y los ficheros de la carpeta de cada usuario, leídos como ese usuario."""
+
+    GRUPO = OTRO + 7
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.casa = os.path.join(self.carpeta, "home", "ana")
+        os.makedirs(self.casa)
+        os.chown(self.casa, OTRO, OTRO)
+        os.chmod(self.casa, 0o700)
+        self.crontabs = os.path.join(self.carpeta, "spool", "crontabs")
+        os.makedirs(self.crontabs)
+        os.chown(self.crontabs, 0, self.GRUPO)
+        os.chmod(self.crontabs, 0o1730)
+        self.lista = [("ana", OTRO, OTRO, self.casa, "/bin/bash")]
+
+    def poner(self, ruta: str, texto: str, dueno: int = OTRO, modo: int = 0o600) -> str:
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        with open(ruta, "w", encoding="utf-8") as fichero:
+            fichero.write(texto)
+        os.chown(ruta, dueno, dueno)
+        os.chmod(ruta, modo)
+        return ruta
+
+    def test_crontab_de_un_usuario_se_lee_como_el(self):
+        self.poner(os.path.join(self.crontabs, "ana"), "* * * * * /tmp/x\n")
+        lineas = foto._crontabs(self.lista, self.crontabs, self.GRUPO)
+        self.assertEqual(lineas, [f"huella ~ana/crontab {sha(b'* * * * * /tmp/x' + bytes([10]))} {OTRO} 0600"])
+
+    def test_crontab_que_no_es_suyo_no_vale(self):
+        self.poner(os.path.join(self.crontabs, "ana"), "SECRETO\n", dueno=0)  # de root: ana no lo puede leer
+        self.assertEqual(foto._crontabs(self.lista, self.crontabs, self.GRUPO), ["huella ~ana/crontab sin-acceso"])
+        os.unlink(os.path.join(self.crontabs, "ana"))
+        os.symlink("/etc/shadow", os.path.join(self.crontabs, "ana"))
+        self.assertEqual(foto._crontabs(self.lista, self.crontabs, self.GRUPO), ["huella ~ana/crontab inseguro"])
+
+    def test_crontab_de_alguien_que_no_existe_no_sale(self):
+        self.poner(os.path.join(self.crontabs, "fantasma"), "x\n")
+        self.assertEqual(foto._crontabs(self.lista, self.crontabs, self.GRUPO), [])
+        self.assertEqual(foto._crontabs(self.lista, os.path.join(self.carpeta, "no-hay"), self.GRUPO), [])
+        self.assertEqual(foto._crontabs(self.lista, self.crontabs, None), [])  # sin grupo crontab, sin cron
+
+    def test_ficheros_de_la_carpeta_del_usuario(self):
+        self.poner(os.path.join(self.casa, ".bashrc"), "alias ls=ls\n")
+        self.poner(os.path.join(self.casa, ".profile"), "SECRETO\n", dueno=0)  # ana no lo puede leer
+        unidades = os.path.join(self.casa, ".config", "systemd", "user")
+        self.poner(os.path.join(unidades, "minero.service"), "[Service]\n")
+        os.makedirs(os.path.join(unidades, "default.target.wants"))
+        os.symlink("../minero.service", os.path.join(unidades, "default.target.wants", "minero.service"))
+        for ruta in (os.path.join(self.casa, ".config"), os.path.join(self.casa, ".config", "systemd"), unidades,
+                     os.path.join(unidades, "default.target.wants")):
+            os.chown(ruta, OTRO, OTRO, follow_symlinks=False)
+        entrar, systemd = foto._casas(self.lista)
+        self.assertEqual(entrar, [f"huella ~ana/.bashrc {sha(b'alias ls=ls' + bytes([10]))} {OTRO} 0600",
+                                  "huella ~ana/.profile sin-acceso"])
+        self.assertEqual(systemd, [
+            "enlace ~ana/.config/systemd/user/default.target.wants/minero.service ../minero.service",
+            f"huella ~ana/.config/systemd/user/minero.service {sha(b'[Service]' + bytes([10]))} {OTRO} 0600",
+        ])
+        self.assertNotIn("SECRETO", repr(entrar))
+
+    def test_una_respuesta_rara_de_la_casa_no_se_cree(self):
+        for respuesta in (b".bashrc " + b"a" * 64 + b" 0 0600 mentira", b"../../etc/shadow ausente",
+                          b".config/systemd/user/../../x ausente", b"otro-fichero ausente"):
+            with self.subTest(respuesta=respuesta):
+                self.assertEqual(foto._casas(self.lista, leer=lambda carpeta: respuesta), ([], []))
+
+
 class EnLaPasada(ConCarpeta):
     def setUp(self) -> None:
         super().setUp()
@@ -317,7 +481,7 @@ class FotoDeVerdad(unittest.TestCase):
 
     def test_formato(self):
         texto = foto.hacer().decode("utf-8")
-        self.assertTrue(texto.startswith("foto 1\n"))
+        self.assertTrue(texto.startswith("foto 2\nmira base\n"))
         self.assertIn("usuario root 0 0 ", texto)
         self.assertIsNone(re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", texto))
 
