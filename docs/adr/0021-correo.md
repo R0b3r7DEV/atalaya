@@ -172,8 +172,8 @@ lo ve todo. Lo que se esconde es cómo está configurada.
 - **Con el correo caído mucho tiempo**, `salida/` se llena a los 200 y los avisos nuevos solo se cuentan. Que alguien de
   fuera se entere de eso es trabajo del latido.
 - **Quien llega a root en menos de lo que tarda una pasada** puede parar el envío. Para eso está también el latido.
-- **Al actualizar un servidor que ya tenía Atalaya llega un aviso: «Usuario nuevo: atalaya-envio»**, con la nota de que
-  apt estaba trabajando. Es verdad y pasa una vez. Callar un nombre fijo le daría a un atacante uno con el que
+- **Al actualizar un servidor que ya tenía Atalaya llegan cinco avisos juntos:** «Usuario nuevo: atalaya-envio» y los
+  cambios de `passwd`, `shadow`, `group` y `gshadow` que trae. No cuentan como cadena de ataque. Es verdad y pasa una vez. Callar un nombre fijo le daría a un atacante uno con el que
   esconderse.
 - **Solo SMTP con usuario y clave.** Ni servidores sin contraseña ni OAuth.
 - Los avisos pueden acabar en el correo no deseado: `probar-correo` lo recuerda.
