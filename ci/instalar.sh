@@ -85,7 +85,9 @@ foto >/tmp/antes
 echo "== Instalar"
 apt-get install -qq -y "$deb" >/dev/null
 [[ "$(getent passwd atalaya)" == *:/var/lib/atalaya:/usr/sbin/nologin ]] || falla "el usuario atalaya no está como debe"
-[[ "$(getent passwd atalaya-envio)" == *:/var/lib/atalaya/envio:/usr/sbin/nologin ]] || falla "el usuario atalaya-envio"
+# Sin carpeta personal: la suya de datos está tapada en las unidades del recolector, y la foto la contaría como ilegible
+# (seis avisos críticos y una cadena de ataque falsa al actualizar, visto en el laboratorio).
+[[ "$(getent passwd atalaya-envio)" == *:/nonexistent:/usr/sbin/nologin ]] || falla "el usuario atalaya-envio"
 permisos
 for parte in recoger sistema analizar paises; do
   [ "$(systemctl is-enabled "atalaya-$parte.timer")" = "enabled" ] || falla "atalaya-$parte.timer no está activado"
