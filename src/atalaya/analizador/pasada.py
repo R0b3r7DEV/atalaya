@@ -345,22 +345,26 @@ def _servicios(lote, estado: dict) -> Evento:
 def _sin_vigilar(lote, estado: dict) -> list[Evento]:
     """El software que apt no actualiza, como eventos (ADR 0019). El analizador recuerda desde cuándo está cada cosa;
     la marca solo cambia cuando aparece algo nuevo: si cambia una versión o desaparece algo, el aviso es el mismo."""
-    cosas, momento = lote.medidas["sin_vigilar"]["cosas"], lote.momento
+    cosas, cuantas, momento = lote.medidas["sin_vigilar"]["cosas"], lote.medidas["sin_vigilar"]["cuantas"], lote.momento
     ahora = int(momento.timestamp())
     antes = estado["sin_vigilar"] if isinstance(estado["sin_vigilar"], dict) else {}
     claves = [f"{c['que']}:{c['ruta']}" for c in cosas]
     nuevas = [clave not in antes for clave in claves]
-    estado["sin_vigilar"] = {clave: antes.get(clave, ahora) for clave in claves}
+    estado["sin_vigilar"] = {
+        clave: antes[clave] if type(antes.get(clave)) is int else ahora for clave in claves
+    }
     if any(nuevas):
         estado["sin_vigilar_marca"] = ahora
     if not cosas:
         estado["sin_vigilar_marca"] = None
-    marca = estado["sin_vigilar_marca"]
-    texto = datetime.fromtimestamp(marca, momento.tzinfo).strftime("%Y-%m-%dT%H:%M") if marca is not None else ""
+    def minuto(segundos: "int | None") -> str:
+        return datetime.fromtimestamp(segundos, momento.tzinfo).strftime("%Y-%m-%dT%H:%M") if segundos else ""
+
     eventos = [Evento("sistema.sin_vigilar_resumen", momento, "medidas",
-                      {"cuantas": len(cosas), "nuevas": sum(nuevas), "marca": texto})]
-    for cosa, nueva in zip(cosas, nuevas):
-        eventos.append(Evento("sistema.sin_vigilar", momento, "medidas", {**cosa, "nuevo": int(nueva)}))
+                      {"cuantas": cuantas, "nuevas": sum(nuevas), "marca": minuto(estado["sin_vigilar_marca"])})]
+    for cosa, nueva, clave in zip(cosas, nuevas, claves):
+        datos = {**cosa, "nuevo": int(nueva), "desde": minuto(estado["sin_vigilar"][clave])}
+        eventos.append(Evento("sistema.sin_vigilar", momento, "medidas", datos))
     return eventos
 
 

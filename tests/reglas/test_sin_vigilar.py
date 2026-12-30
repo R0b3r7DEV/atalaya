@@ -15,7 +15,8 @@ def eventos(*cosas, marca="2026-12-28T12:00", cuantas=None):
     nuevas = sum(c.get("nuevo", 0) for c in cosas)
     salida = [Evento("sistema.sin_vigilar_resumen", AHORA, "medidas",
                      {"cuantas": len(cosas) if cuantas is None else cuantas, "nuevas": nuevas, "marca": marca})]
-    salida += [Evento("sistema.sin_vigilar", AHORA, "medidas", {"nuevo": 0, **c}) for c in cosas]
+    salida += [Evento("sistema.sin_vigilar", AHORA, "medidas", {"nuevo": 0, "desde": "2026-12-01T10:00", **c})
+               for c in cosas]
     return salida
 
 
@@ -29,7 +30,7 @@ class SinVigilar(unittest.TestCase):
         self.assertEqual(aviso.titulo, "Hay software que apt no actualiza: WordPress 6.4.2 en /var/www/blog y 2 más")
         self.assertEqual((aviso.gravedad, aviso.tipo, aviso.grupo), (Gravedad.URGENTE, "sistema.sin_vigilar",
                                                                        "sistema.sin_vigilar"))
-        self.assertEqual((aviso.clave, aviso.repetir), ("sistema.sin_vigilar:2026-12-28T12:00", 30 * 86400))
+        self.assertEqual((aviso.clave, aviso.repetir), ("sistema.sin_vigilar:2026-12-01T10:00", 30 * 86400))
         lineas = aviso.cuerpo.splitlines()
         self.assertIn("- WordPress 6.4.2 en /var/www/blog: plugins: akismet 5.3. Desde su panel, o con wp core update "
                       "y wp plugin update --all.", lineas)
@@ -50,6 +51,12 @@ class SinVigilar(unittest.TestCase):
         (aviso,) = avisos(WORDPRESS, PIP, WEB, opciones=opciones)
         self.assertEqual(aviso.titulo, "Hay software que apt no actualiza: 12 paquetes de pip")
         self.assertEqual(avisos(WORDPRESS, WEB, opciones=opciones), [])
+
+    def test_la_clave_es_lo_mas_nuevo_que_no_se_ignora(self):
+        nuevo = {**WEB, "ruta": "eager_turing", "nuevo": 1, "desde": "2026-12-28T12:00"}
+        self.assertEqual(avisos(WORDPRESS, nuevo)[0].clave, "sistema.sin_vigilar:2026-12-28T12:00")
+        (aviso,) = avisos(WORDPRESS, nuevo, opciones={**OPCIONES, "ignorar": ("docker:*",)})
+        self.assertEqual(aviso.clave, "sistema.sin_vigilar:2026-12-01T10:00")  # el contenedor no cambia nada
 
     def test_nada_no_avisa(self):
         self.assertEqual(avisos(marca=""), [])

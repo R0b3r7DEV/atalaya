@@ -42,10 +42,10 @@ class Buscar(ConCarpeta):
                       json.dumps({"name": "@grupo/cosa", "version": "1.2.3"}))
         cosas, _ = self.buscar()
         self.assertEqual(cosas, [
-            {"que": "npm", "ruta": "/usr/local/lib/node_modules", "version": "",
-             "detalle": "1 paquete: @grupo/cosa 1.2.3"},
             {"que": "pip", "ruta": "/usr/local/lib/python3.13/dist-packages", "version": "",
              "detalle": "1 paquete: requests 2.31.0"},
+            {"que": "npm", "ruta": "/usr/local/lib/node_modules", "version": "",
+             "detalle": "1 paquete: @grupo/cosa 1.2.3"},
         ])
 
     def test_wordpress_con_plugins_y_temas(self):
@@ -117,9 +117,43 @@ class Buscar(ConCarpeta):
         cosas, problemas = self.buscar()
         self.assertEqual(problemas, [])
         self.assertEqual(cosas, [
-            {"que": "npm", "ruta": "/usr/local/lib/node_modules", "version": "", "detalle": "1 paquete: roto"},
             {"que": "wordpress", "ruta": "/var/www/blog", "version": "", "detalle": ""},
+            {"que": "npm", "ruta": "/usr/local/lib/node_modules", "version": "", "detalle": "1 paquete: roto"},
         ])
+
+    def test_un_wordpress_con_muchos_plugins_y_temas_sigue_saliendo(self):
+        self.escribir("var/www/blog/wp-includes/version.php", VERSION_WP)
+        plugin, tema = "p" * 88, "t" * 87  # con la versión, 95 cada uno: el máximo de cada lista
+        self.escribir(f"var/www/blog/wp-content/plugins/{plugin}/{plugin}.php", "<?php\n/* Version: 5.3.10 */\n")
+        self.escribir(f"var/www/blog/wp-content/themes/{tema}/style.css", "/* Version: 13.4.2 */\n")
+        datos, _ = sin_vigilar.hacer(lambda: sin_vigilar.salida(self.carpeta).encode(), self.carpeta)
+        (wordpress,) = datos["cosas"]
+        self.assertLessEqual(len(wordpress["detalle"]), 200)
+        self.assertTrue(wordpress["detalle"].startswith("plugins: "), wordpress["detalle"])
+        self.assertIn("; temas: ", wordpress["detalle"])
+
+    def test_un_plugin_raro_no_tira_el_wordpress(self):
+        self.escribir("var/www/blog/wp-includes/version.php", VERSION_WP)
+        self.escribir("var/www/blog/wp-content/plugins/mi  plugin/mi  plugin.php",
+                      "<?php\n/* Version: 1\x1b[31m */\n")
+        self.carpeta_("var/www/blog/wp-content/plugins/a\x01")
+        self.escribir("var/www/blog/wp-content/plugins/litespeed-cache/litespeed-cache.php",
+                      "<?php\n/* Version: 6.5.0.1 */\n")
+        self.escribir("var/www/blog/wp-content/plugins/akismet/akismet.php", "<?php\n/* Version: 5.3 */\n")
+        datos, problemas = sin_vigilar.hacer(lambda: sin_vigilar.salida(self.carpeta).encode(), self.carpeta)
+        self.assertEqual(problemas, [])
+        (wordpress,) = datos["cosas"]
+        self.assertEqual(wordpress["detalle"], "plugins: a, akismet 5.3, litespeed-cache, mi plugin 1 [31m")
+
+    def test_lo_mas_importante_primero_y_el_hijo_manda_cien(self):
+        self.escribir("var/www/blog/wp-includes/version.php", VERSION_WP)
+        for numero in range(120):
+            self.carpeta_(f"opt/a{numero:03}")
+        salida = json.loads(sin_vigilar.salida(self.carpeta))
+        self.assertEqual((len(salida["cosas"]), salida["cuantas"]), (100, 121))
+        self.assertEqual(salida["cosas"][0]["que"], "wordpress")
+        datos, _ = sin_vigilar.hacer(lambda: json.dumps(salida).encode(), self.carpeta)
+        self.assertEqual((datos["cosas"][0]["que"], len(datos["cosas"]), datos["cuantas"]), ("wordpress", 100, 121))
 
     def test_como_programa_escribe_json(self):
         self.carpeta_("opt/miapp")
@@ -162,32 +196,33 @@ class Docker(ConCarpeta):
         self.escribir("var/lib/docker/containers/d4/config.v2.json", "no es json")
         self.assertEqual(sin_vigilar.docker(self.carpeta), [
             {"que": "docker", "ruta": "raro", "version": "", "detalle": ""},
-            {"que": "docker", "ruta": "viejo", "version": "", "detalle": "imagen redis:6 (parado)"},
             {"que": "docker", "ruta": "web", "version": "", "detalle": "imagen nginx:1.25"},
         ])
 
     def test_sin_docker(self):
         self.assertEqual(sin_vigilar.docker(self.carpeta), [])
-        self.assertEqual(sin_vigilar.hacer(lambda: b'{"cosas": [], "problemas": []}', self.carpeta),
+        self.assertEqual(sin_vigilar.hacer(lambda: b'{"cosas": [], "cuantas": 0, "problemas": []}', self.carpeta),
                          ({"cosas": [], "cuantas": 0}, []))
 
     def test_el_hijo_falla_o_miente(self):
+        self.contenedor("a1", {"Name": "/web", "Config": {"Image": "nginx:1.25"}, "State": {"Running": True}})
         self.assertEqual(sin_vigilar.hacer(lambda: None, self.carpeta), (
-            {"cosas": [], "cuantas": 0}, ["software sin vigilar: la búsqueda como nobody no ha funcionado"]))
+            None, ["software sin vigilar: la búsqueda como nobody no ha funcionado"]))
         self.assertEqual(sin_vigilar.hacer(lambda: b"no es json", self.carpeta)[1],
                          ["software sin vigilar: la búsqueda como nobody no ha funcionado"])
         mil = json.dumps({"cosas": [cosa(ruta=f"/opt/a{n:04}") for n in range(1000)] + [cosa(que="x")],
-                          "problemas": ["uno", 7, "z" * 500]}).encode()
+                          "cuantas": 1001, "problemas": ["uno", 7, "z" * 500]}).encode()
         datos, problemas = sin_vigilar.hacer(lambda: mil, self.carpeta)
-        self.assertEqual((len(datos["cosas"]), datos["cuantas"]), (100, 1000))
+        self.assertEqual((len(datos["cosas"]), datos["cuantas"]), (100, 1001))  # y el contenedor web
+        self.assertEqual(datos["cosas"][0]["que"], "docker")
         self.assertEqual(problemas, [
             "uno", "z" * 299 + "…", "software sin vigilar: 1 cosa descartada (forma no válida)"])
 
     def test_hacer_junta_las_dos_partes(self):
         self.escribir("var/lib/docker/containers/a1/config.v2.json",
                       json.dumps({"Name": "/web", "Config": {"Image": "nginx:1.25"}, "State": {"Running": True}}))
-        datos, problemas = sin_vigilar.hacer(lambda: json.dumps({"cosas": [cosa()], "problemas": []}).encode(),
-                                             self.carpeta)
+        datos, problemas = sin_vigilar.hacer(
+            lambda: json.dumps({"cosas": [cosa()], "cuantas": 1, "problemas": []}).encode(), self.carpeta)
         self.assertEqual(([c["que"] for c in datos["cosas"]], datos["cuantas"], problemas), (["docker", "pip"], 2, []))
 
 

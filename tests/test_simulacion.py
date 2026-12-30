@@ -65,6 +65,15 @@ class Leer(ConJournalctl):
         despues.pop(os.path.join(self.bin, "llamadas.txt"))  # lo apunta el journalctl de mentira
         self.assertEqual(despues, antes)
 
+    def test_si_la_busqueda_falla_lo_dice(self):
+        self.escribir("conf/atalaya.conf", "[foto]\nactiva = no\n")
+        fallo = "software sin vigilar: la búsqueda como nobody no ha funcionado"
+        leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl, None,
+                             lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,), al_dia(), lambda: [],
+                             lambda: (None, [fallo]))
+        self.assertEqual((leido.sin_vigilar, "sin_vigilar" in lote.medidas), (False, False))
+        self.assertIn(fallo, leido.problemas)
+
     def test_lo_que_no_se_puede_leer_es_un_problema(self):
         self.escribir("conf/atalaya.conf", (
             f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.carpeta}/log/no.log\n"

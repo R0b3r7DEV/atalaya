@@ -23,7 +23,7 @@ Los requisitos R1 a R23 son los del [modelo de amenazas](0003-modelo-de-amenazas
 | npm para todo el sistema | `/usr/local/lib/node_modules/*/package.json` (también `@grupo/*`) | Cuántos paquetes, y los primeros por nombre y versión |
 | WordPress | En `/var/www` y `/srv`: `wp-includes/version.php` (`$wp_version`); sus plugins (`wp-content/plugins/<p>/<p>.php`, cabecera `Version:`) y temas (`style.css`) | La ruta, la versión, y los plugins y temas con la suya |
 | Proyectos con Composer, npm o Python | En `/var/www` y `/srv`: `vendor/composer/installed.json`, `package-lock.json`, `pyvenv.cfg` | La ruta y cuántos paquetes |
-| Contenedores de Docker | `/var/lib/docker/containers/*/config.v2.json` | El nombre y la imagen de cada uno |
+| Contenedores de Docker | `/var/lib/docker/containers/*/config.v2.json` | El nombre y la imagen de cada uno en marcha (los parados no: los de nombre al azar avisarían cada vez) |
 
 Lo que no se mira: `/home` (lo decidió el usuario: son carpetas personales y la unidad solo las ve en lectura), snap
 (se actualiza solo), flatpak, gems de Ruby, Podman y lo que esté más hondo de 4 niveles en `/var/www` o `/srv`.
@@ -43,6 +43,14 @@ En la parte `sistema` del recolector, una vez al día (`[medidas] sin_vigilar = 
   con caracteres de una lista cerrada, versiones de hasta 40. Lo que no la cumpla se descarta y se apunta como problema.
   Si una ruta lleva una IP (R16), se cambia por «(ruta con una IP)».
 
+- **Lo más importante primero**: WordPress, Docker, Composer, proyectos de npm y de Python, programas, pip y npm.
+  Si hay más de 100 cosas, se guardan esas 100 y cuántas hay en total.
+- **Un nombre raro no tira nada**: cada nombre y versión de un plugin, un paquete o un programa se limpia por
+  separado; si tiene forma de IP (una versión como `6.5.0.1`), se queda sin la versión. El resto de la lista sigue.
+- **Si la búsqueda como `nobody` falla** (tarda, habla de más o no responde), el lote no lleva nada, se dice como
+  problema y se vuelve a mirar al día siguiente. El analizador conserva lo que sabía: si no, al día siguiente todo
+  parecería nuevo.
+
 No hacen falta permisos nuevos: la unidad ya tiene `CAP_SETUID` y `CAP_SETGID` para lanzar apt como `nobody`.
 
 ### Qué dice: un mensaje, y uno al mes mientras siga ahí
@@ -55,6 +63,8 @@ La regla nueva `sin_vigilar`:
   el contenedor, o el programa de quien lo instaló.
 - **Un recordatorio cada 30 días** mientras quede algo (`repetir`, [ADR 0018](0018-sistema-al-dia.md)).
 - Que **desaparezca** algo o que **cambie la versión** no avisa: es lo que se quiere.
+- La clave del aviso es cuándo apareció lo más nuevo **de lo que no se ignora**: lo que el cliente ignora no hace que
+  se vuelva a mandar.
 - **El parte diario** lleva siempre la línea «Sin vigilar por apt: …», o «nada fuera de apt».
 - Opciones, para adaptarlo a cada cliente: `ignorar` (rutas o `docker:<nombre>` que el cliente ya vigila por su
   cuenta) y `repetir_dias` (30).

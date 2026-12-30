@@ -586,12 +586,21 @@ class SinVigilar(ConAnalizador):
         dia = timedelta(days=1)
         marca, hoy = self.buscar(AHORA, cosa())
         self.assertEqual(marca, int(AHORA.timestamp()))
-        self.assertEqual(hoy, {"cuantas": 1, "lista": [{**cosa(), "nuevo": 1}]})
+        self.assertEqual(hoy, {"cuantas": 1, "lista": [{**cosa(), "nuevo": 1, "desde": "2026-12-28T12:00"}]})
         marca, hoy = self.buscar(AHORA + dia, cosa())
         self.assertEqual((marca, hoy["lista"][0]["nuevo"]), (int(AHORA.timestamp()), 0))
         marca, hoy = self.buscar(AHORA + 2 * dia, cosa(), cosa("pip", "/usr/local/lib/python3.13/dist-packages", ""))
         self.assertEqual(marca, int((AHORA + 2 * dia).timestamp()))
         self.assertEqual([c["nuevo"] for c in hoy["lista"]], [0, 1])
+
+    def test_cuenta_el_total_aunque_no_quepa(self):
+        medidas = {"carga": [0.1, 0.1, 0.1], "nucleos": 2, "discos": [],
+                   "sin_vigilar": {"cosas": [cosa()], "cuantas": 250}}
+        self.lote(momento=AHORA, medidas=medidas)
+        self.analizar(AHORA)
+        self.assertEqual(self.estado()["dias"]["2026-12-28"]["sin_vigilar"]["cuantas"], 250)
+        titulos = [m["titulo"] for m in self.mensajes() if m["tipo"] == "sistema.sin_vigilar"]
+        self.assertEqual(titulos, ["Hay software que apt no actualiza: WordPress 6.4.2 en /var/www/blog y 249 más"])
 
     def test_cambiar_de_version_o_desaparecer_no_cambia_la_marca(self):
         dia = timedelta(days=1)

@@ -1,9 +1,11 @@
 """Avisa del software que apt no actualiza: WordPress, pip, npm, Composer, Docker, /opt… (ADR 0019).
 
 Un solo mensaje con todo, cuando aparece algo nuevo (lo nuevo va marcado), y un recordatorio cada «repetir_dias»
-mientras quede algo. Que cambie una versión o que desaparezca algo no avisa. Va como urgente, con su propio grupo
-de cupo: no gasta el de los ataques. Atalaya no tiene red, así que no sabe si una versión tiene fallos: solo dice qué
-hay, dónde, y quién lo tiene que actualizar.
+mientras quede algo. La clave es el «desde» más nuevo de lo que no se ignora: lo ignorado (un contenedor con nombre
+al azar) no hace que se vuelva a mandar, y si desaparece lo más nuevo, la clave vuelve a una ya mandada. Que cambie
+una versión o que desaparezca algo no avisa. Va como urgente, con su propio grupo de cupo: no gasta el de los ataques.
+Atalaya no tiene red, así que no sabe si una versión tiene fallos: solo dice qué hay, dónde, y quién lo tiene que
+actualizar.
 """
 
 import fnmatch
@@ -117,5 +119,6 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
     lineas.append(FINAL)
     yield Aviso(
         tipo=TIPO, gravedad=Gravedad.URGENTE, titulo=titulo, cuerpo="\n".join(lineas),
-        clave=f"{TIPO}:{resumen.datos['marca']}", grupo=TIPO, repetir=opciones["repetir_dias"] * 86400,
+        clave=f"{TIPO}:{max(str(c.get('desde', '')) for c in vistas)}", grupo=TIPO,
+        repetir=opciones["repetir_dias"] * 86400,
     )

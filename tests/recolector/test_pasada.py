@@ -159,6 +159,23 @@ class ConMedidas(Pasada):
         self.assertIn("sin_vigilar", self.lote(resumen)["medidas"])
         self.assertEqual(len(llamadas), 2)
 
+    def test_si_la_busqueda_falla_no_va_nada_y_se_reintenta_manana(self):
+        from datetime import timedelta
+
+        medida = {"carga": [0.1, 0.2, 0.3], "nucleos": 2, "discos": []}
+        fallo = "software sin vigilar: la búsqueda como nobody no ha funcionado"
+        llamadas = []
+
+        def mirar():
+            llamadas.append(1)
+            return None, [fallo]
+
+        resumen = self.pasar_con(AHORA, lambda: dict(medida), sin_vigilar=mirar)
+        self.assertNotIn("sin_vigilar", self.lote(resumen)["medidas"])
+        self.assertEqual((resumen.sin_vigilar, resumen.problemas), (False, [fallo]))
+        self.pasar_con(AHORA + timedelta(hours=1), lambda: dict(medida), sin_vigilar=mirar)
+        self.assertEqual(len(llamadas), 1)
+
     def test_sin_vigilar_apagado(self):
         self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.registro}\n"
                         "[medidas]\nsin_vigilar = no\n")

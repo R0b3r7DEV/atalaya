@@ -33,6 +33,9 @@ QUE = frozenset({"programa", "pip", "npm", "wordpress", "composer", "npm_proyect
 RUTA = re.compile(r"/[^\x00-\x1f\x7f]{0,199}")
 CONTENEDOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 IMAGEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,180}")
+# Lo más importante primero: lo que tiene la web delante. Así es lo que sale en el título y lo que cabe si hay mucho.
+PRIORIDAD = {"wordpress": 0, "docker": 1, "composer": 2, "npm_proyecto": 3, "python": 4, "programa": 5, "pip": 6,
+             "npm": 7}
 FALLO_HIJO = "software sin vigilar: la búsqueda como nobody no ha funcionado"
 
 VERSION_WP = re.compile(rb"\$wp_version\s*=\s*'([^'\n]{1,40})'")
@@ -143,7 +146,7 @@ class _Busqueda:
         return ruta in self.dpkg
 
     def anadir(self, que: str, ruta: str, version: str = "", detalle: str = "") -> None:
-        self.cosas.append({"que": que, "ruta": ruta, "version": version, "detalle": detalle})
+        self.cosas.append({"que": que, "ruta": limpiar(ruta, 200), "version": limpiar(version, 40), "detalle": detalle})
 
     # --- Sitios fijos ---------------------------------------------------------------------------------------
 
@@ -161,7 +164,8 @@ class _Busqueda:
             if fd is None:
                 continue
             try:
-                nombres = [n for n, _ in self.entradas(fd) if not self.es_de_dpkg(f"/{carpeta}/{n}")]
+                nombres = [t for n, _ in self.entradas(fd) if not self.es_de_dpkg(f"/{carpeta}/{n}")
+                           for t in [trozo(n)] if t]
             finally:
                 os.close(fd)
             if nombres:
@@ -187,7 +191,9 @@ class _Busqueda:
             for final in (".dist-info", ".egg-info"):
                 if nombre.endswith(final):
                     paquete, _, version = nombre[: -len(final)].partition("-")
-                    paquetes.append(f"{paquete} {version.split('-')[0]}".strip())
+                    texto = trozo(paquete, version.split("-")[0])
+                    if texto:
+                        paquetes.append(texto)
         return paquetes
 
     def npm(self) -> None:
@@ -205,15 +211,16 @@ class _Busqueda:
                             paquetes.append(self.paquete_npm(fd, (nombre, interior), f"{nombre}/{interior}"))
                 else:
                     paquetes.append(self.paquete_npm(fd, (nombre,), nombre))
+            paquetes = [p for p in paquetes if p]
         finally:
             os.close(fd)
         if paquetes:
             self.anadir("npm", "/usr/local/lib/node_modules", detalle=paquetes_texto(paquetes))
 
-    def paquete_npm(self, fd: int, partes: "tuple[str, ...]", nombre: str) -> str:
+    def paquete_npm(self, fd: int, partes: "tuple[str, ...]", nombre: str) -> "str | None":
         datos = _json(self.leer(fd, (*partes, "package.json")))
         version = datos.get("version") if isinstance(datos, dict) else None
-        return f"{nombre} {version}" if isinstance(version, str) else nombre
+        return trozo(nombre, version if isinstance(version, str) else "")
 
     # --- Webs y proyectos -----------------------------------------------------------------------------------
 
@@ -264,10 +271,11 @@ class _Busqueda:
                 if not es_carpeta:
                     continue
                 datos = self.leer(fd, (*partes, "wp-content", carpeta, nombre, fichero or f"{nombre}.php"), 8192)
-                cual = _primera(VERSION_CABECERA, datos)
-                encontrados.append(f"{nombre} {cual}" if cual else nombre)
-            if encontrados:
-                trozos.append(f"{palabra}: {unir(encontrados, 95)}")
+                texto = trozo(nombre, _primera(VERSION_CABECERA, datos))
+                if texto:
+                    encontrados.append(texto)
+            if encontrados:  # cada lista con su parte: juntas no pasan de MAXIMO_DETALLE
+                trozos.append(f"{palabra}: {unir(encontrados, 90)}")
         self.anadir("wordpress", ruta, version, "; ".join(trozos))
 
     def entorno(self, fd: int, partes: "tuple[str, ...]", ruta: str) -> None:
@@ -277,6 +285,19 @@ class _Busqueda:
             if es_carpeta and nombre.startswith("python"):
                 paquetes += self.dist_info(fd, (*partes, "lib", nombre, "site-packages"))
         self.anadir("python", ruta, version, cuantos(len(paquetes)))
+
+
+def trozo(nombre: str, version: str = "") -> "str | None":
+    """«nombre versión» para un detalle, limpio: un nombre o una versión raros no tiran la cosa entera. Si lleva algo
+    con forma de IP (R16, como la versión 6.5.0.1), sin la versión; si aun así, nada."""
+    texto = limpiar(f"{nombre} {version}", 80)
+    if unidad_con_ip(texto):
+        texto = limpiar(nombre, 80)
+    return texto if texto and not unidad_con_ip(texto) else None
+
+
+def _orden(cosa: dict) -> tuple:
+    return PRIORIDAD.get(cosa["que"], 99), cosa["ruta"]
 
 
 def _json(datos: "bytes | None") -> object:
@@ -319,7 +340,7 @@ def buscar(raiz: str = "/") -> "tuple[list[dict], list[str]]":
             parte()
     except Cortada:
         problemas.append(f"software sin vigilar: búsqueda cortada a las {MAXIMO_CARPETAS} carpetas")
-    return sorted(busqueda.cosas, key=lambda c: (c["que"], c["ruta"])), problemas
+    return sorted(busqueda.cosas, key=_orden), problemas
 
 
 # --- Como root ----------------------------------------------------------------------------------------------
@@ -363,12 +384,12 @@ def docker(raiz: str = "/") -> "list[dict]":
             nombre = datos["Name"].lstrip("/")
             if not CONTENEDOR.fullmatch(nombre):
                 continue
-            imagen = (datos.get("Config") or {}).get("Image") if isinstance(datos.get("Config"), dict) else None
-            detalle = ""
-            if isinstance(imagen, str) and IMAGEN.fullmatch(imagen):
-                estado = datos.get("State")
-                parado = isinstance(estado, dict) and estado.get("Running") is False
-                detalle = f"imagen {imagen}" + (" (parado)" if parado else "")
+            estado = datos.get("State")
+            if isinstance(estado, dict) and estado.get("Running") is False:
+                continue  # parado: los de nombre al azar (docker run sin --name) avisarían cada vez
+            configuracion = datos.get("Config")
+            imagen = configuracion.get("Image") if isinstance(configuracion, dict) else None
+            detalle = f"imagen {imagen}" if isinstance(imagen, str) and IMAGEN.fullmatch(imagen) else ""
             cosas.append({"que": "docker", "ruta": nombre, "version": "", "detalle": detalle})
     finally:
         os.close(fd)
@@ -381,7 +402,8 @@ def _texto(valor: object, maximo: int) -> bool:
 
 def _forma(cosa: object) -> "dict | None":
     """La cosa con su forma exacta, o None. R16: lo que lleve una IP se cambia."""
-    if not isinstance(cosa, dict) or set(cosa) != {"que", "ruta", "version", "detalle"} or cosa["que"] not in QUE:
+    if (not isinstance(cosa, dict) or set(cosa) != {"que", "ruta", "version", "detalle"}
+            or not isinstance(cosa["que"], str) or cosa["que"] not in QUE):
         return None
     ruta, version, detalle = cosa["ruta"], cosa["version"], cosa["detalle"]
     patron = CONTENEDOR if cosa["que"] == "docker" else RUTA
@@ -405,28 +427,38 @@ def validar(cosas: object) -> "tuple[list[dict], int]":
     return validas[:MAXIMO_COSAS], len(cosas) - len(validas)
 
 
-def hacer(lanzar=lanzar_hijo, raiz: str = "/") -> "tuple[dict, list[str]]":
-    """Lo que va al lote: {«cosas»: como mucho 100, por (que, ruta); «cuantas»: todas}, y los problemas."""
+def hacer(lanzar=lanzar_hijo, raiz: str = "/") -> "tuple[dict | None, list[str]]":
+    """Lo que va al lote: {«cosas»: como mucho 100, lo más importante primero; «cuantas»: todas}, y los problemas.
+
+    None si la búsqueda como nobody ha fallado: no se sabe qué hay, y el analizador conserva lo que sabía (si no,
+    al día siguiente todo parecería nuevo).
+    """
     problemas: list[str] = []
     crudo = _json(lanzar())
-    if not isinstance(crudo, dict) or not isinstance(crudo.get("cosas"), list):
-        problemas.append(FALLO_HIJO)
-        crudo = {"cosas": [], "problemas": []}
+    if (
+        not isinstance(crudo, dict) or not isinstance(crudo.get("cosas"), list)
+        or type(crudo.get("cuantas")) is not int or not len(crudo["cosas"]) <= crudo["cuantas"] <= 1_000_000
+    ):
+        return None, [FALLO_HIJO]
     if isinstance(crudo.get("problemas"), list):
         problemas += [limpiar(p, 300) for p in crudo["problemas"] if isinstance(p, str)][:5]
-    todas = list(crudo["cosas"]) + docker(raiz)
+    contenedores = docker(raiz)
+    todas = list(crudo["cosas"]) + contenedores
     validas = [f for f in (_forma(c) for c in todas) if f is not None]
     descartadas = len(todas) - len(validas)
     if descartadas:
         problemas.append(f"software sin vigilar: {descartadas} cosa{'s' if descartadas > 1 else ''} "
                          f"descartada{'s' if descartadas > 1 else ''} (forma no válida)")
-    validas.sort(key=lambda c: (c["que"], c["ruta"]))
-    return {"cosas": validas[:MAXIMO_COSAS], "cuantas": len(validas)}, problemas
+    validas.sort(key=_orden)
+    cuantas = crudo["cuantas"] + len(contenedores) - descartadas
+    return {"cosas": validas[:MAXIMO_COSAS], "cuantas": max(cuantas, len(validas[:MAXIMO_COSAS]))}, problemas
 
 
 def salida(raiz: str = "/") -> str:
+    """Lo que el hijo devuelve a root: como mucho 100 cosas, lo más importante primero, y cuántas hay."""
     cosas, problemas = buscar(raiz)
-    return json.dumps({"cosas": cosas, "problemas": problemas}, ensure_ascii=True)
+    return json.dumps({"cosas": cosas[:MAXIMO_COSAS], "cuantas": len(cosas), "problemas": problemas},
+                      ensure_ascii=True)
 
 
 if __name__ == "__main__":

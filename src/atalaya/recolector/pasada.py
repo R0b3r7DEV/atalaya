@@ -268,7 +268,8 @@ def _sin_vigilar(hacer, ajustes_medidas, buscado, momento, datos_medidas, resume
     except (OSError, ValueError) as error:
         resumen.problemas.append(limpiar(f"software sin vigilar: {error}", 300))
         return ahora
-    datos_medidas["sin_vigilar"] = datos
+    if datos is not None:  # None: la búsqueda ha fallado; no se sabe qué hay, y se vuelve a mirar mañana
+        datos_medidas["sin_vigilar"] = datos
     resumen.problemas.extend(limpiar(problema, 300) for problema in problemas)
     return ahora
 

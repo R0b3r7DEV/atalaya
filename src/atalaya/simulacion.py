@@ -110,7 +110,9 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
                 crudo["actualizaciones"], problemas = hacer_actualizaciones()
                 resultado.problemas.extend(limpiar(problema, 300) for problema in problemas)
             if leidos.medidas.sin_vigilar:  # también siempre: lo que diría hoy
-                crudo["sin_vigilar"], problemas = hacer_sin_vigilar()
+                datos_sin_vigilar, problemas = hacer_sin_vigilar()
+                if datos_sin_vigilar is not None:
+                    crudo["sin_vigilar"] = datos_sin_vigilar
                 resultado.problemas.extend(limpiar(problema, 300) for problema in problemas)
             # Por JSON y por la misma validación que al leer un lote: el analizador recibe exactamente eso.
             lote.medidas = lotes._medidas(json.loads(json.dumps(crudo)))
