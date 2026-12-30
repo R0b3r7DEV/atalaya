@@ -1,6 +1,6 @@
 # 0019. Avisar del software que apt no actualiza
 
-Fecha: 2026-12-30 · Estado: propuesta
+Fecha: 2026-12-30 · Estado: aceptada
 
 El [ADR 0018](0018-sistema-al-dia.md) avisa si el servidor no está al día. Pero «al día» solo lo puede decir de lo que
 instaló apt. Un WordPress, los paquetes de pip o de npm, los contenedores de Docker y los programas copiados a `/opt` o
