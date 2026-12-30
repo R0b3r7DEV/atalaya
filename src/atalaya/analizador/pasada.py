@@ -12,7 +12,7 @@ import socket
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from atalaya.nucleo import config, entradas, esquema, modulos, paises
+from atalaya.nucleo import config, entradas, esquema, mensajes, modulos, paises
 from atalaya.nucleo.contratos import Aviso, Contexto, ContratoRoto, Evento, Gravedad
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas
 from atalaya.nucleo.texto import cortar_linea, limpiar
@@ -149,7 +149,7 @@ def _pasada(
                 resumen.problemas.append(f"lote {nombre} descartado: {error}")
 
     def dejar(aviso: Aviso, clase: str, servidor: str) -> bool:
-        return salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, clase, ahora, servidor), ahora)
+        return salida.escribir(propia_fd, salida_fd, mensajes.crear(aviso, clase, ahora, servidor), ahora)
 
     decidir(cfg, cargados, contexto, ahora, estado, cargar(), con_paises, dejar, resumen)
     estado["procesados"] = sorted(contados)
