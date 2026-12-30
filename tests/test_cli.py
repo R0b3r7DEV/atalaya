@@ -56,5 +56,46 @@ class OrdenVersion(unittest.TestCase):
         self.assertTrue(salida.getvalue().startswith("atalaya "))
 
 
+class OrdenEnviar(ConCarpeta):
+    def ejecutar(self, clave: "str | None", **resultado):
+        import contextlib
+        import os
+        from unittest import mock
+
+        from atalaya.envio import pasada
+
+        entorno = {}
+        if clave is not None:
+            self.escribir("cred/correo", clave, 0o400)
+            entorno["CREDENTIALS_DIRECTORY"] = os.path.join(self.carpeta, "cred")
+        salida = io.StringIO()
+        with mock.patch.dict(os.environ, entorno, clear=True), contextlib.redirect_stdout(salida), \
+                mock.patch.object(pasada, "pasada", return_value=pasada.Resumen(**resultado)) as falsa:
+            codigo = cli.main(["enviar"])
+        return codigo, salida.getvalue(), falsa
+
+    def test_con_clave(self):
+        codigo, texto, falsa = self.ejecutar("s3cr3t0 con espacios\n", correos=1, avisos=3)
+        self.assertEqual((codigo, falsa.call_args.args[2]), (0, "s3cr3t0 con espacios"))
+        self.assertIn("1 correos con 3 mensajes; esperan 0.", texto)
+        self.assertNotIn("s3cr3t0", texto)
+
+    def test_con_problemas(self):
+        codigo, texto, _ = self.ejecutar("x", esperan=2, problemas=["el servidor de correo no contesta"])
+        self.assertEqual(codigo, 1)
+        self.assertIn("  - el servidor de correo no contesta", texto)
+
+    def test_sin_clave_o_con_una_que_no_vale(self):
+        for clave in (None, "", "\n", "dos\nlineas\n", "eñe", "x" * 2000):
+            with self.subTest(clave=clave):
+                codigo, texto, falsa = self.ejecutar(clave)
+                self.assertEqual((codigo, falsa.called), (2, False))
+                self.assertIn("/etc/atalaya/credenciales/correo", texto)
+                if clave:
+                    self.assertNotIn(clave.strip() or "\0", texto)
+            import shutil
+            shutil.rmtree(f"{self.carpeta}/cred", ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
