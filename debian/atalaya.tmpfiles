@@ -1,8 +1,14 @@
-# Las carpetas de Atalaya (ADR 0005, 0007, 0008, 0014). systemd-tmpfiles las crea al instalar y, en cada arranque,
-# les vuelve a poner este dueño y estos permisos. «-»: nunca se borra nada por viejo.
-d /var/lib/atalaya             0755 root     root     -
-d /var/lib/atalaya/recogida    0700 root     root     -
-d /var/lib/atalaya/entrada     2770 root     atalaya  -
-d /var/lib/atalaya/analizador  0700 atalaya  atalaya  -
-d /var/lib/atalaya/salida      2770 atalaya  atalaya  -
-d /var/lib/atalaya/paises      0755 atalaya  atalaya  -
+# Las carpetas de Atalaya (ADR 0005, 0007, 0008, 0014, 0021). systemd-tmpfiles las crea al instalar y, en cada
+# arranque, les vuelve a poner este dueño y estos permisos. «-»: nunca se borra nada por viejo.
+# 0711: se puede atravesar, pero no listar.
+d /var/lib/atalaya             0711 root          root          -
+d /var/lib/atalaya/recogida    0700 root          root          -
+d /var/lib/atalaya/entrada     2770 root          atalaya       -
+d /var/lib/atalaya/analizador  0700 atalaya       atalaya       -
+d /var/lib/atalaya/salida      2770 atalaya       atalaya-envio -
+d /var/lib/atalaya/envio       0700 atalaya-envio atalaya-envio -
+d /var/lib/atalaya/paises      0755 atalaya       atalaya       -
+# La configuración dice qué se vigila y qué no: solo la leen root y los usuarios de Atalaya. Las claves, solo root.
+d /etc/atalaya                 0750 root          atalaya-conf  -
+d /etc/atalaya/conf.d          0750 root          atalaya-conf  -
+d /etc/atalaya/credenciales    0700 root          root          -

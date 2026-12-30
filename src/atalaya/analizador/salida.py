@@ -4,16 +4,12 @@ Cada mensaje es un .json con formato fijo, creado en la carpeta propia del anali
 os.rename y dir_fd a la de salida. El envío solo ve mensajes enteros, y lo vuelve a validar todo (R15).
 """
 
-import json
 import os
 import secrets
 from datetime import datetime
 
-from atalaya.nucleo import paises
-from atalaya.nucleo.contratos import Aviso
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces
 
-VERSION = 1
 MAXIMO_PENDIENTES = 200
 
 
@@ -34,31 +30,25 @@ def pendientes(salida_fd: int) -> int:
     return sum(1 for nombre in os.listdir(salida_fd) if nombre.startswith("aviso-"))
 
 
-def mensaje(aviso: Aviso, clase: str, momento: datetime, servidor: str) -> bytes:
-    datos = {
-        "version": VERSION,
-        "clase": clase,  # aviso, parte o semanal
-        "tipo": aviso.tipo,
-        "gravedad": aviso.gravedad.value,
-        "titulo": aviso.titulo,
-        "cuerpo": aviso.cuerpo,
-        "momento": momento.isoformat(timespec="seconds"),
-        "servidor": servidor,
-        "atribucion": paises.ATRIBUCION,  # CC BY 4.0: el envío la pone al pie de cada correo (ADR 0008)
-    }
-    return (json.dumps(datos, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8")
-
-
 def escribir(propia_fd: int, salida_fd: int, datos: bytes, momento: datetime) -> bool:
     """False si hay demasiados pendientes (el envío está parado): el mensaje no se deja y quien llama lo cuenta."""
     if pendientes(salida_fd) >= MAXIMO_PENDIENTES:
         return False
+    poner(propia_fd, salida_fd, datos, momento)
+    return True
+
+
+def poner(propia_fd: int, salida_fd: int, datos: bytes, momento: datetime, dueno: "int | None" = None) -> str:
+    """Crea el mensaje en la carpeta propia y lo mueve a la de salida. Devuelve su nombre. «dueno»: de quién tiene que
+    ser, si lo crea root (probar-correo); el envío solo lee los del analizador."""
     nombre = f"aviso-{momento.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(8)}.json"
     temporal = "." + nombre
     fd = os.open(temporal, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=propia_fd)
     try:
         # 0644 dentro de una carpeta 2770: solo entran el analizador y el envío (ADR 0007).
         os.fchmod(fd, 0o644)
+        if dueno is not None:
+            os.fchown(fd, dueno, -1)
         vista = memoryview(datos)
         while vista:
             vista = vista[os.write(fd, vista):]
@@ -73,4 +63,4 @@ def escribir(propia_fd: int, salida_fd: int, datos: bytes, momento: datetime) ->
     except BaseException:
         os.unlink(temporal, dir_fd=propia_fd)
         raise
-    return True
+    return nombre

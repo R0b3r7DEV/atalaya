@@ -12,7 +12,7 @@ deb=${1:?Uso: ci/instalar.sh <paquete .deb>}
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 # Las dependencias primero: se quedan al purgar (son de otros paquetes), así que la foto de «antes» ya las lleva.
-apt-get install -qq -y --no-install-recommends python3 systemd >/dev/null
+apt-get install -qq -y --no-install-recommends python3 ca-certificates systemd >/dev/null
 
 # shellcheck source=/dev/null
 . /etc/os-release
@@ -37,17 +37,66 @@ modo() {
   stat -c '%a %U:%G' "$1"
 }
 
+# Los permisos de cada carpeta y lo que no puede hacer cada usuario (ADR 0021).
+permisos() {
+  local datos=/var/lib/atalaya conf=/etc/atalaya carpeta esperado
+  while read -r carpeta esperado; do
+    [ "$(modo "$carpeta")" = "$esperado" ] || falla "$carpeta: $(modo "$carpeta"), y tiene que ser $esperado"
+  done <<FIN
+$datos 711 root:root
+$datos/recogida 700 root:root
+$datos/entrada 2770 root:atalaya
+$datos/analizador 700 atalaya:atalaya
+$datos/salida 2770 atalaya:atalaya-envio
+$datos/envio 700 atalaya-envio:atalaya-envio
+$datos/paises 755 atalaya:atalaya
+$conf 750 root:atalaya-conf
+$conf/conf.d 750 root:atalaya-conf
+$conf/credenciales 700 root:root
+FIN
+  [ "$(id -nG atalaya)" = "atalaya atalaya-conf" ] || falla "grupos de atalaya: $(id -nG atalaya)"
+  [ "$(id -nG atalaya-envio)" = "atalaya-envio atalaya-conf" ] || falla "grupos de atalaya-envio: $(id -nG atalaya-envio)"
+  como atalaya cat $conf/atalaya.conf >/dev/null || falla "el analizador no lee su configuración"
+  como atalaya-envio cat $conf/atalaya.conf >/dev/null || falla "el envío no lee su configuración"
+  no_puede www-data cat $conf/atalaya.conf
+  # Sin permiso, un error claro: ni los valores por defecto como si fueran los de verdad, ni un volcado de Python.
+  if como www-data atalaya config >/tmp/sin-permiso 2>&1; then
+    falla "atalaya config funciona sin permiso para leer la configuración"
+  fi
+  if ! grep -q "usa sudo" /tmp/sin-permiso || grep -q Traceback /tmp/sin-permiso; then
+    cat /tmp/sin-permiso
+    falla "atalaya config sin permiso no dice qué hacer"
+  fi
+  no_puede www-data ls $datos
+  no_puede atalaya-envio touch $datos/entrada/x
+  no_puede atalaya-envio ls $datos/analizador
+  no_puede atalaya ls $datos/envio
+  install -m 0400 /dev/null $conf/credenciales/correo
+  no_puede atalaya cat $conf/credenciales/correo
+  no_puede atalaya-envio cat $conf/credenciales/correo
+}
+
+como() {
+  local quien=$1
+  shift
+  setpriv --reuid="$quien" --regid="$(id -g "$quien")" --init-groups "$@"
+}
+
+no_puede() {
+  if como "$@" >/dev/null 2>&1; then
+    falla "$1 puede hacer «${*:2}»"
+  fi
+}
+
 foto >/tmp/antes
 
 echo "== Instalar"
 apt-get install -qq -y "$deb" >/dev/null
 [[ "$(getent passwd atalaya)" == *:/var/lib/atalaya:/usr/sbin/nologin ]] || falla "el usuario atalaya no está como debe"
-[ "$(modo /var/lib/atalaya)" = "755 root:root" ] || falla "/var/lib/atalaya: $(modo /var/lib/atalaya)"
-[ "$(modo /var/lib/atalaya/recogida)" = "700 root:root" ] || falla "recogida: $(modo /var/lib/atalaya/recogida)"
-[ "$(modo /var/lib/atalaya/entrada)" = "2770 root:atalaya" ] || falla "entrada: $(modo /var/lib/atalaya/entrada)"
-[ "$(modo /var/lib/atalaya/analizador)" = "700 atalaya:atalaya" ] || falla "analizador: $(modo /var/lib/atalaya/analizador)"
-[ "$(modo /var/lib/atalaya/salida)" = "2770 atalaya:atalaya" ] || falla "salida: $(modo /var/lib/atalaya/salida)"
-[ "$(modo /var/lib/atalaya/paises)" = "755 atalaya:atalaya" ] || falla "paises: $(modo /var/lib/atalaya/paises)"
+# Sin carpeta personal: la suya de datos está tapada en las unidades del recolector, y la foto la contaría como ilegible
+# (seis avisos críticos y una cadena de ataque falsa al actualizar, visto en el laboratorio).
+[[ "$(getent passwd atalaya-envio)" == *:/nonexistent:/usr/sbin/nologin ]] || falla "el usuario atalaya-envio"
+permisos
 for parte in recoger sistema analizar paises; do
   [ "$(systemctl is-enabled "atalaya-$parte.timer")" = "enabled" ] || falla "atalaya-$parte.timer no está activado"
 done
@@ -71,7 +120,7 @@ if [ "$codigo" -gt 1 ] || { [ "$codigo" -eq 1 ] && [ -n "$otros" ]; }; then
   cat /tmp/recoger
   falla "atalaya recoger --parte sistema"
 fi
-setpriv --reuid=atalaya --regid=atalaya --clear-groups atalaya analizar || falla "atalaya analizar"
+como atalaya atalaya analizar || falla "atalaya analizar"
 # simular, con el estado que acaba de dejar el analizador: corre, ve su foto y no cambia nada (ADR 0015).
 find /var/lib/atalaya /etc/atalaya -printf '%p %s %T@\n' | sort >/tmp/antes-simular
 codigo=0
@@ -82,9 +131,47 @@ if [ "$codigo" -gt 1 ] || ! grep -q "foto del sistema: comparada" /tmp/simular; 
 fi
 find /var/lib/atalaya /etc/atalaya -printf '%p %s %T@\n' | sort | diff -u /tmp/antes-simular - || falla "atalaya simular ha cambiado algo"
 
+echo "== El correo (ADR 0021)"
+grep -q "No hay correo configurado" /tmp/simular || falla "simular no dice que falta el correo"
+grep -q "los avisos no salen del servidor" /tmp/comprobar || falla "comprobar no dice que falta el correo"
+codigo=0
+atalaya probar-correo >/tmp/probar || codigo=$?
+if [ "$codigo" -ne 2 ] || ! grep -qF "[salida.correo]" /tmp/probar; then
+  cat /tmp/probar
+  falla "probar-correo sin configurar (código $codigo)"
+fi
+printf '[salida.correo]\nservidor = smtp.ejemplo.org:465\nusuario = a@ejemplo.org\nde = a@ejemplo.org\npara = b@ejemplo.org\n' \
+  >/etc/atalaya/conf.d/correo.conf
+printf 'clave-de-prueba\n' >/etc/atalaya/credenciales/correo
+# Sin systemd en marcha nadie lo recoge: lo dice y no deja la prueba esperando.
+codigo=0
+atalaya probar-correo >/tmp/probar || codigo=$?
+if [ "$codigo" -ne 1 ] || ! grep -q "no ha recogido la prueba" /tmp/probar; then
+  cat /tmp/probar
+  falla "probar-correo sin systemd (código $codigo)"
+fi
+if grep -rq '"clase": "prueba"' /var/lib/atalaya; then
+  falla "la prueba se ha quedado en la cola"
+fi
+atalaya comprobar >/tmp/comprobar || true
+grep -q "^  bien   Los avisos salen por correo a b@ejemplo.org" /tmp/comprobar || falla "comprobar no ve el correo"
+if grep -q "clave-de-prueba" /tmp/probar /tmp/comprobar; then
+  falla "la clave sale por pantalla"
+fi
+rm /etc/atalaya/conf.d/correo.conf
+
 echo "== Reinstalar"
 apt-get install -qq -y --reinstall "$deb" >/dev/null
 [ -s /var/lib/atalaya/analizador/estado.json ] || falla "reinstalar ha borrado el estado"
+
+echo "== Actualizar desde los permisos de antes del ADR 0021"
+chmod 0755 /etc/atalaya /etc/atalaya/conf.d /var/lib/atalaya
+chgrp root /etc/atalaya /etc/atalaya/conf.d
+chgrp atalaya /var/lib/atalaya/salida
+gpasswd -d atalaya atalaya-conf >/dev/null
+apt-get install -qq -y --reinstall "$deb" >/dev/null
+permisos
+como atalaya atalaya analizar || falla "atalaya analizar, tras actualizar"
 
 echo "== Desinstalar sin purgar"
 apt-get remove -qq -y atalaya >/dev/null

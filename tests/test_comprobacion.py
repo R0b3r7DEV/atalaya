@@ -5,9 +5,13 @@ import pwd
 import time
 import unittest
 from datetime import date
+from unittest import mock
 
 from atalaya import comprobacion as c
+from atalaya import simulacion
 from atalaya.analizador import estado as estados
+from atalaya.envio import consulta
+from atalaya.envio import estado as estado_envio
 from atalaya.nucleo import hijo
 from atalaya.recolector.ajustes import Entrada
 from tests.ayuda import ConCarpeta
@@ -43,6 +47,25 @@ class Hijo(unittest.TestCase):
         quien = lambda: json.dumps([os.getuid(), os.getgid(), os.getgroups()]).encode()  # noqa: E731
         self.assertEqual(json.loads(hijo.como(OTRO, OTRO, quien, 5, 100, grupos=(OTRO + 1,))),
                          [OTRO, OTRO, [OTRO + 1]])
+
+
+class Lectores(unittest.TestCase):
+    def test_el_grupo_que_lee_la_configuracion_y_ninguno_si_no_existe(self):
+        with mock.patch.object(c, "LECTORES", MI_GRUPO):
+            self.assertEqual(c.lectores(), (grp.getgrnam(MI_GRUPO).gr_gid,))
+        with mock.patch.object(c, "LECTORES", "no-existe-este-grupo"):
+            self.assertEqual(c.lectores(), ())
+
+    def test_los_dos_usuarios_tienen_que_estar_en_el_grupo(self):
+        with mock.patch.multiple(c, USUARIO=YO, ENVIO=YO, LECTORES=MI_GRUPO):
+            self.assertEqual(niveles(c.pueden_leer()), ["bien"])
+        with mock.patch.multiple(c, USUARIO=YO, ENVIO="no-existe", LECTORES="nogroup"):
+            resultados = c.pueden_leer()
+        self.assertEqual(niveles(resultados), ["mal", "mal"])
+        self.assertIn(f"usermod -aG nogroup {YO}", resultados[0].texto)
+
+    def test_simular_usa_el_mismo(self):
+        self.assertIs(simulacion.lectores, c.lectores)
 
 
 class Carpetas(ConCarpeta):
@@ -141,6 +164,44 @@ class Unidades(unittest.TestCase):
         self.assertEqual(niveles(resultados), ["bien", "mal", "bien", "mal", "aviso"])  # recoger, sistema, procesos…
         self.assertIn("systemctl enable --now atalaya-analizar.timer", resultados[3].texto)
         self.assertIn("journalctl -u atalaya-sistema.service", resultados[1].texto)
+
+
+class Correo(unittest.TestCase):
+    AHORA = 1_800_000_000
+
+    def correo(self, problema: str = "", unidad: str = "success", **cambios) -> list:
+        estado = {**estado_envio.VACIO, **cambios.pop("estado", {})}
+        datos = {"errores": [], "salida": "correo", "para": ["yo@ejemplo.org"], "servidor": "web-1", **cambios}
+        ejecutar = lambda _: f"LoadState=loaded\nActiveState=inactive\nResult={unidad}\n".encode()  # noqa: E731
+        return c.correo(consulta.Respuesta(estado=estado, **datos), problema, ejecutar)
+
+    def test_todo_bien(self):
+        resultados = self.correo(estado={"ultimo": self.AHORA})
+        self.assertEqual(set(niveles(resultados)), {"bien"})
+        self.assertIn("yo@ejemplo.org", resultados[0].texto)
+
+    def test_sin_seccion_los_avisos_no_salen(self):
+        resultados = self.correo(salida="", para=[], problema="Falta la clave")
+        self.assertEqual(niveles(resultados), ["aviso"])
+        self.assertIn("los avisos no salen del servidor", resultados[0].texto)
+
+    def test_clave_legible_por_otros_es_mal(self):
+        self.assertIn("mal", niveles(self.correo(problema="la clave la pueden leer otros")))
+
+    def test_ultimo_error_y_nunca(self):
+        resultados = self.correo(estado={"error": "el servidor no contesta", "fallos": 3})
+        self.assertEqual(niveles(resultados), ["bien", "nota", "mal"])
+        self.assertIn("el servidor no contesta", resultados[2].texto)
+        self.assertIn("probar-correo", resultados[1].texto)
+
+    def test_la_unidad_ha_fallado_sin_apuntar_nada(self):
+        resultados = self.correo(unidad="exit-code", estado={"ultimo": self.AHORA})
+        self.assertEqual(niveles(resultados)[-1], "mal")
+        self.assertIn("journalctl -u atalaya-envio.service", resultados[-1].texto)
+
+    def test_no_se_ha_podido_preguntar_o_configuracion_mala(self):
+        self.assertEqual(niveles(c.correo(None, "", lambda _: None)), ["mal"])
+        self.assertEqual(niveles(self.correo(errores=["x"], salida="")), ["mal"])
 
 
 class Lotes(ConCarpeta):

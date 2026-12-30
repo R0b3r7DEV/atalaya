@@ -21,7 +21,7 @@ BindReadOnlyPaths=/var/log
 # /var/lib/atalaya entera y no sus dos carpetas: cada BindPaths es un montaje aparte, y el lote se mueve de
 # recogida/ a entrada/ con rename, que no cruza montajes (EXDEV). Lo demás de dentro, tapado.
 BindPaths=/var/lib/atalaya
-InaccessiblePaths=-/var/lib/atalaya/analizador -/var/lib/atalaya/salida -/var/lib/atalaya/paises
+InaccessiblePaths=-/etc/atalaya/credenciales -/var/lib/atalaya/envio -/var/lib/atalaya/analizador -/var/lib/atalaya/salida -/var/lib/atalaya/paises
 InaccessiblePaths=/etc/shadow /etc/gshadow -/etc/shadow- -/etc/gshadow- /etc/sudoers /etc/sudoers.d /etc/ssh -/etc/ssl/private -/boot -/srv -/opt -/mnt -/media
 PrivateTmp=yes
 PrivateDevices=yes

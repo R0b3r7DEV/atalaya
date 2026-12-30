@@ -22,7 +22,7 @@ ProtectHome=read-only
 # /var/lib/atalaya entera: el lote se mueve de recogida/ a entrada/ con rename, que no cruza montajes (EXDEV).
 ReadWritePaths=/var/lib/atalaya
 # /var/log no se tapa aunque no lo lea: si es un disco aparte, hay que poder medirlo (statvfs daría lo de encima).
-InaccessiblePaths=-/var/lib/atalaya/analizador -/var/lib/atalaya/salida -/var/lib/atalaya/paises -/etc/ssl/private
+InaccessiblePaths=-/etc/atalaya/credenciales -/var/lib/atalaya/envio -/var/lib/atalaya/analizador -/var/lib/atalaya/salida -/var/lib/atalaya/paises -/etc/ssl/private
 # /var/www, /var/mail, /var/backups… no se tapan: son las carpetas personales de www-data, mail o backup, y una
 # clave en ~www-data/.ssh/authorized_keys (puesta desde una webshell) es justo lo que la foto tiene que ver.
 # De /etc/ssh, solo la configuración de sshd (la foto guarda su huella); las claves privadas del servidor, no.

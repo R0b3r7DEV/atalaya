@@ -3,6 +3,9 @@
 Description=Atalaya: analizar los lotes
 Documentation=https://github.com/R0b3r7DEV/atalaya
 ConditionPathIsDirectory=/var/lib/atalaya/analizador
+# Al acabar, bien o con problemas, lo que haya dejado sale del servidor (ADR 0021). Si no hay nada, no arranca.
+OnSuccess=atalaya-envio.service
+OnFailure=atalaya-envio.service
 
 [Service]
 Type=oneshot
@@ -19,7 +22,7 @@ TemporaryFileSystem=/var:ro
 # /var/lib/atalaya entera: los avisos se mueven de analizador/ a salida/ con rename, que no cruza montajes
 # (EXDEV). La carpeta propia del recolector, tapada; la base de países, de solo lectura.
 BindPaths=/var/lib/atalaya
-InaccessiblePaths=-/var/lib/atalaya/recogida
+InaccessiblePaths=-/var/lib/atalaya/recogida -/var/lib/atalaya/envio -/etc/atalaya/credenciales
 ReadOnlyPaths=-/var/lib/atalaya/paises
 InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/ssh -/etc/ssl/private -/boot -/srv -/opt -/mnt -/media
 PrivateTmp=yes

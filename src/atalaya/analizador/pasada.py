@@ -7,12 +7,10 @@ cuenta como rara, y una regla que falla se apaga en esa pasada. Los lotes se bor
 import dataclasses
 import os
 import pwd
-import re
-import socket
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from atalaya.nucleo import config, entradas, esquema, modulos, paises
+from atalaya.nucleo import config, entradas, esquema, mensajes, modulos, paises
 from atalaya.nucleo.contratos import Aviso, Contexto, ContratoRoto, Evento, Gravedad
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas
 from atalaya.nucleo.texto import cortar_linea, limpiar
@@ -51,11 +49,6 @@ def contexto_real(ahora: datetime, indice: "paises.Indice | None") -> Contexto:
     """El país sale del índice de DB-IP Lite (ADR 0008); sin índice, ZZ. La IP no sale de este proceso (R16)."""
     pais = indice.pais if indice is not None else (lambda ip: paises.DESCONOCIDO)
     return Contexto(ahora=lambda: ahora, pais=pais, usuario_existe=_existe, nombre_pais=paises.nombre)
-
-
-def _servidor(configurado: str) -> str:
-    nombre = configurado or socket.gethostname()
-    return nombre if re.fullmatch(r"[A-Za-z0-9.-]{1,64}", nombre) else "servidor"
 
 
 @dataclass
@@ -149,7 +142,7 @@ def _pasada(
                 resumen.problemas.append(f"lote {nombre} descartado: {error}")
 
     def dejar(aviso: Aviso, clase: str, servidor: str) -> bool:
-        return salida.escribir(propia_fd, salida_fd, salida.mensaje(aviso, clase, ahora, servidor), ahora)
+        return salida.escribir(propia_fd, salida_fd, mensajes.crear(aviso, clase, ahora, servidor), ahora)
 
     decidir(cfg, cargados, contexto, ahora, estado, cargar(), con_paises, dejar, resumen)
     estado["procesados"] = sorted(contados)
@@ -212,7 +205,7 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
     recientes.guardar(estado, previos, eventos, ahora)
     avisos.extend(_latido(estado, ajustes_foto, ahora))
     avisos.extend(_avisos_de_problemas(resumen.problemas))
-    servidor = _servidor(general["servidor"])
+    servidor = mensajes.nombre_servidor(general["servidor"])
     control = freno.Freno(estado, general["avisos_por_tipo"], general["repetir_tras"], ahora)
     for aviso in avisos:
         decidido = control.decidir(aviso)

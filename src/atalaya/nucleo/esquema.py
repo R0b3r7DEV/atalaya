@@ -13,7 +13,7 @@ import re
 from typing import Mapping
 
 from . import entradas, modulos
-from .config import Booleano, Esquema, Opcion, SeccionInvalida
+from .config import Booleano, Capas, Esquema, Opcion, SeccionInvalida
 from .entradas import FOTO, GENERAL, MEDIDAS, NOMBRE
 
 ACTIVA = {"activa": Opcion(Booleano(), "sí", "Si es «no», la regla o la salida no se usa.")}
@@ -51,3 +51,20 @@ def crear(carpeta_modulos: str = modulos.CARPETA_EXTERNOS, dueno: int = 0, hasta
         return None
 
     return Esquema({"atalaya": GENERAL, "foto": FOTO, "medidas": MEDIDAS}, variables)
+
+
+def solo_envio(capas: Capas) -> Capas:
+    """Lo que mira el envío: [atalaya] y las salidas (ADR 0021). El resto lo comprueba el analizador en cada pasada;
+    aquí solo serviría para cargar código de terceros en el proceso que tiene la clave (R19)."""
+    def toca(seccion: str) -> bool:
+        return seccion == "atalaya" or seccion.startswith("salida.")
+
+    return Capas({s: v for s, v in capas.valores.items() if toca(s)},
+                 {s: v for s, v in capas.secciones.items() if toca(s)}, list(capas.errores))
+
+
+def crear_envio(carpeta_modulos: str = modulos.CARPETA_EXTERNOS, dueno: int = 0, hasta: str = "/") -> Esquema:
+    """El esquema de «solo_envio»."""
+    entero = crear(carpeta_modulos, dueno, hasta)
+    return Esquema({"atalaya": GENERAL}, lambda seccion, crudo: (
+        entero.variables(seccion, crudo) if seccion.startswith("salida.") else None))

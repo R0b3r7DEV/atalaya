@@ -21,7 +21,7 @@ import stat
 import subprocess
 import time
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from .nucleo import hijo
 from .nucleo.config import ErrorConfiguracion
@@ -30,6 +30,8 @@ from .nucleo.texto import limpiar
 
 BIEN, NOTA, AVISO, MAL = "bien", "nota", "aviso", "mal"
 USUARIO = "atalaya"
+ENVIO = "atalaya-envio"
+LECTORES = "atalaya-conf"  # el grupo que lee la configuración
 CONFIG = "/etc/atalaya"
 DATOS = "/var/lib/atalaya"
 SYSCTL = "/proc/sys/fs"
@@ -52,14 +54,18 @@ PREFIJO = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
 FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
 VALOR_SYSTEMD = re.compile(r"[a-z-]{1,40}")
 PARTES = ("recoger", "sistema", "procesos", "analizar", "paises")
-# (carpeta, dueño, grupo, modo): lo que crea el paquete (ADR 0005, 0007, 0008).
+# (carpeta, dueño, grupo, modo): lo que crea el paquete (ADR 0005, 0007, 0008, 0021).
 CARPETAS = (
-    ("", "root", "root", 0o755),
+    ("", "root", "root", 0o711),
     ("recogida", "root", "root", 0o700),
     ("entrada", "root", USUARIO, 0o2770),
     ("analizador", USUARIO, USUARIO, 0o700),
-    ("salida", USUARIO, USUARIO, 0o2770),
+    ("salida", USUARIO, ENVIO, 0o2770),
+    ("envio", ENVIO, ENVIO, 0o700),
     ("paises", USUARIO, USUARIO, 0o755),
+    # Con la ruta entera: os.path.join se queda con ella (ADR 0021).
+    (CONFIG, "root", LECTORES, 0o750),
+    (CONFIG + "/credenciales", "root", "root", 0o700),
 )
 
 
@@ -91,6 +97,28 @@ def _id(nombre: str, de_grupo: bool) -> "int | None":
         return grp.getgrnam(nombre).gr_gid if de_grupo else pwd.getpwnam(nombre).pw_uid
     except KeyError:
         return None
+
+
+def lectores() -> "tuple[int, ...]":
+    """El grupo con el que un hijo sin privilegios lee la configuración (ADR 0021), si existe."""
+    gid = _id(LECTORES, True)
+    return () if gid is None else (gid,)
+
+
+def pueden_leer() -> "list[Resultado]":
+    """Que los dos usuarios estén de verdad en el grupo que lee la configuración: a los hijos de comprobar se les da a
+    mano, así que ellos no lo notarían."""
+    gid, resultados = _id(LECTORES, True), []
+    for nombre in dict.fromkeys((USUARIO, ENVIO)):
+        try:
+            bien = gid is not None and gid in os.getgrouplist(nombre, pwd.getpwnam(nombre).pw_gid)
+        except KeyError:
+            resultados.append(Resultado(MAL, f"No existe el usuario «{nombre}» (lo crea el paquete)."))
+            continue
+        if not bien:
+            resultados.append(Resultado(MAL, f"«{nombre}» no puede leer la configuración: usermod -aG {LECTORES} "
+                                             f"{nombre}"))
+    return resultados or [Resultado(BIEN, f"Los usuarios de Atalaya leen la configuración (grupo {LECTORES}).")]
 
 
 def carpetas(datos: str = DATOS, esperadas=CARPETAS) -> "list[Resultado]":
@@ -255,6 +283,37 @@ def _propiedades(ejecutar, unidad: str) -> "dict[str, str] | None":
         if clave in ("LoadState", "UnitFileState", "ActiveState", "Result") and VALOR_SYSTEMD.fullmatch(valor):
             valores[clave] = valor
     return valores
+
+
+def correo(respuesta, problema_clave: str, ejecutar=_ejecutar) -> "list[Resultado]":
+    """Si los avisos salen del servidor (ADR 0021). «respuesta» es la de envio.consulta, ya validada."""
+    if respuesta is None:
+        return [Resultado(MAL, f"No se ha podido comprobar lo del usuario {ENVIO} (el correo).")]
+    if respuesta.errores:
+        return [Resultado(MAL, "Con estos errores en la configuración, los avisos no salen del servidor: "
+                               + respuesta.errores[0])]
+    if not respuesta.salida:
+        return [Resultado(AVISO, "Sin [salida.correo] en la configuración, los avisos no salen del servidor.")]
+    if problema_clave:
+        return [Resultado(MAL, problema_clave)]
+    a_quien = f" a {', '.join(respuesta.para)}" if respuesta.para else ""
+    resultados = [Resultado(BIEN, f"Los avisos salen por {respuesta.salida}{a_quien}; la clave solo la lee root.")]
+    estado = respuesta.estado
+    if estado["ultimo"]:
+        cuando = datetime.fromtimestamp(estado["ultimo"]).strftime("%Y-%m-%d %H:%M")
+        resultados.append(Resultado(BIEN, f"El último correo salió el {cuando}."))
+    else:
+        resultados.append(Resultado(NOTA, "Todavía no ha salido ningún correo: pruébalo con sudo atalaya "
+                                          "probar-correo"))
+    if estado["error"]:
+        seguidos = f" ({_veces(estado['fallos'], 'fallo')} seguidos)" if estado["fallos"] > 1 else ""
+        resultados.append(Resultado(MAL, f"El último intento ha tenido un problema{seguidos}: {estado['error']}"))
+    else:
+        servicio = _propiedades(ejecutar, f"{ENVIO}.service")
+        if servicio is not None and servicio.get("Result") not in ("success", None):
+            resultados.append(Resultado(MAL, f"La última pasada del envío falló ({servicio['Result']}): "
+                                             f"journalctl -u {ENVIO}.service"))
+    return resultados
 
 
 def lotes(datos: str = DATOS, ahora: "float | None" = None) -> "list[Resultado]":
@@ -449,10 +508,11 @@ def lo_del_analizador(respuesta: "dict | None", hoy: date) -> "list[Resultado]":
 
 
 def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = None) -> "list[Resultado]":
+    from .envio import consulta
     from .recolector import ajustes
 
     hoy = hoy or date.today()
-    resultados = usuario() + carpetas(datos) + protecciones()
+    resultados = usuario() + pueden_leer() + carpetas(datos) + protecciones()
     try:
         lista = ajustes.leer(carpeta)
     except (ErrorConfiguracion, OSError, FicheroInseguro):
@@ -465,10 +525,12 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     else:
         respuesta = leer_respuesta(hijo.como(
             cuenta.pw_uid, cuenta.pw_gid, lambda: de_atalaya(carpeta, datos, hoy), TIEMPO_HIJO, MAXIMO_RESPUESTA,
+            lectores(),
         ))
     resultados += lo_del_analizador(respuesta, hoy)
     resultados += nftables(respuesta["prefijos"] if respuesta else {})
     resultados += unidades() + lotes(datos)
+    resultados += correo(consulta.preguntar(carpeta, datos, lectores()), consulta.problema_de_clave())
     return resultados
 
 

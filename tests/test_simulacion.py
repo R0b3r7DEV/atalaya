@@ -183,7 +183,9 @@ class LeerRespuesta(ComoAtalaya):
         self.assertNotIn("\x1b", texto)
         self.assertIn("ssh: journald, unidad ssh.service [31m, fuente ssh_authlog: 120 bytes y 1 evento.", texto)
         self.assertIn("[critico]", texto)
-        self.assertIn("no salen del servidor", texto)
+        self.assertIn("No hay correo configurado: se quedarían en", texto)
+        self.assertIn("Irían por correo a yo@ejemplo.org.",
+                      s.informe(leido, respuesta, 24, self.datos, ["yo@ejemplo.org"])[0])
         self.assertIn("  quién está conectado: no se mira (sin foto).", texto)
         self.assertEqual(s.informe(leido, None, 24, self.datos)[1], 2)  # el hijo no ha contestado bien
 
