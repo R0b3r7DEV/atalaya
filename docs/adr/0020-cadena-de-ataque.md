@@ -1,6 +1,6 @@
 # 0020. La cadena de ataque y los cambios fantasma
 
-Fecha: 2026-12-30 · Estado: propuesta
+Fecha: 2026-12-30 · Estado: aceptada
 
 Atalaya ya avisa de cada paso que da un atacante para quedarse en el servidor: un usuario nuevo, alguien que entra en
 sudo, una clave de SSH, un cambio en cron ([ADR 0006](0006-foto-del-sistema.md)). Cada aviso llega suelto. Lo que no
