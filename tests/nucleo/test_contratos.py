@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime
 
-from atalaya.nucleo.contratos import Aviso, ContratoRoto, Evento, Gravedad, contiene_ip
+from atalaya.nucleo.contratos import Aviso, ContratoRoto, Evento, Gravedad, contiene_ip, unidad_con_ip
 from tests.ayuda import AHORA
 
 
@@ -11,6 +11,16 @@ class ContieneIp(unittest.TestCase):
                       "x 2001:0db8:0000:0000:0000:0000:0000:0001 y"):
             with self.subTest(texto=texto):
                 self.assertTrue(contiene_ip(texto))
+
+    def test_en_nombres_de_unidades(self):
+        for unidad in ("10.0.0.1.service", "autossh@10.0.0.1.service", "tunel@a-192.0.2.7.lan.service",
+                       "vpn@fe80\\x3a\\x3a1.service", "wg@2001\\x3adb8\\x3a\\x3a5.service"):
+            with self.subTest(unidad=unidad):
+                self.assertTrue(unidad_con_ip(unidad))
+        for unidad in ("nginx.service", "getty@tty1.service", "php8.4-fpm.service", "systemd-fsck@dev-sda1.service",
+                       "autossh@.service", "systemd"):
+            with self.subTest(unidad=unidad):
+                self.assertFalse(unidad_con_ip(unidad))
 
     def test_no_confunde_horas_versiones_ni_huellas(self):
         for texto in ("12:00:00", "OpenSSH_10.0", "SHA256:abcDEF0123456789", "999.1.1.1", "puerto 22", "1.2.3"):

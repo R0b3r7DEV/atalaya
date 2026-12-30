@@ -17,6 +17,7 @@ informe semanal. Ninguna IP sale del servidor.
 El trabajo lo hacen solos los temporizadores de systemd
 .RB ( atalaya\-recoger.timer ,
 .BR atalaya\-sistema.timer ,
+.BR atalaya\-procesos.timer ,
 .BR atalaya\-analizar.timer
 y
 .BR atalaya\-paises.timer ).
@@ -45,8 +46,11 @@ hasta 168): qué lee, qué reglas aplica y qué avisos dejaría para el envío. 
 el estado real del analizador, pero no cambia nada. Sale con 0 si ha ido bien, 1
 si algo no se ha podido leer y 2 si no se ha podido simular.
 .TP
-.B recoger \fR[\fB\-\-parte\fR registros|sistema|todo]
+.B recoger \fR[\fB\-\-parte\fR registros|sistema|todo|procesos]
 Como root. Una pasada del recolector.
+.B procesos
+mira los servicios que siguen usando una librería ya actualizada; va en su
+propia unidad.
 .TP
 .B analizar
 Como el usuario atalaya. Una pasada del analizador.

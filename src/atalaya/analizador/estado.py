@@ -38,6 +38,7 @@ VACIO = {
     "parte": "",              # fecha del último parte dejado
     "semanal": "",            # semana ISO («2026-S52») del último informe semanal dejado
     "seguridad_desde": None,  # desde cuándo hay parches de seguridad sin instalar (ADR 0018)
+    "servicios_desde": None,  # desde cuándo hay servicios con librerías viejas (ADR 0018)
 }
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},
@@ -46,6 +47,7 @@ DIA = {
     "sin_enviar": 0, "problemas": [], "descartes": 0, "sin_paises": 0, "baneos": {}, "paises_baneos": {},
     "paquetes": {}, "paises_paquetes": {}, "carga_max": 0, "discos": {},
     "actualizaciones": {},  # lo último que se supo de si el servidor está al día (ADR 0018)
+    "servicios_viejos": {},  # y de los servicios con librerías viejas
     # Por entrada de la configuración: lotes, bytes y eventos. Para que «atalaya comprobar» diga cuál no da nada.
     "entrada_lotes": {}, "entrada_bytes": {}, "entrada_eventos": {},
 }

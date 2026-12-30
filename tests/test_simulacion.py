@@ -48,7 +48,7 @@ class Leer(ConJournalctl):
         antes = arbol(self.carpeta)
         leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl,
                              lambda ignorar: FOTO, lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,),
-                             al_dia())
+                             al_dia(), lambda: [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}])
         self.assertEqual([e[0] for e in leido.entradas], ["kern", "ssh"])  # por orden de nombre
         self.assertEqual(lote.entradas["ssh"][1], (ENTRADA + FALLO).encode())
         llamada = self.llamadas()[0]
@@ -56,6 +56,8 @@ class Leer(ConJournalctl):
         self.assertNotIn("--cursor-file", llamada)
         self.assertEqual((lote.foto, lote.medidas["carga"], leido.problemas), (FOTO, [0.1, 0.2, 0.3], []))
         self.assertEqual((lote.medidas["actualizaciones"], leido.actualizaciones), (AL_DIA, True))
+        nginx = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}]
+        self.assertEqual((lote.servicios, leido.servicios), (nginx, True))
         despues = arbol(self.carpeta)
         despues.pop(os.path.join(self.bin, "llamadas.txt"))  # lo apunta el journalctl de mentira
         self.assertEqual(despues, antes)

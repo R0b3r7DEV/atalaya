@@ -153,7 +153,7 @@ comprobar_maquina() { # comprobar_maquina IP nombre
   local nombre pendientes
   nombre=$(en "$1" hostname)
   [ "$nombre" = "$2" ] || fallo "$1 es $nombre, no $2"
-  en "$1" systemctl is-active --quiet atalaya-recoger.timer atalaya-sistema.timer atalaya-analizar.timer ||
+  en "$1" systemctl is-active --quiet atalaya-recoger.timer atalaya-sistema.timer atalaya-procesos.timer atalaya-analizar.timer ||
     fallo "$2: los temporizadores de Atalaya no están en marcha"
   pendientes=$(en "$1" sudo find /var/lib/atalaya/salida -maxdepth 1 -name 'aviso-*' | wc -l)
   [ "$pendientes" -lt 150 ] || fallo "$2: $pendientes mensajes sin enviar; la salida se llena con 200"

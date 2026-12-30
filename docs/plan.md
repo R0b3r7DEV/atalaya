@@ -96,6 +96,10 @@ laboratorio de pruebas.
 - [x] Avisar si el servidor no está al día ([ADR 0018](adr/0018-sistema-al-dia.md)): parches de seguridad
       pendientes, lista de seguridad vieja, actualizaciones automáticas apagadas, reinicio pendiente y fin del
       soporte. Con las órdenes exactas para arreglarlo, y una vez por semana si sigue igual.
+- [x] Servicios que siguen usando una librería ya actualizada (como glibc tras el parche), en su propia unidad con
+      `CAP_SYS_PTRACE` ([ADR 0018](adr/0018-sistema-al-dia.md)).
+- [ ] Extra: avisar si hay software sin vigilar, el que no viene de apt (WordPress y sus plugins, pip, npm, Composer,
+      imágenes de Docker, binarios en `/opt`), y decir cuál. `apt upgrade` no los actualiza.
 - [ ] Una regla de «cadena de ataque»: varios pasos para quedarse (usuario, sudo, clave, cron) en pocos minutos
       después de entrar. Es el ritmo de un ataque automatizado o hecho con IA.
 - [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).

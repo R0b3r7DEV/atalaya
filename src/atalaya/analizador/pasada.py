@@ -196,6 +196,8 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
             eventos.extend(_foto(lote, estado, hoy, resumen))
         if lote.medidas is not None:
             eventos.extend(_medidas(lote, estado))
+        if lote.servicios is not None:
+            eventos.append(_servicios(lote, estado))
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
@@ -314,6 +316,32 @@ def _actualizaciones(lote, estado: dict) -> Evento:
     return Evento("sistema.actualizaciones", momento, "medidas", datos)
 
 
+def _unir(nombres, maximo: int = 200) -> str:
+    """Los nombres separados por comas, sin pasar de «maximo» (los que no caben, como «y N más»)."""
+    nombres = list(nombres)
+    for cuantos in range(len(nombres), 0, -1):
+        texto = ", ".join(nombres[:cuantos]) + (f" y {len(nombres) - cuantos} más" if cuantos < len(nombres) else "")
+        if len(texto) <= maximo:
+            return texto
+    return f"{len(nombres)}"
+
+
+def _servicios(lote, estado: dict) -> Evento:
+    """Los servicios con librerías viejas, como un evento (ADR 0018). Desde cuándo, como con los parches."""
+    servicios, momento = lote.servicios, lote.momento
+    if not servicios:
+        estado["servicios_desde"] = None
+        return Evento("sistema.servicios_viejos", momento, "procesos", {"cuantos": 0})
+    if estado["servicios_desde"] is None:
+        estado["servicios_desde"] = int(momento.timestamp())
+    desde = estado["servicios_desde"]
+    ficheros = sorted({fichero for servicio in servicios for fichero in servicio["ficheros"]})
+    return Evento("sistema.servicios_viejos", momento, "procesos", {
+        "cuantos": len(servicios), "servicios": _unir(s["unidad"] for s in servicios), "ficheros": _unir(ficheros),
+        "dias": _dias(desde, momento), "desde": datetime.fromtimestamp(desde, momento.tzinfo).date().isoformat(),
+    })
+
+
 def _medidas(lote, estado: "dict | None" = None) -> list[Evento]:
     """Las medidas del lote como eventos (ADR 0011). Un punto de montaje que no puede salir (lleva algo con forma de
     IP, como /mnt/10.0.0.1) va como «(un disco)»: la medida cuenta igual."""
@@ -359,6 +387,8 @@ def _contar(estado: dict, evento: Evento, ahora: datetime) -> None:
         dia["carga_max"] = max(dia["carga_max"], int(evento.datos.get("carga", 0)))
     elif evento.tipo == "sistema.actualizaciones":
         dia["actualizaciones"] = dict(evento.datos)
+    elif evento.tipo == "sistema.servicios_viejos":
+        dia["servicios_viejos"] = dict(evento.datos)
     elif evento.tipo == "recursos.disco":
         punto = str(evento.datos.get("punto", "?"))
         if punto in dia["discos"] or len(dia["discos"]) < estados.MAXIMO_DISCOS:

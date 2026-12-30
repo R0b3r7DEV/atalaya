@@ -22,6 +22,7 @@ NOMBRES = {
     "nftables.paquete": "paquetes apuntados por nftables",
     "recursos.disco": "medidas de los discos", "recursos.carga": "medidas de la carga",
     "sistema.actualizaciones": "comprobaciones de si el servidor está al día",
+    "sistema.servicios_viejos": "comprobaciones de servicios con librerías viejas",
 }
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 PASADAS_DIA = 24 * 60 // 2  # el temporizador del analizador va cada 2 minutos
@@ -40,7 +41,7 @@ def juntar(dias: "list[dict]") -> dict:
         for clave, valor in dia.items():
             if clave == "carga_max":
                 total[clave] = max(total[clave], valor)
-            elif clave == "actualizaciones":
+            elif clave in ("actualizaciones", "servicios_viejos"):
                 if valor:
                     total[clave] = dict(valor)  # lo último que se supo
 
@@ -61,9 +62,9 @@ def _dias(n) -> str:
     return "1 día" if n == 1 else f"{n} días"
 
 
-def al_dia(datos: dict) -> "str | None":
+def al_dia(datos: dict, servicios: "dict | None" = None) -> "str | None":
     """Una línea con si el servidor está al día (ADR 0018), o None si no se ha mirado."""
-    if not datos:
+    if not datos and not servicios:
         return None
     partes = []
     seguridad = datos.get("seguridad")
@@ -90,6 +91,10 @@ def al_dia(datos: dict) -> "str | None":
         partes.append(f"reinicio pendiente desde hace {_dias(datos['reinicio_dias'])}")
     if datos.get("soporte"):
         partes.append(f"{datos.get('sistema') or 'sistema'} con soporte hasta el {datos['soporte']}")
+    if servicios and servicios.get("cuantos"):
+        partes.append(f"servicios con librerías viejas: {servicios.get('servicios', '?')}")
+    elif servicios:
+        partes.append("ningún servicio con librerías viejas")
     return "Al día: " + "; ".join(partes) + "." if partes else None
 
 
@@ -138,11 +143,11 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
                            sorted(dia["discos"].items(), key=lambda x: (-x[1], x[0]))[:5])
         lineas.append(f"Recursos: carga más alta, {dia['carga_max']} % de los núcleos (media de 15 minutos)."
                       + (f" Discos, lo más lleno: {discos}." if discos else ""))
-    linea = al_dia(dia["actualizaciones"])
+    linea = al_dia(dia["actualizaciones"], dia["servicios_viejos"])
     if linea:
         lineas.append(linea)
     propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo", "nftables.paquete", "recursos.disco", "recursos.carga",
-               "sistema.actualizaciones")
+               "sistema.actualizaciones", "sistema.servicios_viejos")
     otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in propios}
     if otros:
         lineas.append("Otros eventos: " + _lista(otros, 10) + ".")

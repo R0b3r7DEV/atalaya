@@ -21,7 +21,7 @@ from atalaya.nucleo import entradas
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas, escribir_atomico
 from atalaya.nucleo.texto import limpiar
 
-from . import actualizaciones, ajustes, foto, journald, lote, medidas, seguir
+from . import actualizaciones, ajustes, foto, journald, lote, medidas, procesos, seguir
 
 CARPETA_CONFIG = "/etc/atalaya"
 CARPETA_DATOS = "/var/lib/atalaya"
@@ -29,7 +29,8 @@ MAXIMO_ENTRADA = 20 * 1024 * 1024  # R6
 MAXIMO_LOTE = 64 * 1024 * 1024
 MAXIMO_ESTADO = 1024 * 1024
 ESTADO = "estado.json"
-PARTES = {"todo": ESTADO, "registros": ESTADO, "sistema": "estado-sistema.json"}  # parte -> su fichero de estado
+# parte -> su fichero de estado. «procesos» va aparte, en su unidad, por el permiso que necesita (ADR 0018).
+PARTES = {"todo": ESTADO, "registros": ESTADO, "sistema": "estado-sistema.json", "procesos": "estado-procesos.json"}
 
 
 @dataclass
@@ -40,6 +41,7 @@ class Resumen:
     foto: bool = False  # el lote lleva la foto del sistema
     medidas: bool = False  # el lote lleva la carga y los discos (ADR 0011)
     actualizaciones: bool = False  # y si el servidor está al día (ADR 0018)
+    servicios: bool = False  # los servicios con librerías viejas (ADR 0018)
     problemas: list = field(default_factory=list)
 
 
@@ -131,10 +133,12 @@ def pasada(
     hacer_medidas=medidas.hacer,
     parte: str = "todo",
     hacer_actualizaciones=actualizaciones.hacer,
+    hacer_servicios=procesos.viejos,
 ) -> Resumen:
     """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras.
 
-    parte: «registros» (solo las entradas), «sistema» (solo la foto y las medidas) o «todo».
+    parte: «registros» (solo las entradas), «sistema» (solo la foto y las medidas), «todo» (las dos) o «procesos»
+    (solo los servicios con librerías viejas, en su propia unidad).
     """
     if parte not in PARTES:
         raise ValueError(f"parte desconocida: {parte!r}")
@@ -148,6 +152,10 @@ def pasada(
         hacer_actualizaciones = None
     if parte == "registros":
         hacer_foto = None
+    if parte == "procesos":
+        hacer_foto = hacer_medidas = hacer_actualizaciones = None
+    if parte != "procesos" or not leidos.medidas.actualizaciones:
+        hacer_servicios = None
     recogida = os.path.join(datos, "recogida")
     comprobar_carpetas(recogida, dueno, hasta)  # la carpeta propia: de root y nadie más escribe (R10)
     recogida_fd = abrir_carpeta_sin_enlaces(recogida)
@@ -155,7 +163,7 @@ def pasada(
         compartida_fd = lote.comprobar_compartida(os.path.join(datos, "entrada"), dueno, grupo)
         try:
             return _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
-                           hacer_medidas, parte, hacer_actualizaciones)
+                           hacer_medidas, parte, hacer_actualizaciones, hacer_servicios)
         finally:
             os.close(compartida_fd)
     finally:
@@ -163,7 +171,7 @@ def pasada(
 
 
 def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
-            hacer_medidas=None, parte="todo", hacer_actualizaciones=None) -> Resumen:
+            hacer_medidas=None, parte="todo", hacer_actualizaciones=None, hacer_servicios=None) -> Resumen:
     resumen = Resumen()
     if lote.pendientes(compartida_fd) >= lote.MAXIMO_PENDIENTES:
         resumen.atrasado = True  # no se avanza: los registros esperan en su sitio (ADR 0005)
@@ -171,7 +179,7 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
     fichero = PARTES[parte]
     previo, resumen.problemas = _leer_estado(recogida_fd, fichero)
     anterior = previo.entradas
-    lista = [] if parte == "sistema" else leidos.entradas
+    lista = [] if parte in ("sistema", "procesos") else leidos.entradas
     nuevo: dict[str, dict] = {}
     cursores = []  # cursores de journald que se hacen buenos después del lote
     partes = []
@@ -201,10 +209,18 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
     if datos_medidas is not None:
         actualizado = _actualizaciones(hacer_actualizaciones, leidos.medidas, actualizado, momento, datos_medidas,
                                        resumen)
-    if partes or resumen.problemas or datos_foto is not None or datos_medidas is not None:
+    servicios = None
+    if hacer_servicios is not None:
+        try:
+            servicios = hacer_servicios()
+        except OSError as error:
+            resumen.problemas.append(limpiar(f"servicios con librerías viejas: {error}", 300))
+    if partes or resumen.problemas or datos_foto is not None or datos_medidas is not None or servicios is not None:
         resumen.lote = lote.escribir(
-            recogida_fd, compartida_fd, grupo, momento, partes, resumen.problemas, datos_foto, datos_medidas
+            recogida_fd, compartida_fd, grupo, momento, partes, resumen.problemas, datos_foto, datos_medidas,
+            servicios,
         )
+        resumen.servicios = servicios is not None
         resumen.foto = datos_foto is not None
         resumen.medidas = datos_medidas is not None
         resumen.actualizaciones = datos_medidas is not None and "actualizaciones" in datos_medidas

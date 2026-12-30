@@ -12,7 +12,7 @@ import stat
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from atalaya.nucleo.contratos import contiene_ip
+from atalaya.nucleo.contratos import contiene_ip, unidad_con_ip
 
 NOMBRE_LOTE = re.compile(r"lote-\d{8}T\d{6}-[0-9a-f]{16}")
 NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
@@ -38,6 +38,7 @@ class Lote:
     entradas: "dict[str, tuple[str, bytes, list[str]]]" = field(default_factory=dict)  # fuente, datos, notas
     foto: "bytes | None" = None
     medidas: "dict | None" = None  # validadas: carga, nucleos y discos (ADR 0011)
+    servicios: "list | None" = None  # validados: los que siguen con librerías viejas (ADR 0018)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -106,6 +107,29 @@ def _actualizaciones(crudo: object) -> dict:
     ):
         raise LoteInvalido("lote.json: actualizaciones con un dato no válido")
     return dict(crudo)
+
+
+UNIDAD = re.compile(r"(systemd|[A-Za-z0-9@._:\\-]{1,100}\.service)")
+FICHERO = re.compile(r"[A-Za-z0-9._+-]{1,100}")
+MAXIMO_SERVICIOS = 50
+
+
+def _servicios(crudo: object) -> list:
+    """Los servicios que siguen con librerías viejas (ADR 0018), con su forma exacta."""
+    if not isinstance(crudo, list) or len(crudo) > MAXIMO_SERVICIOS:
+        raise LoteInvalido("lote.json: servicios no válidos")
+    limpios = []
+    for servicio in crudo:
+        if (
+            not isinstance(servicio, dict) or set(servicio) != {"unidad", "ficheros"}
+            or not isinstance(servicio["unidad"], str) or not UNIDAD.fullmatch(servicio["unidad"])
+            or not isinstance(servicio["ficheros"], list) or not 1 <= len(servicio["ficheros"]) <= 10
+            or not all(isinstance(f, str) and FICHERO.fullmatch(f) for f in servicio["ficheros"])
+            or unidad_con_ip(servicio["unidad"]) or any(contiene_ip(f) for f in servicio["ficheros"])
+        ):
+            raise LoteInvalido("lote.json: un servicio no válido")
+        limpios.append({"unidad": servicio["unidad"], "ficheros": list(servicio["ficheros"])})
+    return limpios
 
 
 def _medidas(crudo: object) -> dict:
@@ -191,6 +215,8 @@ def leer(entrada_fd: int, nombre: str, dueno: int = 0) -> Lote:
             lote.foto = foto
         if "medidas" in manifiesto:
             lote.medidas = _medidas(manifiesto["medidas"])
+        if "servicios" in manifiesto:
+            lote.servicios = _servicios(manifiesto["servicios"])
         return lote
     finally:
         os.close(carpeta)

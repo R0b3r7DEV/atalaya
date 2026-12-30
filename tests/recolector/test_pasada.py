@@ -194,6 +194,33 @@ class ConMedidas(Pasada):
         self.assertIsNone(self.pasar_con(AHORA, lambda: {"carga": [0, 0, 0], "nucleos": 1, "discos": []}).lote)
 
 
+class Procesos(Pasada):
+    def test_la_parte_procesos_solo_deja_los_servicios(self):
+        viejos = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}]
+        resumen = pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo, self.carpeta,
+            (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: b"foto\n",
+            hacer_medidas=lambda: {"carga": [0, 0, 0], "nucleos": 1, "discos": []}, parte="procesos",
+            hacer_actualizaciones=al_dia(), hacer_servicios=lambda: viejos,
+        )
+        self.assertTrue(resumen.servicios)
+        self.assertFalse(resumen.foto or resumen.medidas)
+        with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
+            manifiesto = json.load(fichero)
+        self.assertEqual((manifiesto["servicios"], manifiesto["entradas"]), (viejos, {}))
+        self.assertTrue(os.path.exists(os.path.join(self.datos, "recogida", "estado-procesos.json")))
+
+    def test_las_demas_partes_no_miran_los_procesos(self):
+        for parte in ("todo", "sistema", "registros"):
+            with self.subTest(parte=parte):
+                resumen = pasada.pasada(
+                    self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo, self.carpeta,
+                    (os.path.join(self.carpeta, "log"),), hacer_foto=None, hacer_medidas=None, parte=parte,
+                    hacer_servicios=lambda: self.fail("no tenía que mirar los procesos"),
+                )
+                self.assertFalse(resumen.servicios)
+
+
 class Partes(Pasada):
     def pasar_parte(self, parte, momento=AHORA):
         medida = {"carga": [0.1, 0.2, 0.3], "nucleos": 2, "discos": []}

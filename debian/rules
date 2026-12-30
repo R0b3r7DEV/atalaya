@@ -9,8 +9,9 @@
 # apt esperaría a que acabaran (la descarga de países puede tardar minutos).
 override_dh_installsystemd:
 	dh_installsystemd --no-start --no-enable atalaya-recoger.service atalaya-sistema.service \
-		atalaya-analizar.service atalaya-paises.service
-	dh_installsystemd atalaya-recoger.timer atalaya-sistema.timer atalaya-analizar.timer atalaya-paises.timer
+		atalaya-procesos.service atalaya-analizar.service atalaya-paises.service
+	dh_installsystemd atalaya-recoger.timer atalaya-sistema.timer atalaya-procesos.timer atalaya-analizar.timer \
+		atalaya-paises.timer
 
 override_dh_auto_test:
 ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))

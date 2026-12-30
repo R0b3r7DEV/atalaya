@@ -51,7 +51,7 @@ NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 PREFIJO = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
 FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
 VALOR_SYSTEMD = re.compile(r"[a-z-]{1,40}")
-PARTES = ("recoger", "sistema", "analizar", "paises")
+PARTES = ("recoger", "sistema", "procesos", "analizar", "paises")
 # (carpeta, dueño, grupo, modo): lo que crea el paquete (ADR 0005, 0007, 0008).
 CARPETAS = (
     ("", "root", "root", 0o755),

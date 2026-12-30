@@ -4,7 +4,10 @@ from atalaya.nucleo.contratos import Evento, Gravedad
 from atalaya.reglas import al_dia
 from tests.ayuda import AHORA, contexto
 
-OPCIONES = {"dias_seguridad": 2, "dias_lista": 7, "dias_reinicio": 7, "automaticas": True, "dias_soporte": 90}
+OPCIONES = {
+    "dias_seguridad": 2, "dias_lista": 7, "dias_reinicio": 7, "automaticas": True, "dias_soporte": 90,
+    "dias_servicios": 1,
+}
 BIEN = {
     "seguridad": 0, "otras": 4, "lista_dias": 0, "automaticas": "activas", "sistema": "Debian GNU/Linux 13 (trixie)",
     "soporte": "2030-06-30", "soporte_dias": 1280,
@@ -71,6 +74,36 @@ class AlDia(unittest.TestCase):
         viejo = Evento("sistema.actualizaciones", AHORA, "medidas", {**BIEN, "lista_dias": 30})
         nuevo = Evento("sistema.actualizaciones", AHORA, "medidas", BIEN)
         self.assertEqual(list(al_dia.evaluar([viejo, nuevo], OPCIONES, contexto())), [])
+
+
+def servicios(opciones=OPCIONES, **datos):
+    evento = Evento("sistema.servicios_viejos", AHORA, "medidas", datos)
+    return list(al_dia.evaluar([evento], opciones, contexto()))
+
+
+class Servicios(unittest.TestCase):
+    def test_ninguno_o_con_un_dia_de_margen(self):
+        self.assertEqual(servicios(cuantos=0), [])
+        self.assertEqual(servicios(cuantos=1, servicios="nginx.service", ficheros="libc.so.6", dias=0,
+                                   desde="2026-12-28"), [])
+
+    def test_uno_y_la_orden_para_reiniciarlo(self):
+        (aviso,) = servicios(cuantos=1, servicios="nginx.service", ficheros="libc.so.6", dias=1, desde="2026-12-27")
+        self.assertEqual(aviso.titulo, "nginx.service sigue usando una versión vieja de libc.so.6 tras actualizar")
+        self.assertIn("sudo systemctl restart nginx.service", aviso.cuerpo)
+        self.assertEqual((aviso.clave, aviso.repetir), ("sistema.actualizaciones:servicios:2026-12-27", 7 * 86400))
+
+    def test_una_plantilla_con_todas_sus_instancias(self):
+        (aviso,) = servicios(cuantos=2, servicios="autossh@.service, getty@tty1.service", ficheros="libc.so.6",
+                             dias=1, desde="2026-12-27")
+        self.assertIn("sudo systemctl restart 'autossh@*.service' getty@tty1.service", aviso.cuerpo)
+
+    def test_si_esta_systemd_o_no_caben_mejor_reiniciar(self):
+        for nombres in ("systemd, nginx.service", "a.service, b.service y 3 más", "raro\\x2d.service"):
+            with self.subTest(servicios=nombres):
+                (aviso,) = servicios(cuantos=3, servicios=nombres, ficheros="libc.so.6", dias=2, desde="2026-12-26")
+                self.assertIn("sudo reboot", aviso.cuerpo)
+                self.assertNotIn("systemctl restart", aviso.cuerpo)
 
 
 if __name__ == "__main__":

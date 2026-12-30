@@ -55,6 +55,10 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
             "seguridad", "seguridad_dias", "seguridad_desde", "otras", "lista_dias", "automaticas", "nucleo",
             "reinicio_dias", "sistema", "soporte", "soporte_dias",
         }),
+        # Servicios que siguen usando librerías o programas ya actualizados (ADR 0018). cuantos; servicios: sus
+        # nombres, separados por comas («systemd» es el proceso 1); ficheros: las librerías; dias y desde (AAAA-MM-DD):
+        # cuánto llevan así. cuantos = 0: ninguno.
+        "sistema.servicios_viejos": frozenset({"cuantos", "servicios", "ficheros", "dias", "desde"}),
     }
 )
 
@@ -62,6 +66,9 @@ _TIPO_AVISO = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
 _PAIS = re.compile(r"[A-Z]{2}")
 _IPV4 = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
 _IPV6 = re.compile(r"[0-9A-Fa-f]*:[0-9A-Fa-f:.%]*:[0-9A-Fa-f:.%]*")
+
+
+_ESCAPE_SYSTEMD = re.compile(r"\\x([0-9A-Fa-f]{2})")
 
 
 class ContratoRoto(ValueError):
@@ -85,6 +92,13 @@ def contiene_ip(texto: str) -> bool:
             except ValueError:
                 pass
     return False
+
+
+def unidad_con_ip(unidad: str) -> bool:
+    """R16 para los nombres de unidades de systemd: «autossh@10.0.0.1.service» lleva una IP, aunque contiene_ip no la
+    vea (detrás viene un punto, como en una versión). Se deshacen los escapes de systemd (\\x3a es «:»)."""
+    texto = _ESCAPE_SYSTEMD.sub(lambda m: chr(int(m.group(1), 16)), unidad).removesuffix(".service")
+    return contiene_ip(texto) or any(contiene_ip(trozo.strip(".")) for trozo in re.split(r"[^0-9.]+", texto))
 
 
 class Gravedad(enum.Enum):

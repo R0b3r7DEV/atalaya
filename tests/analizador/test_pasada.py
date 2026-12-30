@@ -523,3 +523,45 @@ class AlDia(ConAnalizador):
         sin.pop("soporte")
         with self.assertRaises(lotes.LoteInvalido):
             lotes._medidas({**base, "actualizaciones": sin})
+
+
+class ServiciosViejos(ConAnalizador):
+    """ADR 0018: los servicios que siguen con una librería vieja, del lote al aviso."""
+
+    def lote_servicios(self, momento, servicios) -> None:
+        recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
+        entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
+        try:
+            lote.escribir(recogida, entrada, os.getgid(), momento, [], None, None, None, servicios)
+        finally:
+            os.close(recogida)
+            os.close(entrada)
+        self.analizar(momento)
+
+    def test_del_lote_al_aviso_y_al_parte(self):
+        nginx = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}]
+        self.lote_servicios(AHORA, nginx)
+        self.assertEqual(self.estado()["servicios_desde"], int(AHORA.timestamp()))
+        self.assertEqual(self.mensajes(), [])  # con margen: needrestart o el administrador pueden ir por detrás
+        self.lote_servicios(AHORA + timedelta(days=1, hours=1), nginx)
+        titulos = [m["titulo"] for m in self.mensajes() if m["tipo"] == "sistema.actualizaciones"]
+        self.assertEqual(titulos, ["nginx.service sigue usando una versión vieja de libc.so.6 tras actualizar"])
+        self.lote_servicios(AHORA + timedelta(days=1, hours=2), [])
+        self.assertIsNone(self.estado()["servicios_desde"])
+        from atalaya.analizador import parte
+        self.assertEqual(parte.al_dia({}, self.estado()["dias"]["2026-12-29"]["servicios_viejos"]),
+                         "Al día: ningún servicio con librerías viejas.")
+
+    def test_lo_que_no_tiene_su_forma_invalida_el_lote(self):
+        bien = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}, {"unidad": "systemd", "ficheros": ["x.so"]}]
+        self.assertEqual(lotes._servicios(bien), bien)
+        malos = [
+            {}, [{"unidad": "nginx", "ficheros": ["libc.so.6"]}], [{"unidad": "a.service", "ficheros": []}],
+            [{"unidad": "a.service", "ficheros": ["a b.so"]}],
+            [{"unidad": "a.service", "ficheros": ["libc.so.6"], "x": 1}],
+            [{"unidad": "a.service", "ficheros": ["x"]}] * 51,
+            [{"unidad": "autossh@10.0.0.1.service", "ficheros": ["libc.so.6"]}],
+        ]
+        for malo in malos:
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._servicios(malo)
