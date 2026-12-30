@@ -34,12 +34,21 @@ def escribir(propia_fd: int, salida_fd: int, datos: bytes, momento: datetime) ->
     """False si hay demasiados pendientes (el envío está parado): el mensaje no se deja y quien llama lo cuenta."""
     if pendientes(salida_fd) >= MAXIMO_PENDIENTES:
         return False
+    poner(propia_fd, salida_fd, datos, momento)
+    return True
+
+
+def poner(propia_fd: int, salida_fd: int, datos: bytes, momento: datetime, dueno: "int | None" = None) -> str:
+    """Crea el mensaje en la carpeta propia y lo mueve a la de salida. Devuelve su nombre. «dueno»: de quién tiene que
+    ser, si lo crea root (probar-correo); el envío solo lee los del analizador."""
     nombre = f"aviso-{momento.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(8)}.json"
     temporal = "." + nombre
     fd = os.open(temporal, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=propia_fd)
     try:
         # 0644 dentro de una carpeta 2770: solo entran el analizador y el envío (ADR 0007).
         os.fchmod(fd, 0o644)
+        if dueno is not None:
+            os.fchown(fd, dueno, -1)
         vista = memoryview(datos)
         while vista:
             vista = vista[os.write(fd, vista):]
@@ -54,4 +63,4 @@ def escribir(propia_fd: int, salida_fd: int, datos: bytes, momento: datetime) ->
     except BaseException:
         os.unlink(temporal, dir_fd=propia_fd)
         raise
-    return True
+    return nombre

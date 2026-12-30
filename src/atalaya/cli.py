@@ -150,6 +150,25 @@ def orden_enviar(carpeta: str, datos: str, salida=sys.stdout) -> int:
     return 1 if resumen.problemas else 0
 
 
+def orden_probar_correo(carpeta: str, datos: str, salida=sys.stdout) -> int:
+    """Manda un correo de prueba por el camino de verdad. 0 ha salido, 1 no, 2 si falta algo antes de probar."""
+    from .comprobacion import lectores
+    from .envio import consulta, prueba
+    from .nucleo.ficheros import FicheroInseguro
+
+    if os.geteuid() != 0:
+        print("atalaya probar-correo lanza el envío de verdad: lánzalo como root (sudo).", file=salida)
+        return 2
+    try:
+        lineas, codigo = prueba.probar(datos, preguntar=lambda: consulta.preguntar(carpeta, datos, lectores()))
+    except (OSError, FicheroInseguro, KeyError) as error:
+        lineas, codigo = ["No se puede probar: " + str(error)], 2
+    for linea in lineas:
+        sangria = len(linea) - len(linea.lstrip(" "))
+        print(" " * sangria + limpiar(linea, 500), file=salida)
+    return codigo
+
+
 def orden_paises(datos: str, salida=sys.stdout) -> int:
     """Descarga la base de países de DB-IP Lite y deja el índice del analizador (como el usuario atalaya, con red)."""
     from . import descarga_paises
@@ -233,6 +252,7 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden = ordenes.add_parser("enviar", help="una pasada del envío de avisos (en su unidad de systemd, con la clave)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
+    ordenes.add_parser("probar-correo", help="manda un correo de prueba y dice si ha salido (como root)")
     orden = ordenes.add_parser("paises", help="descarga la base de países de DB-IP Lite (una vez al mes, con red)")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     orden = ordenes.add_parser("comprobar", help="dice si está bien instalada y si vigila de verdad (como root)")
@@ -252,6 +272,8 @@ def main(argumentos: "list[str] | None" = None) -> int:
         return orden_analizar(args.carpeta, args.datos)
     if args.orden == "enviar":
         return orden_enviar(args.carpeta, args.datos, sys.stdout)
+    if args.orden == "probar-correo":
+        return orden_probar_correo(CARPETA, "/var/lib/atalaya")
     if args.orden == "paises":
         return orden_paises(args.datos)
     if args.orden == "comprobar":

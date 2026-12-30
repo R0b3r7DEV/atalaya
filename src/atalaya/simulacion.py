@@ -278,8 +278,9 @@ def _veces(n: int, palabra: str) -> str:
     return f"{n} {palabra}" if n == 1 else f"{n} {palabra}s"
 
 
-def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str) -> "tuple[list[str], int]":
-    """Las líneas que se enseñan y el código de salida: 0 bien, 1 con problemas, 2 si no se ha podido simular."""
+def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str,
+            para: "list[str] | None" = None) -> "tuple[list[str], int]":
+    """Las líneas que se enseñan y el código de salida. «para»: a quién van los correos; None, si no salen. 0 bien, 1 con problemas, 2 si no se ha podido simular."""
     cuando = "la última hora" if horas == 1 else f"las últimas {horas} horas"
     lineas = [f"Qué haría Atalaya con lo de {cuando} (no cambia nada)."]
     if respuesta is None:
@@ -322,8 +323,11 @@ def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str) -> "
         lineas.extend("      " + linea for linea in aviso.cuerpo.splitlines())
     lineas.append(f"Frenados (repetidos o por encima del cupo): {respuesta['frenados']}. "
                   f"Solo para el parte diario: {respuesta['al_parte']}.")
-    lineas.append(f"Irían a {os.path.join(datos, 'salida')}; el envío por correo llega con el hito H4, así que de "
-                  "momento no salen del servidor.")
+    if para is None:
+        lineas.append(f"No hay correo configurado: se quedarían en {os.path.join(datos, 'salida')}, sin salir del "
+                      "servidor.")
+    else:
+        lineas.append("Irían por correo a " + ", ".join(para) + "." if para else "Irían por la salida configurada.")
     problemas = leido.problemas + respuesta["problemas"]
     if problemas:
         lineas.append("")
@@ -334,6 +338,7 @@ def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str) -> "
 
 def simular(carpeta: str = CONFIG, datos: str = DATOS, horas: int = HORAS,
             ahora: "datetime | None" = None) -> "tuple[list[str], int]":
+    from .envio import consulta
     from .nucleo.config import ErrorConfiguracion
 
     ahora = ahora or datetime.now(timezone.utc).astimezone()
@@ -352,4 +357,5 @@ def simular(carpeta: str = CONFIG, datos: str = DATOS, horas: int = HORAS,
         cuenta.pw_uid, cuenta.pw_gid, lambda: como_atalaya(carpeta, datos, lote, horas, ahora),
         TIEMPO_HIJO, MAXIMO_RESPUESTA, lectores(),
     ))
-    return informe(leido, respuesta, horas, datos)
+    envio = consulta.preguntar(carpeta, datos, lectores())
+    return informe(leido, respuesta, horas, datos, envio.para if envio is not None and envio.salida else None)

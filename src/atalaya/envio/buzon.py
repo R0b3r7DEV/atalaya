@@ -11,7 +11,7 @@ from typing import Iterable
 
 from atalaya.nucleo.mensajes import MAXIMO, Mensaje, MensajeInvalido, interpretar
 
-MAXIMO_POR_PASADA = 200
+MAXIMO_POR_PASADA = 220  # los 200 que deja el analizador y sitio para las pruebas, que son las más nuevas
 _NOMBRE = re.compile(r"aviso-\d{8}T\d{6}-[0-9a-f]{16}\.json")
 
 

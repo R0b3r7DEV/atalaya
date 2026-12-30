@@ -6,6 +6,7 @@ valida todo, y el título y el cuerpo vuelven a pasar por el contrato de Aviso, 
 
 import json
 import re
+import socket
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -32,6 +33,12 @@ class Mensaje:
     cuerpo: str
     momento: datetime
     servidor: str
+
+
+def nombre_servidor(configurado: str) -> str:
+    """El nombre que llevan los mensajes: el configurado o, si no hay, el de la máquina."""
+    nombre = configurado or socket.gethostname()
+    return nombre if _SERVIDOR.fullmatch(nombre) else "servidor"
 
 
 def crear(aviso: Aviso, clase: str, momento: datetime, servidor: str) -> bytes:

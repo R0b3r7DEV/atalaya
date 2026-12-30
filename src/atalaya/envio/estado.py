@@ -21,11 +21,12 @@ VACIO = {
     "proximo": 0,        # hasta cuándo no se reintenta
     "ultimo": 0,         # el último que salió
     "error": "",         # el último problema; vacío si el último correo salió bien
+    "pruebas": [],       # las últimas pruebas que salieron, para que probar-correo lo sepa
     "descartados": 0,    # mensajes que no valían, para contarlos en el siguiente correo
 }
 
 
-def _bien(valor: object) -> bool:
+def vale(valor: object) -> bool:
     if not isinstance(valor, dict) or set(valor) != set(VACIO):
         return False
     if any(type(valor[clave]) is not type(defecto) for clave, defecto in VACIO.items()):
@@ -33,7 +34,8 @@ def _bien(valor: object) -> bool:
     numeros = [valor[c] for c in ("fallos", "proximo", "ultimo", "descartados")]
     return (
         len(valor["mandados"]) <= MAXIMO_LISTA and len(valor["correos"]) <= MAXIMO_LISTA
-        and all(isinstance(n, str) and _NOMBRE.fullmatch(n) for n in valor["mandados"])
+        and len(valor["pruebas"]) <= MAXIMO_LISTA
+        and all(isinstance(n, str) and _NOMBRE.fullmatch(n) for n in (*valor["mandados"], *valor["pruebas"]))
         and all(type(n) is int and 0 <= n < 2**40 for n in (*numeros, *valor["correos"]))
     )
 
@@ -46,7 +48,7 @@ def leer(carpeta: str) -> dict:
         return copy.deepcopy(VACIO)
     except (OSError, FicheroInseguro, ValueError, RecursionError):
         valor = None
-    if not _bien(valor):
+    if not vale(valor):
         return {**copy.deepcopy(VACIO), "empezado": True}
     valor["error"] = limpiar(valor["error"], MAXIMO_ERROR)
     return valor

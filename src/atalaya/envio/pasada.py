@@ -35,14 +35,23 @@ class Resumen:
     problemas: "list[str]" = field(default_factory=list)
 
 
-def leer_config(carpeta_config: str, dueno: int = 0, hasta: str = "/",
-                carpeta_modulos: "str | None" = None) -> "tuple[modulos.Modulo, dict] | None":
-    """La salida activa y sus opciones, o None si no hay ninguna. Lanza ErrorConfiguracion."""
+def _validada(carpeta_config: str, dueno: int, hasta: str, carpeta_modulos: "str | None"):
     if carpeta_modulos is None:
         carpeta_modulos = modulos.CARPETA_EXTERNOS if carpeta_config == CARPETA_CONFIG else os.path.join(
             carpeta_config, "modulos")
     capas = config.leer_capas(config.ficheros_de(carpeta_config), dueno, hasta)
-    cfg = config.validar(esquema.solo_envio(capas), esquema.crear_envio(carpeta_modulos, dueno, hasta))
+    return config.validar(esquema.solo_envio(capas), esquema.crear_envio(carpeta_modulos, dueno, hasta)), carpeta_modulos
+
+
+def leer_servidor(carpeta_config: str, dueno: int = 0, hasta: str = "/") -> str:
+    """El nombre configurado para este servidor, o vacío. Lanza ErrorConfiguracion."""
+    return _validada(carpeta_config, dueno, hasta, None)[0]["atalaya"]["servidor"]
+
+
+def leer_config(carpeta_config: str, dueno: int = 0, hasta: str = "/",
+                carpeta_modulos: "str | None" = None) -> "tuple[modulos.Modulo, dict] | None":
+    """La salida activa y sus opciones, o None si no hay ninguna. Lanza ErrorConfiguracion."""
+    cfg, carpeta_modulos = _validada(carpeta_config, dueno, hasta, carpeta_modulos)
     activas = {n: v for n, v in cfg.con_prefijo("salida").items() if v.pop("activa")}
     if len(activas) > 1:
         raise config.ErrorConfiguracion(["solo puede haber una salida activa: " + ", ".join(sorted(activas))])
@@ -151,7 +160,9 @@ class _Pasada:
         if rechazados:
             estado["error"] = "el servidor de correo no acepta a " + ", ".join(rechazados)
             self.resumen.problemas.append(estado["error"])
-        if not prueba:
+        if prueba:
+            estado["pruebas"] = list(correo.nombres)
+        else:
             estado.update(empezado=True, descartados=0)
         estado["correos"] = [*estado["correos"], self.segundos][-estados.MAXIMO_LISTA:]
         estado["mandados"] = [*estado["mandados"], *correo.nombres][-estados.MAXIMO_LISTA:]

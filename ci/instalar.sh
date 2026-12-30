@@ -121,6 +121,35 @@ if [ "$codigo" -gt 1 ] || ! grep -q "foto del sistema: comparada" /tmp/simular; 
 fi
 find /var/lib/atalaya /etc/atalaya -printf '%p %s %T@\n' | sort | diff -u /tmp/antes-simular - || falla "atalaya simular ha cambiado algo"
 
+echo "== El correo (ADR 0021)"
+grep -q "No hay correo configurado" /tmp/simular || falla "simular no dice que falta el correo"
+grep -q "los avisos no salen del servidor" /tmp/comprobar || falla "comprobar no dice que falta el correo"
+codigo=0
+atalaya probar-correo >/tmp/probar || codigo=$?
+if [ "$codigo" -ne 2 ] || ! grep -qF "[salida.correo]" /tmp/probar; then
+  cat /tmp/probar
+  falla "probar-correo sin configurar (código $codigo)"
+fi
+printf '[salida.correo]\nservidor = smtp.ejemplo.org:465\nusuario = a@ejemplo.org\nde = a@ejemplo.org\npara = b@ejemplo.org\n' \
+  >/etc/atalaya/conf.d/correo.conf
+printf 'clave-de-prueba\n' >/etc/atalaya/credenciales/correo
+# Sin systemd en marcha nadie lo recoge: lo dice y no deja la prueba esperando.
+codigo=0
+atalaya probar-correo >/tmp/probar || codigo=$?
+if [ "$codigo" -ne 1 ] || ! grep -q "no ha recogido la prueba" /tmp/probar; then
+  cat /tmp/probar
+  falla "probar-correo sin systemd (código $codigo)"
+fi
+if grep -rq '"clase": "prueba"' /var/lib/atalaya; then
+  falla "la prueba se ha quedado en la cola"
+fi
+atalaya comprobar >/tmp/comprobar || true
+grep -q "^  bien   Los avisos salen por correo a b@ejemplo.org" /tmp/comprobar || falla "comprobar no ve el correo"
+if grep -q "clave-de-prueba" /tmp/probar /tmp/comprobar; then
+  falla "la clave sale por pantalla"
+fi
+rm /etc/atalaya/conf.d/correo.conf
+
 echo "== Reinstalar"
 apt-get install -qq -y --reinstall "$deb" >/dev/null
 [ -s /var/lib/atalaya/analizador/estado.json ] || falla "reinstalar ha borrado el estado"

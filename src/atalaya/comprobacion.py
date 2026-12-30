@@ -21,7 +21,7 @@ import stat
 import subprocess
 import time
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from .nucleo import hijo
 from .nucleo.config import ErrorConfiguracion
@@ -269,6 +269,37 @@ def _propiedades(ejecutar, unidad: str) -> "dict[str, str] | None":
     return valores
 
 
+def correo(respuesta, problema_clave: str, ejecutar=_ejecutar) -> "list[Resultado]":
+    """Si los avisos salen del servidor (ADR 0021). «respuesta» es la de envio.consulta, ya validada."""
+    if respuesta is None:
+        return [Resultado(MAL, f"No se ha podido comprobar lo del usuario {ENVIO} (el correo).")]
+    if respuesta.errores:
+        return [Resultado(MAL, "Con estos errores en la configuración, los avisos no salen del servidor: "
+                               + respuesta.errores[0])]
+    if not respuesta.salida:
+        return [Resultado(AVISO, "Sin [salida.correo] en la configuración, los avisos no salen del servidor.")]
+    if problema_clave:
+        return [Resultado(MAL, problema_clave)]
+    a_quien = f" a {', '.join(respuesta.para)}" if respuesta.para else ""
+    resultados = [Resultado(BIEN, f"Los avisos salen por {respuesta.salida}{a_quien}; la clave solo la lee root.")]
+    estado = respuesta.estado
+    if estado["ultimo"]:
+        cuando = datetime.fromtimestamp(estado["ultimo"]).strftime("%Y-%m-%d %H:%M")
+        resultados.append(Resultado(BIEN, f"El último correo salió el {cuando}."))
+    else:
+        resultados.append(Resultado(NOTA, "Todavía no ha salido ningún correo: pruébalo con sudo atalaya "
+                                          "probar-correo"))
+    if estado["error"]:
+        seguidos = f" ({_veces(estado['fallos'], 'fallo')} seguidos)" if estado["fallos"] > 1 else ""
+        resultados.append(Resultado(MAL, f"El último intento ha tenido un problema{seguidos}: {estado['error']}"))
+    else:
+        servicio = _propiedades(ejecutar, f"{ENVIO}.service")
+        if servicio is not None and servicio.get("Result") not in ("success", None):
+            resultados.append(Resultado(MAL, f"La última pasada del envío falló ({servicio['Result']}): "
+                                             f"journalctl -u {ENVIO}.service"))
+    return resultados
+
+
 def lotes(datos: str = DATOS, ahora: "float | None" = None) -> "list[Resultado]":
     """Cuántos lotes esperan al analizador y desde cuándo. Solo mira nombres y fechas: no abre ninguno."""
     from .recolector.lote import MAXIMO_PENDIENTES
@@ -461,6 +492,7 @@ def lo_del_analizador(respuesta: "dict | None", hoy: date) -> "list[Resultado]":
 
 
 def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = None) -> "list[Resultado]":
+    from .envio import consulta
     from .recolector import ajustes
 
     hoy = hoy or date.today()
@@ -482,6 +514,7 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     resultados += lo_del_analizador(respuesta, hoy)
     resultados += nftables(respuesta["prefijos"] if respuesta else {})
     resultados += unidades() + lotes(datos)
+    resultados += correo(consulta.preguntar(carpeta, datos, lectores()), consulta.problema_de_clave())
     return resultados
 
 

@@ -66,6 +66,23 @@ class Pasada(ConCarpeta):
         self.assertEqual(self.guardado()["ultimo"], int(AHORA.timestamp()))
         self.assertEqual(os.stat(os.path.join(self.datos, "envio", "estado.json")).st_mode & 0o777, 0o600)
 
+    def test_apunta_que_pruebas_han_salido(self):
+        self.dejar(clase="prueba")
+        nombre = os.listdir(os.path.join(self.datos, "salida"))
+        self.pasar()
+        self.assertEqual(self.guardado()["pruebas"], nombre)
+        self.fallo = NoEnviado("no")
+        self.dejar(clase="prueba")
+        self.pasar(1)
+        self.assertEqual(self.guardado()["pruebas"], nombre)  # la segunda no ha salido
+
+    def test_una_prueba_se_ve_aunque_la_cola_este_llena(self):
+        for _ in range(200):
+            self.dejar()
+        self.dejar(clase="prueba", cuando=AHORA + timedelta(minutes=1))
+        self.pasar(2)
+        self.assertEqual(len(self.guardado()["pruebas"]), 1)
+
     def test_se_borra_solo_lo_aceptado(self):
         self.dejar()
         self.fallo = NoEnviado("el servidor de correo no contesta")

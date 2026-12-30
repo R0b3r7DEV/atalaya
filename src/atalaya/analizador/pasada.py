@@ -7,8 +7,6 @@ cuenta como rara, y una regla que falla se apaga en esa pasada. Los lotes se bor
 import dataclasses
 import os
 import pwd
-import re
-import socket
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
@@ -51,11 +49,6 @@ def contexto_real(ahora: datetime, indice: "paises.Indice | None") -> Contexto:
     """El país sale del índice de DB-IP Lite (ADR 0008); sin índice, ZZ. La IP no sale de este proceso (R16)."""
     pais = indice.pais if indice is not None else (lambda ip: paises.DESCONOCIDO)
     return Contexto(ahora=lambda: ahora, pais=pais, usuario_existe=_existe, nombre_pais=paises.nombre)
-
-
-def _servidor(configurado: str) -> str:
-    nombre = configurado or socket.gethostname()
-    return nombre if re.fullmatch(r"[A-Za-z0-9.-]{1,64}", nombre) else "servidor"
 
 
 @dataclass
@@ -212,7 +205,7 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
     recientes.guardar(estado, previos, eventos, ahora)
     avisos.extend(_latido(estado, ajustes_foto, ahora))
     avisos.extend(_avisos_de_problemas(resumen.problemas))
-    servidor = _servidor(general["servidor"])
+    servidor = mensajes.nombre_servidor(general["servidor"])
     control = freno.Freno(estado, general["avisos_por_tipo"], general["repetir_tras"], ahora)
     for aviso in avisos:
         decidido = control.decidir(aviso)
