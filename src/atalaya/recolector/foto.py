@@ -83,10 +83,13 @@ class Sitios:
                                            "/etc/ld.so.conf.d")
     grupo_crontab: str = "crontab"
     casas: bool = True  # los ficheros de la carpeta de cada usuario
+    # Carpetas en las que lo que coincide con su paquete ni siquiera va en la foto: son cientos y cambian con cada
+    # actualización. Solo sale lo que no es de ningún paquete o no coincide con lo que instaló apt.
+    de_paquetes: "tuple[str, ...]" = ("/usr/lib/systemd/system",)
 
 
 SITIOS = Sitios()
-NINGUNO = Sitios((), "", "", (), (), (), (), (), "", False)  # para las pruebas
+NINGUNO = Sitios((), "", "", (), (), (), (), (), "", False, ())  # para las pruebas
 
 
 def _nombre(texto: str) -> str:
@@ -492,6 +495,47 @@ def _crontabs(lista: list, carpeta: str, grupo: "int | None", tiempo: float = TI
     return lineas
 
 
+def _md5(ruta: str) -> "str | None":
+    fd, _ = _abrir(ruta)
+    if fd is None:
+        return None
+    try:
+        suma = hashlib.md5(usedforsecurity=False)
+        leidos = 0
+        while True:
+            trozo = os.read(fd, 1024 * 1024)
+            if not trozo:
+                return suma.hexdigest()
+            leidos += len(trozo)
+            if leidos > MAXIMO_FICHERO:
+                return None
+            suma.update(trozo)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _con_apt(lineas: "list[str]", apt: "dict[str, str]", de_paquetes: "tuple[str, ...]") -> list[str]:
+    """Marca con « apt» lo que coincide con la huella de su paquete en dpkg, y quita lo de las carpetas de paquetes
+    que coincide (ADR 0020). Solo se calcula el MD5 de lo que es de algún paquete."""
+    carpetas = tuple(c.rstrip("/") + "/" for c in de_paquetes)
+    salida = []
+    for linea in lineas:
+        partes = linea.split(" ", 2)
+        if len(partes) == 3 and partes[1] in apt:
+            ruta = partes[1]
+            en_carpeta = ruta.startswith(carpetas)
+            if partes[0] == "enlace" and en_carpeta:
+                continue  # un enlace que es de un paquete (los alias de las unidades)
+            if partes[0] == "huella" and HUELLA.fullmatch(partes[2]) and apt[ruta] and _md5(ruta) == apt[ruta]:
+                if en_carpeta:
+                    continue
+                linea += " apt"
+        salida.append(linea)
+    return salida
+
+
 def _gid(nombre: str) -> "int | None":
     if not nombre:
         return None
@@ -599,6 +643,7 @@ def hacer(
     red: str = RED,
     nft: str = NFT,
     sitios: Sitios = SITIOS,
+    apt: "dict[str, str] | None" = None,
 ) -> bytes:
     """La foto del sistema como texto. Los parámetros solo los cambian las pruebas, nunca la configuración (R19)."""
     lineas = [f"foto {VERSION}", "mira base"]
@@ -637,4 +682,6 @@ def hacer(
     lineas.extend(f"huella {ruta} {huella(ruta)}" for ruta in sitios.puertas_ficheros)
     for ruta in sitios.puertas_carpetas:
         lineas.extend(_carpeta(ruta))
+    if apt:
+        lineas = _con_apt(lineas, apt, sitios.de_paquetes)
     return ("\n".join(lineas) + "\n").encode("utf-8")

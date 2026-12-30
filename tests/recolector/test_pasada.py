@@ -276,7 +276,7 @@ class Partes(Pasada):
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: b"foto\n",
             hacer_medidas=lambda: dict(medida), parte=parte, hacer_actualizaciones=al_dia(),
-            hacer_sin_vigilar=None, hacer_sesiones=None,
+            hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, dpkg_trabajando=None,
         )
 
     def test_registros_y_sistema_por_separado_y_con_su_estado(self):
@@ -310,7 +310,7 @@ class Sesiones(Pasada):
         return pasada.pasada(
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: foto, hacer_medidas=None, parte=parte,
-            hacer_sesiones=hacer,
+            hacer_sesiones=hacer, indice_dpkg=None, dpkg_trabajando=None,
         )
 
     def manifiesto(self, resumen) -> dict:
@@ -352,3 +352,58 @@ class Sesiones(Pasada):
         self.assertEqual(primera.problemas, ["sesiones: loginctl no ha funcionado; no se sabe quién está conectado"])
         segunda = self.pasar_sesiones(AHORA + timedelta(minutes=1), lambda: nada)
         self.assertEqual(segunda.problemas, [])
+
+
+class EsperaDpkg(Pasada):
+    """ADR 0020: mientras dpkg instala, la foto espera, como mucho media hora; y lleva el índice de dpkg."""
+
+    def pasar_foto(self, momento, trabajando, pedidas, indice=None):
+        def hacer(ignorar, apt=None):
+            pedidas.append(apt)
+            return b"foto 2\nmira base\n" + str(momento).encode()
+
+        return pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
+            (os.path.join(self.carpeta, "log"),), hacer_foto=hacer, hacer_medidas=None, parte="sistema",
+            hacer_sesiones=None, indice_dpkg=indice, dpkg_trabajando=lambda: trabajando,
+        )
+
+    def test_la_foto_espera_a_dpkg_como_mucho_media_hora(self):
+        from datetime import timedelta
+
+        pedidas = []
+        primera = self.pasar_foto(AHORA, True, pedidas)
+        self.assertFalse(primera.foto)
+        self.assertEqual(pedidas, [])
+        casi = self.pasar_foto(AHORA + timedelta(minutes=29), True, pedidas)
+        self.assertFalse(casi.foto)
+        media = self.pasar_foto(AHORA + timedelta(minutes=30), True, pedidas)
+        self.assertTrue(media.foto)
+        self.assertEqual(media.problemas, ["dpkg lleva más de 30 minutos trabajando; la foto se hace igual"])
+        acaba = self.pasar_foto(AHORA + timedelta(minutes=31), False, pedidas)
+        self.assertTrue(acaba.foto)
+        self.assertEqual(acaba.problemas, [])
+        otra = self.pasar_foto(AHORA + timedelta(minutes=32), True, pedidas)  # otra vez: espera de nuevo
+        self.assertFalse(otra.foto)
+
+    def test_la_foto_recibe_el_indice_de_dpkg(self):
+        pedidas, carpetas = [], []
+
+        def indice(carpeta):
+            carpetas.append(carpeta)
+            return {"/etc/pam.d/sshd": "0" * 32}
+
+        self.pasar_foto(AHORA, False, pedidas, indice)
+        self.assertEqual(pedidas, [{"/etc/pam.d/sshd": "0" * 32}])
+        self.assertEqual(carpetas, [os.path.join(self.datos, "recogida")])
+
+    def test_si_el_indice_falla_la_foto_se_hace_sin_el(self):
+        pedidas = []
+
+        def roto(carpeta):
+            raise OSError("disco lleno")
+
+        resumen = self.pasar_foto(AHORA, False, pedidas, roto)
+        self.assertTrue(resumen.foto)
+        self.assertEqual(pedidas, [None])
+        self.assertEqual(resumen.problemas, ["índice de dpkg: disco lleno"])

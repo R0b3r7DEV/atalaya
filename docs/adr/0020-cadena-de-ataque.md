@@ -104,9 +104,10 @@ actualización. MD5 está roto para buscar dos ficheros que choquen entre sí, p
 fichero que ya existe (segunda preimagen): un atacante no puede hacer un fichero suyo con la huella del de Debian.
 
 **La foto espera a dpkg.** Mientras dpkg instala, los ficheros están a medio cambiar y el índice aún no tiene sus
-huellas nuevas: cada uno daría un aviso falso. Si hay un proceso de root cuyo `/proc/<pid>/exe` es `/usr/bin/dpkg`, la
-foto de esa pasada no se hace. Un atacante sin ser root no puede fingirlo: un proceso suyo que se llame `dpkg` no es
-de root, y su `exe` no se puede leer. Como mucho espera 30 minutos; después se hace igual, con el problema «dpkg lleva
+huellas nuevas: cada uno daría un aviso falso. Si hay un proceso llamado `dpkg` (`/proc/<pid>/comm`) con el uid
+real y el efectivo de root (`/proc/<pid>/status`), la foto de esa pasada no se hace. `/proc/<pid>/exe` no sirve: sin
+`CAP_SYS_PTRACE`, `atalaya-sistema` no puede leerlo en un proceso de root. Un atacante sin ser root no puede
+fingirlo: un proceso suyo que se llame `dpkg` no es de root. Y uno que ya es root puede hacer cualquier cosa. Como mucho espera 30 minutos; después se hace igual, con el problema «dpkg lleva
 más de 30 minutos trabajando».
 
 **El grupo `crontab`, solo para el crontab.** El hijo que lee los ficheros de un usuario hoy no lleva ningún grupo
