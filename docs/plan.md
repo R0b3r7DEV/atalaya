@@ -87,8 +87,14 @@ laboratorio de pruebas.
 
 ### H3. El laboratorio ataca
 
-- [ ] La Kali ataca a las máquinas de prueba: fuerza bruta por SSH, fuzzing web, una clave nueva a escondidas, un
-      puerto abierto, un minero de prueba. Cada ataque, con su prueba automática y el aviso que debe salir.
+- [x] Cada servidor del laboratorio ataca al otro (ADR 0016): escaneo, fuzzing web, fuerza bruta, contraseña
+      adivinada, claves plantadas, usuario con sudo, cron, ld.so.preload, parar fail2ban, puerta trasera y minero. Cada
+      ataque, con su prueba automática (`laboratorio/ataques.sh`) y el aviso que debe salir. Resultados en el
+      [informe del H3](informe-h3.md): 12 de 12 vistos la primera vez y 2 huecos conocidos.
+- [ ] H-3: que el cupo no calle avisos que importan (los críticos no gastan cupo; cron, crítico; ficheros de cuentas).
+- [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).
+- [ ] H-1: una fuente para los registros del servidor web (nginx y Apache), con su ADR.
+- [ ] H-5: el título del aviso de CPU dice «lleva 15 minutos» y es la media de 15 minutos.
 
 ### H4. Web y correo
 

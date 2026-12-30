@@ -8,3 +8,6 @@ __pycache__/
 /dist/
 *.deb
 .DS_Store
+
+# Resultados de la batería de ataques del laboratorio (ADR 0016)
+laboratorio/resultados/

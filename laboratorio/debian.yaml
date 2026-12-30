@@ -23,6 +23,8 @@ write_files:
               meta l4proto { icmp, ipv6-icmp } accept
               tcp dport { 22, 80 } accept
               udp dport { 68, 5353 } accept
+              # Lo que se va a tirar, apuntado con el prefijo de Atalaya y con límite de ritmo (ADR 0010).
+              limit rate 10/second log prefix "atalaya: " level info
           }
           chain forward {
               type filter hook forward priority filter; policy drop;
