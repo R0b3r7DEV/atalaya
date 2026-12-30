@@ -23,3 +23,4 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0019. Avisar del software que apt no actualiza](0019-software-sin-vigilar.md)
 - [0020. La cadena de ataque y los cambios fantasma](0020-cadena-de-ataque.md)
 - [0021. Los avisos salen por correo](0021-correo.md)
+- [0022. El latido visto desde fuera y el aviso de apagado](0022-latido.md)
