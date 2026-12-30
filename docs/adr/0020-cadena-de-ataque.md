@@ -101,7 +101,9 @@ El recolector guarda en su carpeta (de root, `0700`) un índice de las rutas vig
 lo rehace cuando cambia `/var/lib/dpkg/status`. Una unidad de
 `/usr/lib/systemd/system` que coincide con su paquete ni siquiera va en la foto: son cientos y cambian con cada
 actualización. Los enlaces, en cambio, van siempre en la foto aunque sean de un paquete: dpkg no guarda a dónde
-apuntan, y reapuntar un alias (por ejemplo `sshd.service`) a una unidad propia es una forma de quedarse. MD5 está roto para buscar dos ficheros que choquen entre sí, pero no para crear uno con la huella de un
+apuntan, y reapuntar un alias (por ejemplo `sshd.service`) a una unidad propia es una forma de quedarse. Y la marca
+solo vale para un fichero de root que nadie más puede escribir, sin setuid ni setgid: un `pam.d/sshd` con el contenido
+de Debian pero escribible por todos no es «lo de apt», y un cambio de dueño o de permisos nunca se disculpa por apt. MD5 está roto para buscar dos ficheros que choquen entre sí, pero no para crear uno con la huella de un
 fichero que ya existe (segunda preimagen): un atacante no puede hacer un fichero suyo con la huella del de Debian.
 
 **La foto espera a dpkg.** Mientras dpkg instala, los ficheros están a medio cambiar y el índice aún no tiene sus

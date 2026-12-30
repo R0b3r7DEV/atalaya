@@ -80,6 +80,8 @@ class EsPaso(unittest.TestCase):
     def test_lo_de_apt_no_es_paso(self):
         de_apt = Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/pam.d/sshd", "cambio": "cambiado", "apt": 1})
         self.assertFalse(cadena.es_paso(de_apt))
+        permisos = Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/pam.d/sshd", "cambio": "permisos", "apt": 1})
+        self.assertTrue(cadena.es_paso(permisos))  # el contenido es el de apt, pero los permisos no
         self.assertEqual(evaluar([entrada(0), de_apt, Evento("sistema.fichero", AHORA + timedelta(minutes=1), "foto",
                                                               {"ruta": "/etc/pam.d/su", "cambio": "cambiado",
                                                                "apt": 1})]), [])
@@ -111,6 +113,10 @@ class Cadena(unittest.TestCase):
         (aviso,) = evaluar([sesion(0, "lab"), paso(1, 1), paso(2, 2)])
         self.assertIn("entrada de lab y 2 pasos", aviso.titulo)
         self.assertIn("(sesión sshd)", aviso.cuerpo.splitlines()[0])
+
+    def test_en_un_minuto_en_singular(self):
+        (aviso,) = evaluar([entrada(0), paso(0.2, 1), paso(0.5, 2)])
+        self.assertTrue(aviso.titulo.endswith("2 pasos para quedarse en 1 minuto"))
 
     def test_un_paso_solo_no_es_cadena(self):
         self.assertEqual(evaluar([entrada(0), paso(1)]), [])

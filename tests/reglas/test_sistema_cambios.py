@@ -110,6 +110,12 @@ class SitiosNuevos(unittest.TestCase):
         self.assertIn("Coincide con lo que instaló apt.", aviso.cuerpo)
         self.assertNotIn(sistema_cambios.CONSEJO, aviso.cuerpo)
 
+    def test_un_cambio_de_permisos_no_se_disculpa_por_apt(self):
+        (aviso,) = avisos("sistema.fichero", ruta="/etc/pam.d/sshd", cambio="permisos", apt=1,
+                          detalle="dueño y permisos: 0 0644 → 0 0666")
+        self.assertIs(aviso.gravedad, Gravedad.CRITICO)
+        self.assertNotIn("Coincide con lo que instaló apt.", aviso.cuerpo)
+
     def test_dice_si_apt_estaba_trabajando(self):
         import dataclasses
         from datetime import timedelta

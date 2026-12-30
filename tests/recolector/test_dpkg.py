@@ -119,6 +119,26 @@ class MarcaApt(ConCarpeta):
         linea = [l for l in self.foto(apt).splitlines() if l.startswith(f"huella {self.pam} ")][0]
         self.assertFalse(linea.endswith(" apt"))
 
+    def test_con_permisos_peligrosos_no_vale_la_marca_apt(self):
+        # El contenido del paquete con permisos de escritura para todos, otro dueño o setuid no es «lo de apt».
+        apt = {f"{self.lib}/ssh.service": md5(UNIDAD), self.pam: md5(PAM)}
+        casos = [(0o666, None), (0o664, None), (0o4644, None)]
+        if os.geteuid() == 0:
+            casos.append((0o644, 1000))
+        for modo, dueno in casos:
+            with self.subTest(modo=oct(modo), dueno=dueno):
+                for ruta in (self.pam, f"{self.lib}/ssh.service"):
+                    os.chmod(ruta, modo)
+                    if dueno is not None:
+                        os.chown(ruta, dueno, -1)
+                texto = self.foto(apt)
+                linea = [l for l in texto.splitlines() if l.startswith(f"huella {self.pam} ")][0]
+                self.assertFalse(linea.endswith(" apt"))
+                self.assertIn(f"huella {self.lib}/ssh.service ", texto)  # ya no se quita de la foto
+                for ruta in (self.pam, f"{self.lib}/ssh.service"):
+                    os.chmod(ruta, 0o644)
+                    os.chown(ruta, os.geteuid(), -1)
+
     def test_sin_indice_no_se_marca_nada(self):
         texto = self.foto(None)
         self.assertNotIn(" apt\n", texto)

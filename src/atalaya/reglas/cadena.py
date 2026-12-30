@@ -55,7 +55,7 @@ def es_paso(evento: Evento) -> bool:
         (tipo == "sistema.usuario" and cambio in ("nuevo", "uid", "shell"))
         or (tipo == "sistema.grupo" and cambio == "entra")
         or (tipo == "sistema.clave" and cambio in ("nueva", "cambiada"))
-        or (tipo == "sistema.fichero" and evento.datos.get("apt") != 1)
+        or (tipo == "sistema.fichero" and (evento.datos.get("apt") != 1 or cambio == "permisos"))
         or (tipo == "sistema.puerto" and cambio == "abierto" and evento.datos.get("ambito") == "red")
         or (tipo == "sistema.nftables" and cambio in ("cambiada", "borrada"))
         or (tipo == "fail2ban.estado" and cambio == "para")
@@ -120,7 +120,8 @@ def _cadena(ancla: Evento, hora: datetime, pasos: "list[Evento]", minimo: int, c
     nivel = max(x for x in (minimo, *NIVELES) if x <= n)
     return Aviso(
         tipo="cadena.ataque", gravedad=Gravedad.CRITICO,
-        titulo=f"Posible ataque en marcha: entrada de {usuario} y {n} pasos para quedarse en {minutos} minutos",
+        titulo=f"Posible ataque en marcha: entrada de {usuario} y {n} pasos para quedarse en {minutos} "
+               + ("minuto" if minutos == 1 else "minutos"),
         cuerpo="\n".join(cuerpo), clave=f"cadena.ataque:{usuario}:{int(hora.timestamp())}:{nivel}", repetir=REPETIR,
     )
 

@@ -127,7 +127,7 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
             ruta = _dato(evento, "ruta")
             if ruta in opciones["ignorar_ficheros"]:
                 continue
-            if evento.datos.get("apt") == 1:
+            if evento.datos.get("apt") == 1 and cambio != "permisos":  # unos permisos nuevos no son de apt
                 gravedad, lineas = Gravedad.PARTE, ("Coincide con lo que instaló apt.",)
             else:
                 critico = ruta in CRITICOS or ruta.startswith(CARPETAS_CRITICAS)

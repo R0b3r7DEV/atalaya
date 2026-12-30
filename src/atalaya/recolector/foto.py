@@ -516,6 +516,13 @@ def _md5(ruta: str) -> "str | None":
         os.close(fd)
 
 
+def _seguro(estado: str) -> bool:
+    """«sha256 dueño permisos» de un fichero de root que nadie más puede escribir, sin setuid ni setgid. Solo así el
+    contenido del paquete basta para decir que es «lo de apt»: unos permisos peligrosos no los pone apt."""
+    _, dueno, modo = estado.split(" ")
+    return dueno == "0" and not int(modo, 8) & 0o6022
+
+
 def _con_apt(lineas: "list[str]", apt: "dict[str, str]", de_paquetes: "tuple[str, ...]") -> list[str]:
     """Marca con « apt» lo que coincide con la huella de su paquete en dpkg, y quita los ficheros de las carpetas de
     paquetes que coinciden (ADR 0020). Solo se calcula el MD5 de lo que es de algún paquete."""
@@ -527,7 +534,8 @@ def _con_apt(lineas: "list[str]", apt: "dict[str, str]", de_paquetes: "tuple[str
             # Los enlaces no se quitan nunca: dpkg no guarda su destino, y reapuntar un alias es una forma de quedarse.
             ruta = partes[1]
             en_carpeta = ruta.startswith(carpetas)
-            if partes[0] == "huella" and HUELLA.fullmatch(partes[2]) and apt[ruta] and _md5(ruta) == apt[ruta]:
+            if (partes[0] == "huella" and HUELLA.fullmatch(partes[2]) and _seguro(partes[2]) and apt[ruta]
+                    and _md5(ruta) == apt[ruta]):
                 if en_carpeta:
                     continue
                 linea += " apt"
