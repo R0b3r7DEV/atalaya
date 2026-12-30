@@ -276,7 +276,7 @@ class Partes(Pasada):
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: b"foto\n",
             hacer_medidas=lambda: dict(medida), parte=parte, hacer_actualizaciones=al_dia(),
-            hacer_sin_vigilar=None,
+            hacer_sin_vigilar=None, hacer_sesiones=None,
         )
 
     def test_registros_y_sistema_por_separado_y_con_su_estado(self):
@@ -301,3 +301,54 @@ class Partes(Pasada):
     def test_parte_desconocida(self):
         with self.assertRaises(ValueError):
             self.pasar_parte("otra")
+
+
+class Sesiones(Pasada):
+    """ADR 0020: quién está conectado va en el lote solo si ha cambiado (o con la foto, que es el latido)."""
+
+    def pasar_sesiones(self, momento, hacer, foto=b"foto 2\n", parte="sistema"):
+        return pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
+            (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: foto, hacer_medidas=None, parte=parte,
+            hacer_sesiones=hacer,
+        )
+
+    def manifiesto(self, resumen) -> dict:
+        if resumen.lote is None:
+            return {}
+        with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
+            return json.load(fichero)
+
+    def test_las_sesiones_solo_van_si_cambian(self):
+        from datetime import timedelta
+
+        una = {"lista": [{"usuario": "lab", "servicio": "sshd", "clase": "user", "tipo": "tty", "desde": 5}],
+               "apt": 7, "arranque": 1}
+        primera = self.pasar_sesiones(AHORA, lambda: una)
+        self.assertEqual(self.manifiesto(primera)["sesiones"], una)
+        self.assertTrue(primera.sesiones)
+        igual = self.pasar_sesiones(AHORA + timedelta(minutes=1), lambda: una)
+        self.assertNotIn("sesiones", self.manifiesto(igual))
+        self.assertFalse(igual.sesiones)
+        nadie = {**una, "lista": []}
+        cambio = self.pasar_sesiones(AHORA + timedelta(minutes=2), lambda: nadie)
+        self.assertEqual(self.manifiesto(cambio)["sesiones"], nadie)
+        # Con la foto del latido (cambia la foto), van también aunque no cambien.
+        latido = self.pasar_sesiones(AHORA + timedelta(minutes=3), lambda: nadie, foto=b"foto 2\nusuario x 1 1 shell\n")
+        self.assertEqual(self.manifiesto(latido)["sesiones"], nadie)
+
+    def test_sin_foto_ni_registros_no_se_miran(self):
+        self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.registro}\n"
+                        "[foto]\nactiva = no\n")
+        self.pasar_sesiones(AHORA, lambda: self.fail("sin foto no se miran las sesiones"))
+        self.configurar(f"[entrada.ssh]\ntipo = fichero\nfuente = ssh_authlog\nruta = {self.registro}\n")
+        self.pasar_sesiones(AHORA, lambda: self.fail("la parte registros no mira las sesiones"), parte="registros")
+
+    def test_si_loginctl_falla_se_dice_solo_al_mandar(self):
+        from datetime import timedelta
+
+        nada = {"lista": None, "apt": 0, "arranque": 1}
+        primera = self.pasar_sesiones(AHORA, lambda: nada)
+        self.assertEqual(primera.problemas, ["sesiones: loginctl no ha funcionado; no se sabe quién está conectado"])
+        segunda = self.pasar_sesiones(AHORA + timedelta(minutes=1), lambda: nada)
+        self.assertEqual(segunda.problemas, [])
