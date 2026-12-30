@@ -78,7 +78,7 @@ def contiene_ip(texto: str) -> bool:
 
 class Gravedad(enum.Enum):
     CRITICO = "critico"   # sin cupo (R7): entrada por SSH, clave o usuario nuevo, sudo nuevo
-    URGENTE = "urgente"   # al momento, con cupo por tipo
+    URGENTE = "urgente"   # al momento, con cupo diario por tipo (ADR 0017)
     PARTE = "parte"       # solo cuenta en el parte diario
 
 
@@ -126,6 +126,9 @@ class Aviso:
     titulo: str
     cuerpo: str
     clave: str  # para no repetir el mismo aviso en una hora
+    # El cupo diario de los URGENTE en el que cuenta (R7, ADR 0017). Vacío: el del tipo. Si no, el tipo y algo más
+    # («sistema.fichero:/etc/passwd»): un módulo puede partir el cupo de su tipo, pero no gastar el de otro.
+    grupo: str = ""
 
     def __post_init__(self) -> None:
         if not _TIPO_AVISO.fullmatch(self.tipo):
@@ -139,6 +142,10 @@ class Aviso:
         lineas = [_validar_texto("cuerpo", linea, 300) for linea in self.cuerpo.splitlines()[:40]]
         object.__setattr__(self, "cuerpo", "\n".join(lineas))
         object.__setattr__(self, "clave", _validar_texto("clave", self.clave, 200))
+        grupo = _validar_texto("grupo", self.grupo, 200) or self.tipo
+        if grupo != self.tipo and not grupo.startswith(self.tipo + ":"):
+            raise ContratoRoto(f"grupo de cupo de otro tipo: {grupo!r}")
+        object.__setattr__(self, "grupo", grupo)
 
 
 @dataclass(frozen=True)

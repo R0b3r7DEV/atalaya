@@ -117,7 +117,8 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
     if dia["repetidos"]:
         lineas.append(f"Avisos repetidos que no se volvieron a mandar: {dia['repetidos']}.")
     if dia["frenados"]:
-        lineas.append(f"Frenados por el cupo de {cupo} al día de cada tipo: " + _lista(dia["frenados"], 10) + ".")
+        cupo_texto = f"Frenados por el cupo diario ({cupo} avisos urgentes de cada tipo o fichero): "
+        lineas.append(cupo_texto + _lista(dia["frenados"], 10) + ".")
     if dia["sin_enviar"]:
         lineas.append(f"No se pudieron dejar para el envío (estaba lleno): {dia['sin_enviar']}.")
     if dia["en_parte"]:

@@ -18,7 +18,9 @@ GENERAL: Mapping[str, Opcion] = {
         Texto(64, r"[A-Za-z0-9.-]{0,64}"), "", "Nombre del servidor en los avisos; vacío para usar el del sistema."
     ),
     "hora_parte": Opcion(Entero(0, 23), "8", "Hora a partir de la que se deja el parte del día anterior (ADR 0007)."),
-    "avisos_por_tipo": Opcion(Entero(1, 100), "10", "Cupo diario de avisos URGENTE de cada tipo (R7)."),
+    "avisos_por_tipo": Opcion(
+        Entero(1, 100), "10", "Cupo diario de avisos URGENTE de cada tipo (R7); en los ficheros, de cada fichero."
+    ),
     "repetir_tras": Opcion(Duracion(600, 86400), "1h", "El mismo aviso no se manda otra vez antes de este tiempo."),
     "informe_semanal": Opcion(Booleano(), "sí", "Si es «sí», cada lunes se deja el informe de la semana anterior."),
 }

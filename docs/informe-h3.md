@@ -227,6 +227,8 @@ Recomendación, con su ADR:
 2. Hacer críticos `/etc/crontab` y `/etc/cron.d`, como `sudoers`: son una forma típica de quedarse.
 3. Para los ficheros de cuentas, que cambian juntos al crear un usuario, separar el cupo por fichero o subirlo.
 
+Arreglado después del informe, con las tres cosas, en la [ADR 0017](adr/0017-cupo-de-avisos.md).
+
 **H-4, H-5 y H-6** están explicados en la tabla. El H-5 es un texto que puede confundir: el minero llevaba 12
 minutos, no 15.
 

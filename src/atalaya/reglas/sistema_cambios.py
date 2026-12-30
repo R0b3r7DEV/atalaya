@@ -1,7 +1,8 @@
 """Cambios en la foto del sistema (ADR 0006, ADR 0007): usuarios, sudo, claves, ficheros, puertos y nftables.
 
 Lo que hace un atacante para quedarse es CRITICO, sin cupo (R7): un usuario nuevo o con otro uid, alguien que entra en
-sudo, una clave de SSH nueva, un cambio en sudoers o un /etc/ld.so.preload. Lo demás es URGENTE, con su cupo por tipo.
+sudo, una clave de SSH nueva, un cambio en sudoers, en cron o un /etc/ld.so.preload. Lo demás es URGENTE, con su cupo
+por tipo; los ficheros, con un cupo para cada uno (ADR 0017): crear un usuario cambia cuatro a la vez.
 """
 
 from typing import Iterable, Iterator
@@ -19,7 +20,8 @@ OPCIONES = {
         Booleano(), "no", "Si es «sí», también avisan los puertos que solo escuchan dentro del servidor."
     ),
 }
-CRITICOS = ("/etc/sudoers", "/etc/sudoers.d", "/etc/ld.so.preload")
+CRITICOS = ("/etc/sudoers", "/etc/sudoers.d", "/etc/ld.so.preload", "/etc/crontab", "/etc/cron.d")
+CARPETAS_CRITICAS = ("/etc/sudoers.d/", "/etc/cron.d/")
 QUE_FICHERO = {
     "aparecido": "Ha aparecido", "desaparecido": "Ha desaparecido", "cambiado": "Ha cambiado",
     "permisos": "Han cambiado el dueño o los permisos de", "inseguro": "Es un enlace o no es un fichero normal:",
@@ -41,11 +43,12 @@ def _dato(evento: Evento, campo: str) -> str:
     return str(evento.datos.get(campo, "?"))
 
 
-def _aviso(evento: Evento, gravedad: Gravedad, titulo: str, clave: str, *lineas: str) -> Aviso:
+def _aviso(evento: Evento, gravedad: Gravedad, titulo: str, clave: str, *lineas: str, grupo: str = "") -> Aviso:
     cuerpo = [f"Hora: {evento.momento.isoformat(timespec='seconds')}", *[linea for linea in lineas if linea]]
     if gravedad is Gravedad.CRITICO:
         cuerpo.append(CONSEJO)
-    return Aviso(tipo=evento.tipo, gravedad=gravedad, titulo=titulo, cuerpo="\n".join(cuerpo), clave=clave)
+    return Aviso(tipo=evento.tipo, gravedad=gravedad, titulo=titulo, cuerpo="\n".join(cuerpo), clave=clave,
+                 grupo=grupo)
 
 
 def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> Iterator[Aviso]:
@@ -76,9 +79,10 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
             ruta = _dato(evento, "ruta")
             if ruta in opciones["ignorar_ficheros"]:
                 continue
-            critico = ruta in CRITICOS or ruta.startswith("/etc/sudoers.d/")
+            critico = ruta in CRITICOS or ruta.startswith(CARPETAS_CRITICAS)
             yield _aviso(evento, Gravedad.CRITICO if critico else Gravedad.URGENTE,
-                         f"{QUE_FICHERO.get(cambio, 'Cambio en')} {ruta}", f"{tipo}:{ruta}:{cambio}", detalle)
+                         f"{QUE_FICHERO.get(cambio, 'Cambio en')} {ruta}", f"{tipo}:{ruta}:{cambio}", detalle,
+                         grupo=f"{tipo}:{ruta}"[:200])
         elif tipo == "sistema.puerto":
             protocolo, puerto, ambito = _dato(evento, "protocolo"), _dato(evento, "puerto"), _dato(evento, "ambito")
             donde = "abierto a la red" if ambito == "red" else "solo dentro del servidor"

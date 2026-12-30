@@ -20,6 +20,8 @@ class SistemaCambios(unittest.TestCase):
             ("sistema.clave", {"usuario": "lab", "fichero": "authorized_keys", "cambio": "nueva"}),
             ("sistema.fichero", {"ruta": "/etc/sudoers.d/99-puerta", "cambio": "aparecido"}),
             ("sistema.fichero", {"ruta": "/etc/ld.so.preload", "cambio": "aparecido"}),
+            ("sistema.fichero", {"ruta": "/etc/crontab", "cambio": "cambiado"}),
+            ("sistema.fichero", {"ruta": "/etc/cron.d/actualizar", "cambio": "aparecido"}),
         ]
         for tipo, datos in casos:
             with self.subTest(tipo=tipo, datos=datos):
@@ -54,6 +56,12 @@ class SistemaCambios(unittest.TestCase):
         self.assertEqual(aviso.clave, "sistema.puerto:tcp:4444:abierto")
         (aviso,) = avisos("sistema.clave", usuario="lab", fichero="authorized_keys", cambio="cambiada")
         self.assertEqual(aviso.titulo, "Han cambiado las claves de SSH de lab")
+
+    def test_cada_fichero_tiene_su_grupo_de_cupo(self):
+        (aviso,) = avisos("sistema.fichero", ruta="/etc/shadow", cambio="cambiado")
+        self.assertEqual(aviso.grupo, "sistema.fichero:/etc/shadow")
+        (aviso,) = avisos("sistema.puerto", protocolo="tcp", puerto=4444, ambito="red", cambio="abierto")
+        self.assertEqual(aviso.grupo, "sistema.puerto")  # los puertos, un cupo para todos: los abre el atacante
 
     def test_otros_eventos_no_le_tocan(self):
         self.assertEqual(avisos("ssh.fallo", existe=0, metodo="password"), [])
