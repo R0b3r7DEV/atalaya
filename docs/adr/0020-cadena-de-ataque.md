@@ -137,9 +137,9 @@ cuentan una vez. Da un aviso **crítico**:
 ```text
 Posible ataque en marcha: entrada de deploy y 3 pasos para quedarse en 4 minutos
 Hora de la entrada: 2026-12-30T11:02:10 (desde Rumanía, con contraseña)
-  11:03  Usuario nuevo: soporte
-  11:04  soporte ahora está en el grupo sudo
-  11:06  Clave de SSH nueva de soporte
+- 11:03 Usuario nuevo: soporte
+- 11:04 soporte ahora está en el grupo sudo
+- 11:06 Clave de SSH nueva de soporte
 Este ritmo es el de un programa o un ataque automatizado, no el de una persona.
 Qué hacer ya: corta la sesión (loginctl terminate-session), bloquea la cuenta y revisa los pasos de arriba.
 ```

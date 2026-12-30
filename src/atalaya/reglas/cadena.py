@@ -1,0 +1,179 @@
+"""Cadena de ataque y cambios fantasma (ADR 0020).
+
+Un atacante que entra da varios pasos para quedarse (un usuario, sudo, una clave, una unidad…) en pocos minutos; una
+persona tarda mucho más. Con una entrada (por SSH, o una sesión que empieza) y `pasos` o más en los `minutos`
+siguientes, la regla da un aviso CRITICO con la lista de los pasos. Vuelve a avisar al llegar a 4, 8 y 16 pasos.
+
+Quien entra por la web no deja entrada: un paso con nadie conectado, sin entradas ni apt trabajando en los `minutos`
+anteriores y lejos del arranque es un «fantasma», también CRITICO. Si no se sabe quién está conectado, no hay
+fantasma: mejor callar que avisar en falso.
+
+Los avisos sueltos de cada paso (sistema_cambios, fail2ban_parado…) siguen como siempre: esta regla va además.
+"""
+
+import fnmatch
+from datetime import datetime, timedelta
+from typing import Iterable, Iterator
+
+from atalaya.nucleo.config import Booleano, Entero, Lista, Opcion, Texto
+from atalaya.nucleo.contratos import API, Aviso, Contexto, Evento, Gravedad  # noqa: F401 - API es del contrato
+from atalaya.reglas.sistema_cambios import describir
+
+NOMBRE = "cadena"
+OPCIONES = {
+    "minutos": Opcion(Entero(5, 60), "15", "Minutos tras una entrada en los que los pasos para quedarse cuentan."),
+    "pasos": Opcion(Entero(2, 10), "2", "Cuántos pasos tras una entrada hacen una cadena de ataque."),
+    "fantasma": Opcion(
+        Booleano(), "sí", "Si es «no», no avisa de cambios sin nadie conectado (servidores con Plesk, Puppet…)."
+    ),
+    "fantasma_ignorar": Opcion(
+        Lista(Texto(300, r"(?:/|~[a-z_][a-z0-9_.-]{0,31}\$?/)[A-Za-z0-9._@+/*?-]{1,299}")), "",
+        "Rutas (con *) cuyos cambios sin nadie conectado no avisan.",
+    ),
+    "usuarios_de_confianza": Opcion(
+        Lista(Texto(32, r"[a-z_][a-z0-9_.-]{0,31}\$?")), "",
+        "Cuentas que dan varios pasos seguidos a propósito (Ansible): sus entradas no hacen cadena.",
+    ),
+}
+NIVELES = (4, 8, 16)  # además de «pasos»: vuelve a avisar al llegar a cada uno
+JUNTAR = timedelta(seconds=60)  # dos entradas del mismo usuario a menos de esto son una (ssh.entrada y su sesión)
+ARRANQUE = timedelta(minutes=10)  # cloud-init crea usuarios y claves sin nadie conectado
+MAXIMO_LINEAS = 30
+REPETIR = 7200
+METODOS = {"password": "con contraseña", "publickey": "con clave", "keyboard-interactive/pam": "con contraseña (PAM)"}
+ACTIVIDAD = ("ssh.entrada", "sistema.sesion", "sistema.apt")
+
+
+def _dato(evento: Evento, campo: str) -> str:
+    return str(evento.datos.get(campo, "?"))
+
+
+def es_paso(evento: Evento) -> bool:
+    """Un paso para quedarse, según el ADR 0020. Lo que coincide con lo que instaló apt no lo es."""
+    tipo, cambio = evento.tipo, evento.datos.get("cambio")
+    return (
+        (tipo == "sistema.usuario" and cambio in ("nuevo", "uid", "shell"))
+        or (tipo == "sistema.grupo" and cambio == "entra")
+        or (tipo == "sistema.clave" and cambio in ("nueva", "cambiada"))
+        or (tipo == "sistema.fichero" and evento.datos.get("apt") != 1)
+        or (tipo == "sistema.puerto" and cambio == "abierto" and evento.datos.get("ambito") == "red")
+        or (tipo == "sistema.nftables" and cambio in ("cambiada", "borrada"))
+        or (tipo == "fail2ban.estado" and cambio == "para")
+    )
+
+
+def _identidad(evento: Evento) -> str:
+    """Lo que identifica un paso: el mismo fichero cambiado dos veces es un solo paso."""
+    campos = {
+        "sistema.usuario": ("usuario", "cambio"), "sistema.grupo": ("grupo", "usuario"),
+        "sistema.clave": ("usuario", "fichero"), "sistema.fichero": ("ruta",),
+        "sistema.puerto": ("protocolo", "puerto"), "sistema.nftables": ("tabla",), "fail2ban.estado": ("cambio",),
+    }[evento.tipo]
+    return ":".join(_dato(evento, c) for c in campos)
+
+
+def _hora_ancla(evento: Evento) -> "datetime | None":
+    """Cuándo empezó la entrada: la del registro de SSH, o el «desde» de la sesión (no cuando se vio)."""
+    if evento.tipo == "ssh.entrada":
+        return evento.momento
+    if evento.tipo == "sistema.sesion" and evento.datos.get("cambio") == "abierta":
+        try:
+            return datetime.fromisoformat(_dato(evento, "desde")).replace(tzinfo=evento.momento.tzinfo)
+        except ValueError:
+            return evento.momento
+    return None
+
+
+def _anclas(todos: "list[Evento]", confianza) -> "list[tuple[datetime, Evento]]":
+    anclas: "list[tuple[datetime, Evento]]" = []
+    for evento in todos:
+        hora = _hora_ancla(evento)
+        usuario = _dato(evento, "usuario")
+        if hora is None or usuario in confianza:
+            continue
+        for i, (otra_hora, otra) in enumerate(anclas):
+            if _dato(otra, "usuario") == usuario and abs(otra_hora - hora) < JUNTAR:
+                if otra.tipo != "ssh.entrada" and evento.tipo == "ssh.entrada":
+                    anclas[i] = (min(hora, otra_hora), evento)  # la de SSH dice más (país y método)
+                break
+        else:
+            anclas.append((hora, evento))
+    return sorted(anclas, key=lambda a: a[0])
+
+
+def _cadena(ancla: Evento, hora: datetime, pasos: "list[Evento]", minimo: int, contexto: Contexto) -> Aviso:
+    usuario, n = _dato(ancla, "usuario"), len(pasos)
+    minutos = max(1, -(-int((pasos[-1].momento - hora).total_seconds()) // 60))
+    if ancla.tipo == "ssh.entrada":
+        metodo = _dato(ancla, "metodo")
+        origen = f"desde {contexto.nombre_pais(ancla.pais)}, {METODOS.get(metodo, 'con ' + metodo)}"
+    else:
+        origen = f"sesión {_dato(ancla, 'servicio')}"
+    cuerpo = [f"Hora de la entrada: {hora.isoformat(timespec='seconds')} ({origen})"]
+    # El contrato junta los espacios de cada línea (R4): los pasos van con un guion, no sangrados.
+    cuerpo += [f"- {p.momento.strftime('%H:%M')} {describir(p)}" for p in pasos[:MAXIMO_LINEAS]]
+    if n > MAXIMO_LINEAS:
+        cuerpo.append(f"Y {n - MAXIMO_LINEAS} más.")
+    cuerpo.append("Este ritmo es el de un programa o un ataque automatizado, no el de una persona.")
+    cuerpo.append("Qué hacer ya: corta la sesión (loginctl terminate-session), bloquea la cuenta y revisa los pasos de "
+                  "arriba.")
+    nivel = max(x for x in (minimo, *NIVELES) if x <= n)
+    return Aviso(
+        tipo="cadena.ataque", gravedad=Gravedad.CRITICO,
+        titulo=f"Posible ataque en marcha: entrada de {usuario} y {n} pasos para quedarse en {minutos} minutos",
+        cuerpo="\n".join(cuerpo), clave=f"cadena.ataque:{usuario}:{int(hora.timestamp())}:{nivel}", repetir=REPETIR,
+    )
+
+
+def _ignorado(evento: Evento, patrones) -> bool:
+    return evento.tipo == "sistema.fichero" and any(fnmatch.fnmatchcase(_dato(evento, "ruta"), p) for p in patrones)
+
+
+def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, contexto: Contexto) -> "Aviso | None":
+    if contexto.arranque is not None and evento.momento - contexto.arranque < ARRANQUE:
+        return None
+    for otro in todos:
+        if otro.tipo in ACTIVIDAD:
+            hora = _hora_ancla(otro) or otro.momento
+            if evento.momento - ventana <= max(hora, otro.momento) and min(hora, otro.momento) <= evento.momento:
+                return None
+    minutos = int(ventana.total_seconds() // 60)
+    cuerpo = [
+        f"Hora: {evento.momento.isoformat(timespec='seconds')}",
+        f"No había nadie conectado, nadie ha entrado por SSH en los {minutos} minutos anteriores y apt no estaba "
+        "trabajando.",
+        "Lo más probable es que alguien haya entrado por la web o por otro servicio: revisa qué procesos corren y qué "
+        "ha cambiado.",
+    ]
+    return Aviso(
+        tipo="cadena.fantasma", gravedad=Gravedad.CRITICO, titulo=f"Cambio sin nadie conectado: {describir(evento)}",
+        cuerpo="\n".join(cuerpo),
+        # Los segundos van delante: la clave se corta a 200 caracteres y una ruta larga no debe comérselos.
+        clave=f"cadena.fantasma:{int(evento.momento.timestamp())}:{evento.tipo}:{_identidad(evento)}",
+    )
+
+
+def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> Iterator[Aviso]:
+    eventos = list(eventos)
+    todos = sorted((*contexto.recientes, *eventos), key=lambda e: e.momento)
+    ventana = timedelta(minutes=opciones["minutos"])
+
+    anclas = _anclas(todos, set(opciones["usuarios_de_confianza"]))
+    unidos: "dict[int, dict[str, Evento]]" = {}
+    for evento in todos:
+        if not es_paso(evento):
+            continue
+        cerca = [i for i, (hora, _) in enumerate(anclas) if hora <= evento.momento <= hora + ventana]
+        if cerca:
+            unidos.setdefault(cerca[-1], {}).setdefault(f"{evento.tipo}:{_identidad(evento)}", evento)
+    for i, pasos in sorted(unidos.items()):
+        if len(pasos) >= opciones["pasos"]:
+            hora, ancla = anclas[i]
+            yield _cadena(ancla, hora, list(pasos.values()), opciones["pasos"], contexto)
+
+    if opciones["fantasma"] and contexto.conectados == ():
+        for evento in eventos:
+            if es_paso(evento) and not _ignorado(evento, opciones["fantasma_ignorar"]):
+                aviso = _fantasma(evento, todos, ventana, contexto)
+                if aviso:
+                    yield aviso

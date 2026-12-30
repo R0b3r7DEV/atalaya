@@ -1,0 +1,219 @@
+import dataclasses
+import unittest
+from datetime import timedelta
+
+from atalaya.nucleo.contratos import Evento, Gravedad
+from atalaya.reglas import cadena
+from tests.ayuda import AHORA, contexto
+
+OPCIONES = {"minutos": 15, "pasos": 2, "fantasma": True, "fantasma_ignorar": (), "usuarios_de_confianza": ()}
+LAB = {"usuario": "lab", "servicio": "sshd", "clase": "user", "desde": 0}
+
+
+def entrada(minuto: float, usuario: str = "deploy") -> Evento:
+    return Evento("ssh.entrada", AHORA + timedelta(minutes=minuto), "ssh", {"usuario": usuario, "metodo": "password"},
+                  pais="ES")
+
+
+def sesion(minuto: float, usuario: str = "deploy", cambio: str = "abierta") -> Evento:
+    cuando = AHORA + timedelta(minutes=minuto)
+    return Evento("sistema.sesion", cuando + timedelta(seconds=30), "sesiones", {
+        "usuario": usuario, "servicio": "sshd", "clase": "user", "cambio": cambio,
+        "desde": cuando.strftime("%Y-%m-%dT%H:%M:%S")})
+
+
+def paso(minuto: float, n: int = 0) -> Evento:
+    return Evento("sistema.fichero", AHORA + timedelta(minutes=minuto), "foto",
+                  {"ruta": f"/etc/cron.d/p{n}", "cambio": "aparecido"})
+
+
+def usuario_nuevo(minuto: float, nombre: str = "soporte") -> Evento:
+    return Evento("sistema.usuario", AHORA + timedelta(minutes=minuto), "foto",
+                  {"usuario": nombre, "cambio": "nuevo", "detalle": "uid 1001, shell"})
+
+
+def evaluar(eventos, recientes=(), opciones=None, conectados=(LAB,), arranque=None):
+    ctx = dataclasses.replace(contexto(), recientes=tuple(recientes), conectados=conectados, arranque=arranque)
+    return list(cadena.evaluar(list(eventos), {**OPCIONES, **(opciones or {})}, ctx))
+
+
+def de_tipo(avisos, tipo):
+    return [a for a in avisos if a.tipo == tipo]
+
+
+class EsPaso(unittest.TestCase):
+    def test_que_es_un_paso(self):
+        si = [
+            usuario_nuevo(0),
+            Evento("sistema.usuario", AHORA, "foto", {"usuario": "www-data", "cambio": "uid"}),
+            Evento("sistema.usuario", AHORA, "foto", {"usuario": "www-data", "cambio": "shell"}),
+            Evento("sistema.grupo", AHORA, "foto", {"grupo": "sudo", "usuario": "x", "cambio": "entra"}),
+            Evento("sistema.clave", AHORA, "foto", {"usuario": "x", "fichero": "authorized_keys", "cambio": "nueva"}),
+            Evento("sistema.clave", AHORA, "foto",
+                   {"usuario": "x", "fichero": "authorized_keys", "cambio": "cambiada"}),
+            paso(0),
+            Evento("sistema.puerto", AHORA, "foto", {"protocolo": "tcp", "puerto": 4444, "ambito": "red",
+                                                     "cambio": "abierto"}),
+            Evento("sistema.nftables", AHORA, "foto", {"tabla": "inet filter", "cambio": "cambiada"}),
+            Evento("sistema.nftables", AHORA, "foto", {"tabla": "inet filter", "cambio": "borrada"}),
+            Evento("fail2ban.estado", AHORA, "fail2ban", {"cambio": "para"}),
+        ]
+        no = [
+            Evento("sistema.usuario", AHORA, "foto", {"usuario": "x", "cambio": "borrado"}),
+            Evento("sistema.grupo", AHORA, "foto", {"grupo": "sudo", "usuario": "x", "cambio": "sale"}),
+            Evento("sistema.clave", AHORA, "foto", {"usuario": "x", "fichero": "authorized_keys", "cambio": "borrada"}),
+            Evento("sistema.puerto", AHORA, "foto", {"protocolo": "tcp", "puerto": 25, "ambito": "local",
+                                                     "cambio": "abierto"}),
+            Evento("sistema.puerto", AHORA, "foto", {"protocolo": "tcp", "puerto": 22, "ambito": "red",
+                                                     "cambio": "cerrado"}),
+            Evento("sistema.nftables", AHORA, "foto", {"tabla": "inet filter", "cambio": "nueva"}),
+            Evento("fail2ban.estado", AHORA, "fail2ban", {"cambio": "arranca"}),
+            entrada(0),
+        ]
+        for evento in si:
+            with self.subTest(si=dict(evento.datos)):
+                self.assertTrue(cadena.es_paso(evento))
+        for evento in no:
+            with self.subTest(no=dict(evento.datos)):
+                self.assertFalse(cadena.es_paso(evento))
+
+    def test_lo_de_apt_no_es_paso(self):
+        de_apt = Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/pam.d/sshd", "cambio": "cambiado", "apt": 1})
+        self.assertFalse(cadena.es_paso(de_apt))
+        self.assertEqual(evaluar([entrada(0), de_apt, Evento("sistema.fichero", AHORA + timedelta(minutes=1), "foto",
+                                                              {"ruta": "/etc/pam.d/su", "cambio": "cambiado",
+                                                               "apt": 1})]), [])
+
+
+class Cadena(unittest.TestCase):
+    def test_entrada_y_tres_pasos_en_cuatro_minutos(self):
+        eventos = [entrada(0), sesion(0), usuario_nuevo(1),
+                   Evento("sistema.grupo", AHORA + timedelta(minutes=2), "foto",
+                          {"grupo": "sudo", "usuario": "soporte", "cambio": "entra"}),
+                   Evento("sistema.clave", AHORA + timedelta(minutes=4), "foto",
+                          {"usuario": "soporte", "fichero": "authorized_keys", "cambio": "nueva"})]
+        (aviso,) = evaluar(eventos)
+        self.assertEqual((aviso.tipo, aviso.gravedad, aviso.repetir), ("cadena.ataque", Gravedad.CRITICO, 7200))
+        self.assertEqual(aviso.titulo, "Posible ataque en marcha: entrada de deploy y 3 pasos para quedarse en "
+                                       "4 minutos")
+        lineas = aviso.cuerpo.splitlines()
+        self.assertEqual(lineas[0], f"Hora de la entrada: {AHORA.isoformat(timespec='seconds')} "
+                                    "(desde España, con contraseña)")
+        hora = (AHORA + timedelta(minutes=1)).strftime("%H:%M")
+        self.assertEqual(lineas[1], f"- {hora} Usuario nuevo: soporte")
+        self.assertIn("- " + (AHORA + timedelta(minutes=2)).strftime("%H:%M") + " soporte ahora está en el grupo sudo",
+                      lineas)
+        self.assertIn("Este ritmo es el de un programa o un ataque automatizado, no el de una persona.", lineas)
+        self.assertTrue(lineas[-1].startswith("Qué hacer ya: corta la sesión (loginctl terminate-session)"))
+        self.assertEqual(aviso.clave, f"cadena.ataque:deploy:{int(AHORA.timestamp())}:2")
+
+    def test_una_sesion_sin_entrada_por_ssh_tambien_es_ancla(self):
+        (aviso,) = evaluar([sesion(0, "lab"), paso(1, 1), paso(2, 2)])
+        self.assertIn("entrada de lab y 2 pasos", aviso.titulo)
+        self.assertIn("(sesión sshd)", aviso.cuerpo.splitlines()[0])
+
+    def test_un_paso_solo_no_es_cadena(self):
+        self.assertEqual(evaluar([entrada(0), paso(1)]), [])
+
+    def test_los_pasos_repetidos_cuentan_una_vez(self):
+        mismo = Evento("sistema.fichero", AHORA + timedelta(minutes=3), "foto",
+                       {"ruta": "/etc/cron.d/p0", "cambio": "cambiado"})
+        self.assertEqual(evaluar([entrada(0), paso(1), mismo]), [])
+
+    def test_pasos_antes_o_despues_de_la_ventana_no_cuentan(self):
+        self.assertEqual(evaluar([paso(-1, 1), entrada(0), paso(1, 2), paso(16, 3)]), [])
+        (aviso,) = evaluar([entrada(0), paso(1, 2), paso(15, 3)])
+        self.assertIn("2 pasos", aviso.titulo)
+
+    def test_cada_paso_va_con_la_entrada_mas_reciente(self):
+        avisos = evaluar([entrada(0, "ana"), paso(1, 1), entrada(2, "deploy"), paso(3, 2), paso(4, 3)])
+        (aviso,) = avisos
+        self.assertIn("entrada de deploy y 2 pasos", aviso.titulo)
+
+    def test_cadena_entre_varias_pasadas(self):
+        (aviso,) = evaluar([paso(5, 2)], recientes=[entrada(0), sesion(0), paso(2, 1)])
+        self.assertIn("entrada de deploy y 2 pasos para quedarse en 5 minutos", aviso.titulo)
+
+    def test_vuelve_a_avisar_a_los_cuatro_y_no_a_los_tres(self):
+        def clave(n: int) -> str:
+            (aviso,) = evaluar([entrada(0)] + [paso(i * 0.1, i) for i in range(n)])
+            return aviso.clave
+
+        base = f"cadena.ataque:deploy:{int(AHORA.timestamp())}"
+        self.assertEqual([clave(n) for n in (2, 3, 4, 7, 8, 16, 40)],
+                         [f"{base}:2", f"{base}:2", f"{base}:4", f"{base}:4", f"{base}:8", f"{base}:16", f"{base}:16"])
+        (aviso,) = evaluar([entrada(0)] + [paso(i * 0.1, i) for i in range(3)], opciones={"pasos": 3})
+        self.assertTrue(aviso.clave.endswith(":3"))
+
+    def test_cincuenta_pasos_cortan_en_treinta_lineas(self):
+        (aviso,) = evaluar([entrada(0)] + [paso(i * 0.1, i) for i in range(50)])
+        lineas = aviso.cuerpo.splitlines()
+        self.assertEqual(sum(1 for linea in lineas if linea.startswith("- ")), 30)
+        self.assertIn("Y 20 más.", lineas)
+        self.assertIn("50 pasos", aviso.titulo)
+
+    def test_usuario_de_confianza_no_hace_cadena(self):
+        eventos = [entrada(0, "ansible"), sesion(0, "ansible"), usuario_nuevo(1), paso(2)]
+        self.assertEqual(evaluar(eventos, opciones={"usuarios_de_confianza": ("ansible",)}), [])
+        self.assertEqual(len(evaluar(eventos)), 1)
+
+    def test_dos_entradas_seguidas_del_mismo_usuario_son_una(self):
+        (aviso,) = evaluar([entrada(0), entrada(0.5), paso(1, 1), paso(2, 2)])
+        self.assertEqual(aviso.clave, f"cadena.ataque:deploy:{int(AHORA.timestamp())}:2")
+
+
+class Fantasma(unittest.TestCase):
+    def test_fantasma_sin_nadie_conectado(self):
+        avisos = evaluar([usuario_nuevo(30)], recientes=[paso(-50, 9)], conectados=())
+        (aviso,) = avisos
+        self.assertEqual((aviso.tipo, aviso.gravedad), ("cadena.fantasma", Gravedad.CRITICO))
+        self.assertEqual(aviso.titulo, "Cambio sin nadie conectado: Usuario nuevo: soporte")
+        self.assertIn("Lo más probable es que alguien haya entrado por la web o por otro servicio: revisa qué procesos "
+                      "corren y qué ha cambiado.", aviso.cuerpo)
+        segundos = int((AHORA + timedelta(minutes=30)).timestamp())
+        self.assertEqual(aviso.clave, f"cadena.fantasma:{segundos}:sistema.usuario:soporte:nuevo")
+
+    def test_solo_los_pasos_de_esta_pasada(self):
+        self.assertEqual(evaluar([], recientes=[usuario_nuevo(0)], conectados=()), [])
+
+    def test_no_hay_fantasma_si_hay_alguien_conectado(self):
+        self.assertEqual(evaluar([usuario_nuevo(30)]), [])
+
+    def test_no_hay_fantasma_si_no_se_sabe_quien_esta(self):
+        self.assertEqual(evaluar([usuario_nuevo(30)], conectados=None), [])
+
+    def test_no_hay_fantasma_con_apt_trabajando(self):
+        apt = Evento("sistema.apt", AHORA + timedelta(minutes=20), "sesiones", {"ultima": "x"})
+        self.assertEqual(evaluar([usuario_nuevo(30)], recientes=[apt], conectados=()), [])
+        self.assertEqual(evaluar([apt, usuario_nuevo(30)], conectados=()), [])
+        viejo = Evento("sistema.apt", AHORA, "sesiones", {"ultima": "x"})
+        self.assertEqual(len(evaluar([usuario_nuevo(30)], recientes=[viejo], conectados=())), 1)
+
+    def test_no_hay_fantasma_recien_arrancado(self):
+        self.assertEqual(evaluar([usuario_nuevo(30)], conectados=(), arranque=AHORA + timedelta(minutes=21)), [])
+        self.assertEqual(len(evaluar([usuario_nuevo(30)], conectados=(), arranque=AHORA + timedelta(minutes=20))), 1)
+
+    def test_no_hay_fantasma_si_alguien_acaba_de_salir(self):
+        cerrada = sesion(25, "lab", "cerrada")
+        self.assertEqual(evaluar([usuario_nuevo(30)], recientes=[cerrada], conectados=()), [])
+        self.assertEqual(evaluar([usuario_nuevo(30)], recientes=[entrada(20, "lab")], conectados=()), [])
+
+    def test_fantasma_ignorar(self):
+        cambio = Evento("sistema.fichero", AHORA, "foto", {"ruta": "/etc/systemd/system/plesk-x.service",
+                                                           "cambio": "cambiado"})
+        opciones = {"fantasma_ignorar": ("/etc/systemd/system/plesk-*",)}
+        self.assertEqual(evaluar([cambio], opciones=opciones, conectados=()), [])
+        self.assertEqual(len(evaluar([cambio], conectados=())), 1)
+        self.assertEqual(evaluar([cambio], opciones={"fantasma": False}, conectados=()), [])
+
+    def test_opciones(self):
+        for nombre, malo in (("minutos", "4"), ("minutos", "61"), ("pasos", "1"), ("pasos", "11"),
+                             ("usuarios_de_confianza", "Ansible"), ("fantasma_ignorar", "relativa/*")):
+            with self.subTest(nombre=nombre, malo=malo), self.assertRaises(ValueError):
+                cadena.OPCIONES[nombre].tipo.convertir(malo)
+        self.assertEqual(cadena.OPCIONES["fantasma_ignorar"].tipo.convertir("/etc/x/*, ~lab/.bashrc"),
+                         ("/etc/x/*", "~lab/.bashrc"))
+
+
+if __name__ == "__main__":
+    unittest.main()
