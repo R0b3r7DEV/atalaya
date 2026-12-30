@@ -129,6 +129,12 @@ class SitiosNuevos(unittest.TestCase):
 
         frase = "A esa hora apt estaba instalando paquetes: puede ser eso."
         self.assertIn(frase, con_apt(10, True))
+        # También en un usuario nuevo (los paquetes crean usuarios del sistema) y en un grupo
+        apt = Evento("sistema.apt", AHORA - timedelta(minutes=2), "sesiones", {"ultima": "x"})
+        for cambio in (Evento("sistema.usuario", AHORA, "foto", {"usuario": "uuidd", "cambio": "nuevo"}),
+                       Evento("sistema.grupo", AHORA, "foto", {"grupo": "sudo", "usuario": "x", "cambio": "entra"})):
+            (aviso,) = sistema_cambios.evaluar([apt, cambio], OPCIONES, contexto())
+            self.assertIn(frase, aviso.cuerpo)
         self.assertIn(frase, con_apt(0, False))
         self.assertNotIn(frase, con_apt(16, True))
 

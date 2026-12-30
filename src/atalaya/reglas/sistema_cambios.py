@@ -107,15 +107,16 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
         tipo, cambio = evento.tipo, _dato(evento, "cambio")
         detalle = f"Detalle: {evento.datos['detalle']}" if "detalle" in evento.datos else ""
         titulo = describir(evento)
+        de_apt = APT if _apt_cerca(evento, apts) else ""
         if tipo == "sistema.usuario":
             usuario = _dato(evento, "usuario")
             gravedad = Gravedad.URGENTE if cambio == "borrado" else Gravedad.CRITICO
-            yield _aviso(evento, gravedad, titulo, f"{tipo}:{usuario}:{cambio}", detalle)
+            yield _aviso(evento, gravedad, titulo, f"{tipo}:{usuario}:{cambio}", detalle, de_apt)
         elif tipo == "sistema.grupo":
             usuario, grupo = _dato(evento, "usuario"), _dato(evento, "grupo")
             if cambio == "entra":
                 yield _aviso(evento, Gravedad.CRITICO, titulo, f"{tipo}:{grupo}:{usuario}:{cambio}",
-                             f"Con el grupo {grupo} se puede ser root.")
+                             f"Con el grupo {grupo} se puede ser root.", de_apt)
             else:
                 yield _aviso(evento, Gravedad.URGENTE, titulo, f"{tipo}:{grupo}:{usuario}:{cambio}")
         elif tipo == "sistema.clave":
@@ -132,7 +133,7 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
             else:
                 critico = ruta in CRITICOS or ruta.startswith(CARPETAS_CRITICAS)
                 gravedad = Gravedad.CRITICO if critico else Gravedad.URGENTE
-                lineas = (APT,) if _apt_cerca(evento, apts) else ()
+                lineas = (de_apt,)
             yield _aviso(evento, gravedad, titulo, f"{tipo}:{ruta}:{cambio}", detalle, *lineas,
                          grupo=f"{tipo}:{ruta}"[:200])
         elif tipo == "sistema.puerto":
