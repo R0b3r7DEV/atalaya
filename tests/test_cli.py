@@ -104,5 +104,38 @@ class OrdenEnviar(ConCarpeta):
             shutil.rmtree(f"{self.carpeta}/cred", ignore_errors=True)
 
 
+class OrdenDespedir(ConCarpeta):
+    """ADR 0022: al parar una unidad, systemd no pone CREDENTIALS_DIRECTORY; la carpeta llega como argumento (%d)."""
+
+    def ejecutar(self, clave: "str | None", **resultado):
+        import contextlib
+        import os
+        from unittest import mock
+
+        from atalaya.envio import guardia, pasada
+
+        carpeta = os.path.join(self.carpeta, "cred")
+        if clave is not None:
+            self.escribir("cred/correo", clave, 0o400)
+        salida = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(salida), \
+                mock.patch.object(guardia, "despedir", return_value=pasada.Resumen(**resultado)) as falsa:
+            codigo = cli.main(["despedir", "--credencial", carpeta])
+        return codigo, salida.getvalue(), falsa
+
+    def test_con_clave(self):
+        codigo, texto, falsa = self.ejecutar("s3cr3t0\n", correos=1)
+        self.assertEqual((codigo, falsa.call_args.args), (0, ("/etc/atalaya", "/var/lib/atalaya", "s3cr3t0")))
+        self.assertNotIn("s3cr3t0", texto)
+
+    def test_con_problemas_y_sin_clave(self):
+        self.assertEqual(self.ejecutar("x", problemas=["no contesta"])[0], 1)
+        import shutil
+        shutil.rmtree(f"{self.carpeta}/cred")
+        codigo, texto, falsa = self.ejecutar(None)
+        self.assertEqual((codigo, falsa.called), (2, False))
+        self.assertIn("/etc/atalaya/credenciales/correo", texto)
+
+
 if __name__ == "__main__":
     unittest.main()

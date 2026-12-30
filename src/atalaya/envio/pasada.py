@@ -10,13 +10,16 @@
   aviso algo que parezca correo basura (el nombre de un fichero) callaría todos los demás.
 """
 
+import contextlib
 import dataclasses
 import errno
+import fcntl
 import os
 import pwd
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Callable
+from typing import Callable, Iterator
 
 from atalaya.nucleo import config, esquema, mensajes, modulos
 from atalaya.nucleo.ficheros import (
@@ -33,6 +36,7 @@ VIEJO = timedelta(days=1)
 ESPERA_MAXIMA = 60       # minutos entre reintentos
 CORREOS_POR_HORA = 10
 PRUEBAS_POR_HORA = 10
+DESPEDIDAS_POR_HORA = 10  # la guardia (ADR 0022)
 MAXIMO_RECHAZADOS = 20   # textos que el proveedor no quiso, guardados en envio/rechazados
 CON_FRENO = 15 * 60      # segundos entre correos cuando ya han salido muchos
 
@@ -77,28 +81,85 @@ def pasada(carpeta_config: str, datos: str, clave: str, *, ahora: "datetime | No
     activa = leer_config(carpeta_config, dueno_config, hasta)
     if activa is None:
         return Resumen()
+    with _abierta(carpeta_config, datos, clave, activa, ahora, dueno_config, hasta, enviar, 0) as (envio, solo):
+        # Si la despedida está en marcha, ella lleva también lo que espera.
+        return envio.hacer(_dueno(dueno_mensajes)) if solo else Resumen()
+
+
+def despedir(motivo: str, temporizadores: "tuple[str, ...]", carpeta_config: str, datos: str, clave: str, *,
+             ahora: "datetime | None" = None, dueno_config: int = 0, hasta: str = "/",
+             dueno_mensajes: "int | None" = None, enviar: "Callable | None" = None, espera: float = 0) -> Resumen:
+    """El correo de la guardia y, detrás, lo que esperaba (ADR 0022). Lanza lo mismo que «pasada»."""
+    ahora = ahora or datetime.now(timezone.utc).astimezone()
+    activa = leer_config(carpeta_config, dueno_config, hasta)
+    if activa is None:
+        return Resumen()
+    general = _validada(carpeta_config, dueno_config, hasta, None)[0]["atalaya"]
+    with _abierta(carpeta_config, datos, clave, activa, ahora, dueno_config, hasta, enviar, espera) as (envio, solo):
+        correo = None
+        if motivo == "parada" or general["avisar_reinicio"]:
+            correo = redactar.despedida(motivo, temporizadores, envio.servidor, ahora)
+        if (correo is None or envio.despedida(correo)) and solo:
+            envio.sin_freno = True
+            envio.hacer(_dueno(dueno_mensajes))
+        return envio.resumen
+
+
+def _dueno(dueno_mensajes: "int | None") -> int:
+    return pwd.getpwnam(ANALIZADOR).pw_uid if dueno_mensajes is None else dueno_mensajes
+
+
+@contextlib.contextmanager
+def _cerrojo(carpeta_fd: int, espera: float) -> "Iterator[bool]":
+    """Que el envío y la despedida no manden lo mismo a la vez. False si lo tiene el otro y no lo suelta en «espera»."""
+    try:
+        fd = os.open("cerrojo", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=carpeta_fd)
+    except OSError as error:
+        if error.errno not in (errno.ENOSPC, errno.EDQUOT):
+            raise
+        yield True  # con el disco lleno, mejor un correo repetido que ninguno
+        return
+    try:
+        limite = time.monotonic() + espera
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                cogido = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= limite:
+                    cogido = False
+                    break
+                time.sleep(0.1)
+        yield cogido
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def _abierta(carpeta_config, datos, clave, activa, ahora, dueno_config, hasta, enviar,
+             espera) -> "Iterator[tuple[_Pasada, bool]]":
+    """Las carpetas comprobadas, el cerrojo y la pasada lista. El segundo valor: si el cerrojo es nuestro."""
     modulo, opciones = activa
-    if dueno_mensajes is None:
-        dueno_mensajes = pwd.getpwnam(ANALIZADOR).pw_uid
     comprobar_carpetas(datos, dueno_config, hasta)
     propia = os.path.join(datos, "envio")
     fd = abrir_carpeta_sin_enlaces(propia)
     try:
         info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise FicheroInseguro(f"{propia}: tiene que ser del usuario {os.getuid()} y 0700 "
+                                  f"(es {info.st_uid}, {info.st_mode & 0o7777:04o})")
+        salida_fd = abrir_carpeta_sin_enlaces(os.path.join(datos, "salida"))
+        try:
+            with _cerrojo(fd, espera) as cogido:
+                # El nombre sale de la configuración y no del mensaje, porque va en el asunto.
+                servidor = mensajes.nombre_servidor(leer_servidor(carpeta_config, dueno_config, hasta))
+                yield _Pasada(propia, salida_fd, ahora, modulo.nombre, servidor,
+                              lambda correo: (enviar or modulo.funcion)(correo, opciones, clave)), cogido
+        finally:
+            os.close(salida_fd)
     finally:
         os.close(fd)
-    if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise FicheroInseguro(f"{propia}: tiene que ser del usuario {os.getuid()} y 0700 "
-                              f"(es {info.st_uid}, {info.st_mode & 0o7777:04o})")
-    salida_fd = abrir_carpeta_sin_enlaces(os.path.join(datos, "salida"))
-    try:
-        # El nombre sale de la configuración y no del mensaje, porque va en el asunto.
-        servidor = mensajes.nombre_servidor(leer_servidor(carpeta_config, dueno_config, hasta))
-        envio = _Pasada(propia, salida_fd, ahora, modulo.nombre, servidor,
-                        lambda correo: (enviar or modulo.funcion)(correo, opciones, clave))
-        return envio.hacer(dueno_mensajes)
-    finally:
-        os.close(salida_fd)
 
 
 class _Pasada:
@@ -108,6 +169,7 @@ class _Pasada:
         self.segundos = int(ahora.timestamp())
         self.estado = estados.leer(propia)
         self.resumen = Resumen()
+        self.sin_freno = False  # la despedida no espera a nada
 
     def guardar(self) -> None:
         """Con el disco lleno se sigue: lo mandado se borra igual, así que no se repite. Con otro error (un disco de solo
@@ -155,6 +217,15 @@ class _Pasada:
         nombre = min(pruebas)
         return self._mandar(redactar.redactar({nombre: pruebas[nombre]}, 0)[0], prueba=True)
 
+    def despedida(self, correo: redactar.Envio) -> bool:
+        """False si no ha salido: lo demás tampoco saldría. Pasado el tope no se manda, pero lo demás sí."""
+        recientes = [t for t in self.estado["despedidas"] if 0 <= self.segundos - t < 3600]
+        if len(recientes) >= DESPEDIDAS_POR_HORA:
+            self.resumen.problemas.append(f"demasiadas despedidas: como mucho, {DESPEDIDAS_POR_HORA} por hora")
+            return True
+        self.estado["despedidas"] = [*recientes, self.segundos]
+        return self._mandar(correo, prueba=True)  # como una prueba: si falla, no retrasa los avisos
+
     def _redactar(self, mensajes: dict) -> "list[redactar.Envio]":
         viejos = {} if self.estado["empezado"] else {
             n: m for n, m in mensajes.items() if m.momento < self.ahora - VIEJO}
@@ -165,6 +236,8 @@ class _Pasada:
         return redactar.redactar(nuevos, descartados)
 
     def _toca(self) -> bool:
+        if self.sin_freno:
+            return True
         # Un reintento a más de una hora vista es que el reloj ha vuelto atrás: no se le hace caso.
         if self.segundos < self.estado["proximo"] <= self.segundos + ESPERA_MAXIMA * 60:
             return False

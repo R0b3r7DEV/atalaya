@@ -1,4 +1,4 @@
-"""La orden «atalaya»: version, config, recoger, analizar, enviar, paises, comprobar y simular.
+"""La orden «atalaya»: version, config, recoger, analizar, enviar, despedir, paises, comprobar y simular.
 
 Cada orden importa solo lo suyo: «recoger»
 corre como root y no puede tener cargado el cargador de módulos ni ningún módulo (R19).
@@ -110,12 +110,12 @@ def orden_analizar(carpeta: str, datos: str, salida=sys.stdout) -> int:
     return 1 if resumen.problemas else 0
 
 
-def _clave_de_systemd() -> "str | None":
+def _clave_de_systemd(carpeta: "str | None" = None) -> "str | None":
     """La clave que systemd deja solo a la unidad del envío (LoadCredential=, R14). None si no está o no vale."""
     from .nucleo.ficheros import FicheroInseguro, leer_seguro
 
     try:
-        leido = leer_seguro(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "correo"), 1024)
+        leido = leer_seguro(os.path.join(carpeta or os.environ["CREDENTIALS_DIRECTORY"], "correo"), 1024)
         clave = leido.datos.decode("ascii").rstrip("\r\n")
     except (KeyError, OSError, FicheroInseguro, UnicodeDecodeError):
         return None
@@ -126,16 +126,27 @@ def orden_enviar(carpeta: str, datos: str, salida=sys.stdout) -> int:
     """Una pasada del envío (como el usuario atalaya-envio, en su unidad). 0 bien, 1 con problemas y 2 si no pudo ni
     empezar (sin clave, configuración o carpetas inseguras)."""
     from .envio import pasada
+
+    return _enviar(pasada.pasada, carpeta, datos, _clave_de_systemd(), salida)
+
+
+def orden_despedir(carpeta: str, datos: str, credencial: str, salida=sys.stdout) -> int:
+    """El correo de la guardia, al parar Atalaya o apagarse el servidor (ADR 0022). Devuelve lo mismo que «enviar»."""
+    from .envio import guardia
+
+    return _enviar(guardia.despedir, carpeta, datos, _clave_de_systemd(credencial), salida)
+
+
+def _enviar(hacer, carpeta: str, datos: str, clave: "str | None", salida) -> int:
     from .nucleo.config import ErrorConfiguracion
     from .nucleo.ficheros import FicheroInseguro
 
-    clave = _clave_de_systemd()
     if clave is None:
         print(f"No hay clave, o no vale (una línea, sin tildes): va en {CLAVE} y la da systemd. Para probar el correo: "
               "sudo atalaya probar-correo", file=salida)
         return 2
     try:
-        resumen = pasada.pasada(carpeta, datos, clave)
+        resumen = hacer(carpeta, datos, clave)
     except ErrorConfiguracion as error:
         print(f"La configuración de {carpeta} tiene {len(error.errores)} error(es):", file=salida)
         for linea in error.errores:
@@ -252,6 +263,8 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden = ordenes.add_parser("enviar", help="una pasada del envío de avisos (en su unidad de systemd, con la clave)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
+    orden = ordenes.add_parser("despedir", help="el correo de que paran Atalaya (lo lanza systemd al parar la guardia)")
+    orden.add_argument("--credencial", required=True, help="carpeta donde systemd deja la clave")
     ordenes.add_parser("probar-correo", help="manda un correo de prueba y dice si ha salido (como root)")
     orden = ordenes.add_parser("paises", help="descarga la base de países de DB-IP Lite (una vez al mes, con red)")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
@@ -272,6 +285,8 @@ def main(argumentos: "list[str] | None" = None) -> int:
         return orden_analizar(args.carpeta, args.datos)
     if args.orden == "enviar":
         return orden_enviar(args.carpeta, args.datos, sys.stdout)
+    if args.orden == "despedir":
+        return orden_despedir(CARPETA, "/var/lib/atalaya", args.credencial, sys.stdout)
     if args.orden == "probar-correo":
         return orden_probar_correo(CARPETA, "/var/lib/atalaya")
     if args.orden == "paises":

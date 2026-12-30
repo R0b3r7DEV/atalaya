@@ -23,6 +23,9 @@ GENERAL: Mapping[str, Opcion] = {
     ),
     "repetir_tras": Opcion(Duracion(600, 86400), "1h", "El mismo aviso no se manda otra vez antes de este tiempo."),
     "informe_semanal": Opcion(Booleano(), "sí", "Si es «sí», cada lunes se deja el informe de la semana anterior."),
+    "avisar_reinicio": Opcion(
+        Booleano(), "sí", "Si es «no», no sale un correo al reiniciar o apagar el servidor (ADR 0022)."
+    ),
 }
 
 FOTO: Mapping[str, Opcion] = {

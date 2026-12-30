@@ -19,7 +19,9 @@ para = yo@ejemplo.org
 """
 
 
-class Pasada(ConCarpeta):
+class ConEnvio(ConCarpeta):
+    """Una configuración con correo, las carpetas de datos y un proveedor falso."""
+
     def setUp(self) -> None:
         super().setUp()
         self.carpeta = os.path.realpath(self.carpeta)
@@ -58,6 +60,8 @@ class Pasada(ConCarpeta):
         with open(os.path.join(self.datos, "envio", "estado.json"), encoding="utf-8") as fichero:
             return json.load(fichero)
 
+
+class Pasada(ConEnvio):
     def test_sale_y_se_borra(self):
         self.dejar()
         self.dejar()

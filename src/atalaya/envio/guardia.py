@@ -4,10 +4,17 @@ atalaya-guardia.service está atada a los temporizadores. Al parar uno, systemd 
 lanza «atalaya despedir», que pregunta a systemd qué está pasando.
 """
 
+from typing import Callable
+
+from atalaya.nucleo import systemd
+
+from . import pasada
+
 UNIDAD = "atalaya-guardia.service"
 TEMPORIZADORES = ("recoger", "sistema", "procesos", "analizar")
 REINICIO = ("reboot.target", "kexec.target", "soft-reboot.target")
 APAGADO = ("poweroff.target", "halt.target")
+ESPERA = 5  # segundos a que acabe un envío en marcha; systemd da 20 para todo
 
 
 def motivo(trabajos: "dict[str, str] | None") -> "tuple[str, tuple[str, ...]]":
@@ -24,3 +31,12 @@ def motivo(trabajos: "dict[str, str] | None") -> "tuple[str, tuple[str, ...]]":
     if not parados and trabajos.get(UNIDAD) == "restart":
         return "", ()
     return "parada", parados
+
+
+def despedir(carpeta_config: str, datos: str, clave: str, *, trabajos: Callable = systemd.trabajos,
+             **opciones) -> pasada.Resumen:
+    """Lo que hace la guardia al pararse. Lanza lo mismo que «pasada.pasada»."""
+    que, temporizadores = motivo(trabajos())
+    if not que:
+        return pasada.Resumen()
+    return pasada.despedir(que, temporizadores, carpeta_config, datos, clave, espera=ESPERA, **opciones)
