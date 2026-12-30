@@ -517,17 +517,16 @@ def _md5(ruta: str) -> "str | None":
 
 
 def _con_apt(lineas: "list[str]", apt: "dict[str, str]", de_paquetes: "tuple[str, ...]") -> list[str]:
-    """Marca con « apt» lo que coincide con la huella de su paquete en dpkg, y quita lo de las carpetas de paquetes
-    que coincide (ADR 0020). Solo se calcula el MD5 de lo que es de algún paquete."""
+    """Marca con « apt» lo que coincide con la huella de su paquete en dpkg, y quita los ficheros de las carpetas de
+    paquetes que coinciden (ADR 0020). Solo se calcula el MD5 de lo que es de algún paquete."""
     carpetas = tuple(c.rstrip("/") + "/" for c in de_paquetes)
     salida = []
     for linea in lineas:
         partes = linea.split(" ", 2)
         if len(partes) == 3 and partes[1] in apt:
+            # Los enlaces no se quitan nunca: dpkg no guarda su destino, y reapuntar un alias es una forma de quedarse.
             ruta = partes[1]
             en_carpeta = ruta.startswith(carpetas)
-            if partes[0] == "enlace" and en_carpeta:
-                continue  # un enlace que es de un paquete (los alias de las unidades)
             if partes[0] == "huella" and HUELLA.fullmatch(partes[2]) and apt[ruta] and _md5(ruta) == apt[ruta]:
                 if en_carpeta:
                     continue

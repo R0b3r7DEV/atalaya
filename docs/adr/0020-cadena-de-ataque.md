@@ -100,7 +100,8 @@ fichero vigilado coincide con la de su paquete, la línea de la foto lo marca (`
 El recolector guarda en su carpeta (de root, `0700`) un índice de las rutas vigiladas con su paquete y su MD5, y solo
 lo rehace cuando cambia `/var/lib/dpkg/status`. Una unidad de
 `/usr/lib/systemd/system` que coincide con su paquete ni siquiera va en la foto: son cientos y cambian con cada
-actualización. MD5 está roto para buscar dos ficheros que choquen entre sí, pero no para crear uno con la huella de un
+actualización. Los enlaces, en cambio, van siempre en la foto aunque sean de un paquete: dpkg no guarda a dónde
+apuntan, y reapuntar un alias (por ejemplo `sshd.service`) a una unidad propia es una forma de quedarse. MD5 está roto para buscar dos ficheros que choquen entre sí, pero no para crear uno con la huella de un
 fichero que ya existe (segunda preimagen): un atacante no puede hacer un fichero suyo con la huella del de Debian.
 
 **La foto espera a dpkg.** Mientras dpkg instala, los ficheros están a medio cambiar y el índice aún no tiene sus

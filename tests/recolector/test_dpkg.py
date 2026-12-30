@@ -101,7 +101,9 @@ class MarcaApt(ConCarpeta):
         apt = {f"{self.lib}/ssh.service": md5(UNIDAD), f"{self.lib}/sshd.service": "", self.pam: md5(PAM)}
         texto = self.foto(apt)
         self.assertNotIn(f"{self.lib}/ssh.service", texto)
-        self.assertNotIn(f"{self.lib}/sshd.service", texto)       # enlace del paquete
+        # Un enlace sale siempre, aunque sea de un paquete: dpkg no guarda su destino, y reapuntar un alias
+        # (sshd.service a una unidad del atacante) es una forma de quedarse.
+        self.assertIn(f"enlace {self.lib}/sshd.service ssh.service", texto)
         self.assertIn(f"huella {self.lib}/minero.service ", texto)  # de ningún paquete
         self.assertIn(f"enlace {self.lib}/alias.service minero.service", texto)
         with open(f"{self.lib}/ssh.service", "a", encoding="utf-8") as fichero:
