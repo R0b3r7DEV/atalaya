@@ -1,6 +1,6 @@
 # 0017. El cupo de avisos: los críticos no lo gastan y cada fichero tiene el suyo
 
-Fecha: 2026-12-30 · Estado: propuesta
+Fecha: 2026-12-30 · Estado: aceptada
 
 El freno de los avisos (R7, [ADR 0007](0007-analizador.md)) pone a los URGENTE un cupo diario por tipo
 (`avisos_por_tipo`, 10), para que un ataque ruidoso no llene el correo. Los CRITICO no tienen cupo.

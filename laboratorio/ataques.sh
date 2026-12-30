@@ -275,11 +275,11 @@ GUION
   # «Clave de SSH nueva de root» si no tenía authorized_keys; «Han cambiado las claves de SSH de root» si ya lo tenía.
   aviso $e D6 T1098.004 "Clave de SSH nueva para root" "$obj" "$t0" critico "(Clave de SSH nueva|Han cambiado las claves de SSH) de root"
 
-  # D7. Tarea de cron nueva (T1053.003): aviso urgente.
+  # D7. Tarea de cron nueva (T1053.003): aviso crítico (ADR 0017).
   t0=$(ahora_en "$obj")
   # shellcheck disable=SC2016 # $1 es del guion remoto
   como_root "$obj" "$RUN" <<<'printf "# Prueba de Atalaya (laboratorio): no hace nada.\n" >"/etc/cron.d/actualizar-$1"'
-  aviso $e D7 T1053.003 "Tarea de cron nueva" "$obj" "$t0" urgente "/etc/cron.d/actualizar-$RUN"
+  aviso $e D7 T1053.003 "Tarea de cron nueva" "$obj" "$t0" critico "/etc/cron.d/actualizar-$RUN"
 
   # D8. /etc/ld.so.preload (T1574.006): aviso crítico. Vacío: no carga nada, pero aparece.
   t0=$(ahora_en "$obj")
