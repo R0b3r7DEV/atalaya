@@ -33,8 +33,8 @@ CRÍTICO · Usuario nuevo: soporte
 …
 ```
 
-- **Los avisos que esperan a la vez van en un solo correo**, primero los más graves y, dentro de cada gravedad, por
-  hora. Los 20 primeros, enteros; de los demás, solo el título.
+- **Los avisos que esperan a la vez van en un solo correo**, primero los más graves; entre ellos, la cadena de
+  ataque y el fantasma antes que sus pasos sueltos, y el resto por hora. Los 20 primeros, enteros; de los demás, solo el título.
 - El parte diario y el informe semanal van cada uno en su correo.
 - Un tipo de aviso que el envío no conoce (el de un módulo de un cliente) sale en el asunto como «aviso».
 - Lleva `Auto-Submitted: auto-generated`, para que no conteste ningún «estoy de vacaciones».
