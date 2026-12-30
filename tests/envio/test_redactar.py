@@ -49,7 +49,19 @@ class Redactar(unittest.TestCase):
         envio = self.uno({"a": mensaje(f"Ha aparecido {malo}", cuerpo=malo)})
         self.assertNotIn("://", envio.cuerpo)
         self.assertNotIn("www.", envio.cuerpo.lower())
-        self.assertIn("malo.example", envio.cuerpo)  # se sigue leyendo
+        self.assertIn("malo[.]example", envio.cuerpo)  # se sigue leyendo
+        for malo in ("evil.com/login", "x@evil.com", "mailto:x@evil.com", "a.evil.xn--p1ai", "evil.рф"):
+            with self.subTest(malo=malo):
+                cuerpo = self.uno({"a": mensaje(f"Ha aparecido /tmp/{malo}", cuerpo=malo)}).cuerpo
+                self.assertNotIn(malo, cuerpo)
+        for bueno in ("systemctl status ssh.service", "/etc/cron.d/x", "~/.bashrc", "/var/www/index.php", "Debian 13.1",
+                      "/etc/fail2ban/jail.local"):
+            with self.subTest(bueno=bueno):
+                self.assertIn(bueno, self.uno({"a": mensaje(cuerpo=bueno)}).cuerpo)
+
+    def test_la_atribucion_una_sola_vez(self):
+        envio = self.uno({"a": mensaje(clase="parte", cuerpo="Todo bien.\n" + paises.ATRIBUCION)})
+        self.assertEqual(envio.cuerpo.count("DB-IP"), 1)
 
     def test_muchos(self):
         envio = self.uno({f"n{i:03}": mensaje(f"Título {i}.", horas=i) for i in range(200)}, 3)
@@ -96,7 +108,7 @@ class Redactar(unittest.TestCase):
                     with open(os.path.join(raiz, carpeta, fichero), encoding="utf-8") as abierto:
                         tipos |= set(re.findall(r'"((?:' + "|".join(redactar.FAMILIAS) + r')\.[a-z_]+)"', abierto.read()))
         solo_eventos = {t for t in TIPOS_EVENTO if t not in redactar.NOMBRES}
-        self.assertEqual(tipos - set(redactar.NOMBRES) - solo_eventos - {"atalaya.analizador"}, set())
+        self.assertEqual(tipos - set(redactar.NOMBRES) - solo_eventos, set())
         self.assertLessEqual(solo_eventos, {"ssh.fallo", "fail2ban.baneo", "fail2ban.estado", "nftables.paquete",
                                        "sistema.apt", "sistema.sesion", "sistema.sin_vigilar_resumen"})
 

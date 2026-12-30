@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import unittest
@@ -179,6 +180,7 @@ class Pasada(ConCarpeta):
 
     def test_estado_roto_o_hostil(self):
         for texto in ("{", "[]", '{"fallos": "x"}', json.dumps({**estado.VACIO, "proximo": 2**60}),
+                      json.dumps({**estado.VACIO, "ultimo": 2**39}),
                       json.dumps({**estado.VACIO, "fallos": 10**9}), json.dumps({**estado.VACIO, "correos": ["a"]})):
             with self.subTest(texto=texto):
                 self.escribir("datos/envio/estado.json", texto, 0o600)
@@ -193,6 +195,106 @@ class Pasada(ConCarpeta):
         self.pasar(60 * 24 * 30)
         self.fallo = None
         self.assertEqual(self.pasar(0).correos, 1)
+
+    def sin_sitio(self, codigo: int = errno.ENOSPC):
+        return mock.patch.object(estado, "guardar", side_effect=OSError(codigo, "no"))
+
+    def test_con_el_disco_lleno_sale_una_vez(self):
+        self.dejar()
+        self.dejar(datos=b"{")
+        with self.sin_sitio():
+            resumenes = [self.pasar(m) for m in range(4)]
+        self.assertEqual((len(self.mandados), self.esperan()), (1, 0))
+        self.assertIn("disco", resumenes[0].problemas[0])
+
+    def test_si_no_se_puede_escribir_no_se_manda(self):
+        # Disco de solo lectura: tampoco se podría borrar, y saldría el mismo correo cada minuto.
+        self.dejar()
+        with self.sin_sitio(errno.EROFS), self.assertRaises(OSError):
+            self.pasar()
+        self.assertEqual(self.mandados, [])
+
+    def test_si_la_matan_a_medias_queda_apuntado(self):
+        self.dejar()
+        self.fallo = KeyboardInterrupt()  # como si systemd la matara mientras espera al servidor
+        with self.assertRaises(KeyboardInterrupt):
+            self.pasar()
+        self.assertEqual(self.guardado()["fallos"], 1)
+        self.assertIn("a medias", self.guardado()["error"])
+        self.fallo = None
+        self.assertEqual((self.pasar(1).correos, self.pasar(2).correos), (0, 1))
+
+    def rechazar(self, texto: str):
+        def enviar(envio, opciones, clave):
+            if texto in envio.cuerpo:
+                raise NoEnviado("rechazado (código 554)", contenido=True)
+            self.mandados.append(envio)
+            return []
+        self.enviar = enviar
+
+    def test_un_texto_que_el_proveedor_rechaza_no_calla_a_los_demas(self):
+        self.rechazar("GTUBE")
+        self.dejar("Ha aparecido GTUBE")
+        self.dejar()
+        self.dejar("Parte", clase="parte")
+        resumen = self.pasar()
+        self.assertEqual((resumen.correos, self.esperan(), self.guardado()["fallos"]), (2, 0, 0))
+        self.assertNotIn("GTUBE", self.mandados[0].cuerpo)
+        self.assertEqual(self.mandados[0].cuerpo.count("CRÍTICO: cambio de usuarios"), 2)
+        self.assertIn("envio/rechazados", self.mandados[0].cuerpo)
+        carpeta = os.path.join(self.datos, "envio", "rechazados")
+        (nombre,) = os.listdir(carpeta)
+        with open(os.path.join(carpeta, nombre), encoding="utf-8") as fichero:
+            self.assertIn("GTUBE", fichero.read())
+        self.assertEqual(os.stat(os.path.join(carpeta, nombre)).st_mode & 0o777, 0o600)
+
+    def test_los_rechazados_guardados_tienen_tope(self):
+        self.rechazar("GTUBE")
+        for m in range(0, 30 * 15, 15):
+            self.dejar("GTUBE")
+            self.pasar(m)
+        self.assertEqual(len(os.listdir(os.path.join(self.datos, "envio", "rechazados"))), pasada.MAXIMO_RECHAZADOS)
+
+    def test_si_lo_rechaza_todo_se_espera(self):
+        self.rechazar("")
+        self.dejar()
+        self.assertEqual((self.pasar().correos, self.esperan(), self.guardado()["fallos"]), (0, 1, 1))
+
+    def test_los_apartados_se_cuentan_tambien_en_el_parte_y_en_el_resumen(self):
+        self.dejar(cuando=AHORA - timedelta(days=2))
+        self.dejar(datos=b"{")
+        self.pasar()
+        self.assertIn("Lo que esperaba", self.mandados[0].asunto)
+        self.assertIn("1 mensaje con un formato que no vale", self.mandados[0].cuerpo)
+        self.dejar(datos=b"{")
+        self.dejar("Parte", clase="parte")
+        self.pasar(1)
+        self.assertIn("1 mensaje con un formato que no vale", self.mandados[1].cuerpo)
+        self.assertEqual(self.guardado()["descartados"], 0)
+
+    def test_el_freno_vale_dentro_de_una_pasada(self):
+        for _ in range(50):
+            self.dejar("Parte", clase="parte")
+        self.assertEqual((self.pasar().correos, self.esperan()), (10, 40))
+
+    def test_las_pruebas_tienen_tope(self):
+        for _ in range(3):
+            self.dejar("Prueba", clase="prueba")
+        self.assertEqual((self.pasar().correos, self.esperan()), (1, 2))  # una por pasada
+        self.fallo = NoEnviado("clave mala")
+        intentos = 0
+        for m in range(1, 50):
+            self.dejar("Prueba", clase="prueba")
+            intentos += self.pasar(m).problemas == ["clave mala"]
+        self.assertEqual(intentos, 9)
+        self.assertEqual(self.esperan(), 0)
+        self.assertIn("pruebas", self.guardado()["error"])
+
+    def test_el_nombre_del_servidor_sale_de_la_configuracion(self):
+        self.escribir("conf/atalaya.conf", CORREO + "[atalaya]\nservidor = web-de-verdad\n")
+        self.dejar()
+        self.pasar()
+        self.assertIn("en web-de-verdad:", self.mandados[0].asunto)
 
     def test_carpetas_inseguras(self):
         os.chmod(os.path.join(self.datos, "envio"), 0o755)

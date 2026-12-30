@@ -105,6 +105,22 @@ def lectores() -> "tuple[int, ...]":
     return () if gid is None else (gid,)
 
 
+def pueden_leer() -> "list[Resultado]":
+    """Que los dos usuarios estén de verdad en el grupo que lee la configuración: a los hijos de comprobar se les da a
+    mano, así que ellos no lo notarían."""
+    gid, resultados = _id(LECTORES, True), []
+    for nombre in dict.fromkeys((USUARIO, ENVIO)):
+        try:
+            bien = gid is not None and gid in os.getgrouplist(nombre, pwd.getpwnam(nombre).pw_gid)
+        except KeyError:
+            resultados.append(Resultado(MAL, f"No existe el usuario «{nombre}» (lo crea el paquete)."))
+            continue
+        if not bien:
+            resultados.append(Resultado(MAL, f"«{nombre}» no puede leer la configuración: usermod -aG {LECTORES} "
+                                             f"{nombre}"))
+    return resultados or [Resultado(BIEN, f"Los usuarios de Atalaya leen la configuración (grupo {LECTORES}).")]
+
+
 def carpetas(datos: str = DATOS, esperadas=CARPETAS) -> "list[Resultado]":
     """Cada carpeta, con su dueño, su grupo y sus permisos. Más permisos de la cuenta, o otro dueño, es «mal»."""
     resultados = []
@@ -496,7 +512,7 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     from .recolector import ajustes
 
     hoy = hoy or date.today()
-    resultados = usuario() + carpetas(datos) + protecciones()
+    resultados = usuario() + pueden_leer() + carpetas(datos) + protecciones()
     try:
         lista = ajustes.leer(carpeta)
     except (ErrorConfiguracion, OSError, FicheroInseguro):

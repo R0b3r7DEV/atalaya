@@ -56,6 +56,14 @@ class Lectores(unittest.TestCase):
         with mock.patch.object(c, "LECTORES", "no-existe-este-grupo"):
             self.assertEqual(c.lectores(), ())
 
+    def test_los_dos_usuarios_tienen_que_estar_en_el_grupo(self):
+        with mock.patch.multiple(c, USUARIO=YO, ENVIO=YO, LECTORES=MI_GRUPO):
+            self.assertEqual(niveles(c.pueden_leer()), ["bien"])
+        with mock.patch.multiple(c, USUARIO=YO, ENVIO="no-existe", LECTORES="nogroup"):
+            resultados = c.pueden_leer()
+        self.assertEqual(niveles(resultados), ["mal", "mal"])
+        self.assertIn(f"usermod -aG nogroup {YO}", resultados[0].texto)
+
     def test_simular_usa_el_mismo(self):
         self.assertIs(simulacion.lectores, c.lectores)
 

@@ -232,17 +232,31 @@ class Esquema:
 
 
 def ficheros_de(carpeta: str) -> list[str]:
-    """atalaya.conf y después conf.d/*.conf por orden alfabético. Los que empiezan por «.» no cuentan."""
-    rutas = []
-    principal = os.path.join(carpeta, "atalaya.conf")
-    if os.path.lexists(principal):
+    """atalaya.conf y después conf.d/*.conf por orden alfabético. Los que empiezan por «.» no cuentan.
+
+    Que no existan no es un error; que no se puedan ver, sí: si no, se usarían los valores por defecto sin decirlo (R21).
+    """
+    principal, extra = os.path.join(carpeta, "atalaya.conf"), os.path.join(carpeta, "conf.d")
+    rutas: "list[str]" = []
+    try:
+        os.lstat(principal)
         rutas.append(principal)
-    extra = os.path.join(carpeta, "conf.d")
-    if os.path.isdir(extra):
-        for nombre in sorted(os.listdir(extra)):
-            if nombre.endswith(".conf") and not nombre.startswith("."):
-                rutas.append(os.path.join(extra, nombre))
-    return rutas
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        raise _sin_ver(carpeta, error) from None
+    try:
+        nombres = sorted(os.listdir(extra))
+    except FileNotFoundError:
+        nombres = []
+    except OSError as error:
+        raise _sin_ver(extra, error) from None
+    return rutas + [os.path.join(extra, n) for n in nombres if n.endswith(".conf") and not n.startswith(".")]
+
+
+def _sin_ver(carpeta: str, error: OSError) -> ErrorConfiguracion:
+    pista = " Solo la leen root y los usuarios de Atalaya: usa sudo." if isinstance(error, PermissionError) else ""
+    return ErrorConfiguracion([f"{carpeta}: no se puede leer ({error.strerror}).{pista}"])
 
 
 def _lineas_de(texto: str) -> dict[tuple[str, str], int]:

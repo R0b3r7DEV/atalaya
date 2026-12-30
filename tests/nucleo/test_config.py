@@ -1,6 +1,7 @@
+import os
 import unittest
 
-from atalaya.nucleo import config, esquema
+from atalaya.nucleo import config, esquema, hijo
 from atalaya.nucleo.config import Duracion, Entero, ErrorConfiguracion, Lista, Ruta, Texto
 from tests.ayuda import ConCarpeta
 
@@ -117,6 +118,24 @@ class Capas(ConCarpeta):
         self.escribir("atalaya.conf", "[atalaya]\nservidor = a\nservidor = b\n")
         with self.assertRaisesRegex(ErrorConfiguracion, "already exists|ya existe|line 3"):
             self.cargar()
+
+    @unittest.skipUnless(os.geteuid() == 0, "hace falta root (en la CI, dentro del contenedor)")
+    def test_sin_permiso_es_un_error_y_no_los_valores_por_defecto(self):
+        self.escribir("etc/conf.d/x.conf", "")
+
+        def mirar() -> bytes:
+            try:
+                return repr(config.ficheros_de(etc)).encode()
+            except config.ErrorConfiguracion as error:
+                return error.errores[0].encode()
+
+        etc = os.path.join(self.carpeta, "etc")
+        self.assertIn(b"x.conf", hijo.como(54321, 54321, mirar, 5, 1000))
+        for cerrada in (os.path.join(etc, "conf.d"), etc):
+            os.chmod(cerrada, 0o700)
+            self.assertIn(b"sudo", hijo.como(54321, 54321, mirar, 5, 1000))
+            os.chmod(cerrada, 0o755)
+        self.assertEqual(config.ficheros_de(os.path.join(self.carpeta, "no-existe")), [])
 
     def test_r11_un_fichero_que_otros_pueden_escribir(self):
         self.escribir("conf.d/10-x.conf", "[atalaya]\n", modo=0o666)

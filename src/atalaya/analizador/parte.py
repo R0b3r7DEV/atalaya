@@ -28,7 +28,7 @@ NOMBRES = {
     "sistema.sin_vigilar_resumen": "búsquedas de software que apt no actualiza",
 }
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
-PASADAS_DIA = 24 * 60 // 2  # el temporizador del analizador va cada 2 minutos
+PASADAS_DIA = 24 * 3600 // 61  # el temporizador del analizador: un minuto y hasta un segundo de margen
 MAXIMO_LINEAS = 40          # las del contrato Aviso
 MAXIMOS = ("carga_max", "discos")  # en el informe semanal, el más alto de la semana, no la suma
 

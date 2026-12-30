@@ -12,6 +12,7 @@ FICHERO = "estado.json"
 MAXIMO = 256 * 1024
 MAXIMO_LISTA = 1000
 MAXIMO_ERROR = 300
+MAXIMO_NUMERO = 2**33  # segundos hasta el año 2242: cualquiera se puede enseñar como fecha
 _NOMBRE = re.compile(r"aviso-\d{8}T\d{6}-[0-9a-f]{16}\.json")
 VACIO = {
     "empezado": False,   # ya ha pasado la primera vez (la del resumen de lo viejo)
@@ -22,6 +23,7 @@ VACIO = {
     "ultimo": 0,         # el último que salió
     "error": "",         # el último problema; vacío si el último correo salió bien
     "pruebas": [],       # las últimas pruebas que salieron, para que probar-correo lo sepa
+    "intentos": [],      # cuándo se intentaron las pruebas de la última hora, para su tope
     "descartados": 0,    # mensajes que no valían, para contarlos en el siguiente correo
 }
 
@@ -34,9 +36,10 @@ def vale(valor: object) -> bool:
     numeros = [valor[c] for c in ("fallos", "proximo", "ultimo", "descartados")]
     return (
         len(valor["mandados"]) <= MAXIMO_LISTA and len(valor["correos"]) <= MAXIMO_LISTA
+        and len(valor["intentos"]) <= MAXIMO_LISTA
         and len(valor["pruebas"]) <= MAXIMO_LISTA
         and all(isinstance(n, str) and _NOMBRE.fullmatch(n) for n in (*valor["mandados"], *valor["pruebas"]))
-        and all(type(n) is int and 0 <= n < 2**40 for n in (*numeros, *valor["correos"]))
+        and all(type(n) is int and 0 <= n < MAXIMO_NUMERO for n in (*numeros, *valor["correos"], *valor["intentos"]))
     )
 
 

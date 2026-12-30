@@ -86,6 +86,12 @@ class Enviar(unittest.TestCase):
     def test_correo_rechazado(self):
         self.falla("554", rechaza_datos=True)
 
+    def test_distingue_si_lo_malo_es_el_texto(self):
+        for como, contenido in (({"rechaza_datos": True}, True), ({"rechaza_auth": True}, False)):
+            with self.subTest(como=como), self.assertRaises(correo.NoEnviado) as caso:
+                self.enviar(**como)
+            self.assertEqual(caso.exception.contenido, contenido)
+
     def test_si_corta_despues_de_aceptarlo_ha_salido(self):
         self.assertEqual(self.enviar(corta_al_salir=True), [])
         self.assertEqual(len(self.servidor.correos), 1)
@@ -158,7 +164,8 @@ class Opciones(ConCarpeta):
 class ErroresClaros(unittest.TestCase):
     def test_un_valor_mal_escrito_ensena_un_ejemplo_y_no_la_expresion(self):
         for opcion, malo, ejemplo in (("servidor", "smtp.ejemplo.org:25", "smtp.ejemplo.org:465"),
-                                      ("de", "avisos", "avisos@ejemplo.org"), ("para", "yo@", "avisos@ejemplo.org")):
+                                      ("de", "avisos", "avisos@ejemplo.org"), ("de", ".a@ejemplo.org", "avisos@"),
+                                      ("de", "a..b@ejemplo.org", "avisos@"), ("de", "a.@ejemplo.org", "avisos@"), ("para", "yo@", "avisos@ejemplo.org")):
             with self.subTest(opcion=opcion), self.assertRaises(ValueError) as error:
                 correo.OPCIONES[opcion].tipo.convertir(malo)
             self.assertIn(f"por ejemplo, {ejemplo}", str(error.exception))

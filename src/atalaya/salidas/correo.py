@@ -23,7 +23,8 @@ PUERTOS = {465: "tls", 587: "starttls"}
 TIEMPO = 30  # segundos para cada paso de la conversación
 _PARTE = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _DOMINIO = rf"{_PARTE}(?:\.{_PARTE}){{1,8}}"
-_DIRECCION = rf"[A-Za-z0-9._%+-]{{1,64}}@{_DOMINIO}"
+_LOCAL = r"[A-Za-z0-9_%+-]+"  # entre puntos; ninguno al principio, al final ni dos seguidos
+_DIRECCION = rf"(?=[^@]{{1,64}}@){_LOCAL}(?:\.{_LOCAL})*@{_DOMINIO}"
 
 
 class _Servidor(Texto):
@@ -52,7 +53,12 @@ OPCIONES = {
 
 
 class NoEnviado(Exception):
-    """El correo no ha salido. El texto es fijo y se puede enseñar."""
+    """El correo no ha salido. El texto es fijo y se puede enseñar. «contenido»: lo que no gusta es el texto del correo,
+    así que repetirlo igual no sirve."""
+
+    def __init__(self, motivo: str, contenido: bool = False):
+        super().__init__(motivo)
+        self.contenido = contenido
 
 
 def contexto_por_defecto() -> "ssl.SSLContext":
@@ -125,7 +131,8 @@ def enviar(envio: "Envio", opciones: Mapping, clave: str, *,
         motivo = _motivo(error)
         if conexion is not None:
             conexion.close()
-        raise NoEnviado(motivo) from None
+        del_texto = isinstance(error, smtplib.SMTPDataError) and 500 <= error.smtp_code < 600
+        raise NoEnviado(motivo, del_texto) from None
     try:
         conexion.quit()
     except (OSError, smtplib.SMTPException):

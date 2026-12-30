@@ -37,7 +37,10 @@ def leer(salida_fd: int, dueno: int) -> "tuple[dict[str, Mensaje], list[str]]":
     """Los mensajes que valen, por nombre y del más viejo al más nuevo, y los nombres de los que no valen."""
     validos: "dict[str, Mensaje]" = {}
     malos: "list[str]" = []
-    for nombre in sorted(n for n in os.listdir(salida_fd) if _NOMBRE.fullmatch(n))[:MAXIMO_POR_PASADA]:
+    # Una carpeta con ese nombre ni se cuenta: no se puede quitar, y muchas taparían los avisos de verdad.
+    with os.scandir(salida_fd) as entradas:
+        nombres = sorted(e.name for e in entradas if _NOMBRE.fullmatch(e.name) and not e.is_dir(follow_symlinks=False))
+    for nombre in nombres[:MAXIMO_POR_PASADA]:
         try:
             validos[nombre] = _leer_uno(salida_fd, nombre, dueno)
         except FileNotFoundError:

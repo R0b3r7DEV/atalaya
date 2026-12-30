@@ -37,6 +37,7 @@ NOMBRES = {
     "recursos.carga": "CPU al límite",
     "atalaya.latido": "Atalaya no recibe datos",
     "atalaya.recolector": "problema del recolector",
+    "atalaya.analizador": "problema del analizador",
     "atalaya.parte": "parte diario",
     "atalaya.semanal": "informe semanal",
     "atalaya.prueba": "correo de prueba",
@@ -49,19 +50,33 @@ class Envio:
     asunto: str
     cuerpo: str
     nombres: "tuple[str, ...]"  # los mensajes que lleva, para borrarlos cuando el correo esté aceptado
+    sin_texto: str = ""         # el cuerpo sin nada que haya podido escribir otro, por si el proveedor rechaza el otro
+    descartados: int = 0        # los que no valían y este correo cuenta
 
 
 def _nombre(tipo: str) -> str:
     return NOMBRES.get(tipo, "aviso")  # el tipo de un módulo de un cliente no se conoce
 
 
+# Terminaciones que no son dominios de internet: un «ssh.service» se tiene que poder copiar tal cual.
+_NO_SON_DOMINIOS = {"service", "timer", "socket", "conf", "cfg", "ini", "local", "php", "html", "js", "json", "yml", "yaml",
+                    "xml", "sql", "log", "txt", "list", "rules", "key", "pem", "crt", "deb", "bak", "old", "tmp"}
+
+
+def _punto(trozo: "re.Match[str]") -> str:
+    return "." if trozo[1].lower() in _NO_SON_DOMINIOS else "[.]"
+
+
 def _sin_enlaces(texto: str) -> str:
-    return re.sub(r"(?i)(www)\.", r"\1[.]", texto.replace("://", "[:]//"))
+    """Los programas de correo convierten en enlace hasta un «dominio.com» suelto."""
+    texto = re.sub(r"(?i)(mailto):", r"\1[:]", texto.replace("://", "[:]//"))
+    return re.sub(r"(?<=\w)\.(?=([^\W\d_][\w-]+))", _punto, texto)
 
 
 def _cuerpo(bloques: Iterable[str]) -> str:
     # La atribución la pone el envío: la del mensaje no se usa.
-    return _sin_enlaces("\n".join(bloques)) + f"\n\n{paises.ATRIBUCION}\n"
+    texto = "\n".join(b.replace(paises.ATRIBUCION, "") for b in bloques).rstrip()
+    return _sin_enlaces(texto) + f"\n\n{paises.ATRIBUCION}\n"
 
 
 def _titulo(mensaje: Mensaje) -> str:
@@ -71,6 +86,18 @@ def _titulo(mensaje: Mensaje) -> str:
 def _urgencia(mensaje: Mensaje) -> tuple:
     """Los más graves primero; entre ellos, la cadena y el fantasma antes que sus pasos; después, por hora."""
     return (_ORDEN.index(mensaje.gravedad), not mensaje.tipo.startswith("cadena."), mensaje.momento)
+
+
+def _apartados(descartados: int) -> "list[str]":
+    return [f"Además había {descartados} mensaje{'s' if descartados > 1 else ''} con un formato que no vale, sin mandar. "
+            "Los deja el analizador: si no lo has cambiado tú, míralo."] if descartados else []
+
+
+def _sin_texto(mensajes: Iterable[Mensaje]) -> str:
+    return _cuerpo([
+        "El servidor de correo ha rechazado el texto de este correo, así que va sin él. Llevaba:",
+        *(f"- {m.momento.strftime('%d/%m %H:%M')} {GRAVEDADES[m.gravedad]}: {_nombre(m.tipo)}" for m in mensajes), "",
+        "El texto entero está en el servidor, en /var/lib/atalaya/envio/rechazados (solo lo lee root)."])
 
 
 def _avisos(mensajes: "dict[str, Mensaje]", descartados: int) -> Envio:
@@ -84,26 +111,31 @@ def _avisos(mensajes: "dict[str, Mensaje]", descartados: int) -> Envio:
         bloques += [_titulo(mensaje), mensaje.cuerpo, SEPARADOR]
     if len(orden) > MAXIMO_ENTEROS:
         bloques.append("Los demás, solo con su título:")
-        bloques += [f"- {m.momento.strftime('%H:%M')} {_titulo(m)}" for m in orden[MAXIMO_ENTEROS:]]
-    if descartados:
-        bloques.append(f"Además había {descartados} mensaje{'s' if descartados > 1 else ''} con un formato que no vale, "
-                       "sin mandar. Los deja el analizador: si no lo has cambiado tú, míralo.")
-    return Envio(asunto, _cuerpo(bloques), tuple(mensajes))
+        bloques += [f"- {m.momento.strftime('%d/%m %H:%M')} {_titulo(m)}" for m in orden[MAXIMO_ENTEROS:]]
+    return Envio(asunto, _cuerpo(bloques + _apartados(descartados)), tuple(mensajes), _sin_texto(orden), descartados)
 
 
 def redactar(mensajes: Mapping[str, Mensaje], descartados: int) -> "list[Envio]":
-    """Un correo con todos los avisos, y uno por cada parte, informe o prueba. La prueba, la primera."""
+    """Un correo con todos los avisos, y uno por cada parte, informe o prueba. La prueba, la primera. El primero que no
+    es una prueba dice cuántos mensajes se han descartado."""
     de = {clase: {n: m for n, m in mensajes.items() if m.clase == clase} for clase in (*APARTE, "aviso")}
 
-    def aparte(clase: str) -> "list[Envio]":
-        return [Envio(f"[Atalaya] {APARTE[clase]} {m.servidor}", _cuerpo([m.titulo, "", m.cuerpo]), (n,))
-                for n, m in de[clase].items()]
+    def aparte(clase: str, n: str, m: Mensaje, cuantos: int) -> Envio:
+        return Envio(f"[Atalaya] {APARTE[clase]} {m.servidor}", _cuerpo([m.titulo, "", m.cuerpo, *_apartados(cuantos)]),
+                     (n,), _sin_texto([m]), cuantos)
 
-    avisos = [_avisos(de["aviso"], descartados)] if de["aviso"] else []
-    return aparte("prueba") + avisos + aparte("parte") + aparte("semanal")
+    envios = [aparte("prueba", n, m, 0) for n, m in de["prueba"].items()]
+    if de["aviso"]:
+        envios.append(_avisos(de["aviso"], descartados))
+        descartados = 0
+    for clase in ("parte", "semanal"):
+        for n, m in de[clase].items():
+            envios.append(aparte(clase, n, m, descartados))
+            descartados = 0
+    return envios
 
 
-def resumen(mensajes: Mapping[str, Mensaje]) -> Envio:
+def resumen(mensajes: Mapping[str, Mensaje], descartados: int = 0) -> Envio:
     """El correo de la primera vez: lo que llevaba esperando más de un día, contado."""
     todos = sorted(mensajes.values(), key=_urgencia)
     cuantos = f"{len(todos)} mensaje{'s' if len(todos) > 1 else ''}"
@@ -115,5 +147,5 @@ def resumen(mensajes: Mapping[str, Mensaje]) -> Envio:
         bloques += [f"- {m.momento.strftime('%d/%m %H:%M')} {m.titulo}" for m in criticos[:MAXIMO_CRITICOS]]
         if len(criticos) > MAXIMO_CRITICOS:
             bloques.append(f"Y {len(criticos) - MAXIMO_CRITICOS} más.")
-    return Envio(f"[Atalaya] Lo que esperaba en {todos[0].servidor}: {cuantos}", _cuerpo(bloques),
-                 tuple(mensajes))
+    return Envio(f"[Atalaya] Lo que esperaba en {todos[0].servidor}: {cuantos}",
+                 _cuerpo(bloques + _apartados(descartados)), tuple(mensajes), _sin_texto(todos), descartados)

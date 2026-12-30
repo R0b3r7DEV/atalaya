@@ -38,7 +38,7 @@ class Buzon(ConCarpeta):
         os.mkdir(os.path.join(self.salida, nombre(14)))
         self.poner(15, b" " * (mensajes.MAXIMO + 1))
         self.poner(16, b"{no es json")
-        hostiles = [nombre(n) for n in range(11, 17)]
+        hostiles = [nombre(n) for n in (11, 12, 13, 15, 16)]  # la carpeta ni se mira
         if os.geteuid() == 0:
             self.poner(17)
             os.chown(os.path.join(self.salida, nombre(17)), 1000, 1000)
@@ -52,6 +52,12 @@ class Buzon(ConCarpeta):
         self.assertEqual(sorted(os.listdir(self.salida)), sorted([bueno, nombre(14), ultimo]))  # la carpeta se queda
         with open(fuera, encoding="utf-8") as fichero:
             self.assertEqual(fichero.read(), DATOS.decode())  # borrar el enlace no toca a dónde apunta
+
+    def test_muchas_carpetas_no_tapan_los_avisos(self):
+        for n in range(300):
+            os.mkdir(os.path.join(self.salida, f"aviso-20200101T000000-{n:016x}.json"))
+        bueno = self.poner(10)
+        self.assertEqual((list(buzon.leer(self.fd, os.getuid())[0]), buzon.leer(self.fd, os.getuid())[1]), ([bueno], []))
 
     def test_lo_que_no_es_un_aviso_ni_se_mira(self):
         self.escribir("salida/notas.txt", "x")
