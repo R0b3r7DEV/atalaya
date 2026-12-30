@@ -121,6 +121,12 @@ salió el último correo y el último error. `atalaya simular` dice a quién ir�
 El grupo nuevo `atalaya-conf` solo sirve para leer la configuración. Los usuarios `atalaya` y `atalaya-envio` están en
 él. `atalaya-envio` **no** está en el grupo `atalaya`: podría escribir en la carpeta de entrada y dejar lotes falsos.
 
+`atalaya-envio` no tiene carpeta personal (`/nonexistent`). La suya de datos está tapada en las unidades del recolector:
+si fuera su carpeta personal, la foto la vería ilegible y lo contaría como un ataque.
+
+Para que el analizador pueda atravesar `/var/lib/atalaya` sin leerla, las carpetas del camino se abren con `O_PATH`. Cada
+tramo sigue sin admitir enlaces.
+
 `atalaya config` pasa a necesitar `sudo`. Al purgar el paquete se borran también el usuario, los grupos y la clave.
 
 **No se esconde que Atalaya está instalada.** Cualquiera puede verlo en `dpkg -l` o en `systemctl list-timers`, y root
@@ -158,6 +164,9 @@ lo ve todo. Lo que se esconde es cómo está configurada.
 - **Con el correo caído mucho tiempo**, `salida/` se llena a los 200 y los avisos nuevos solo se cuentan. Que alguien de
   fuera se entere de eso es trabajo del latido.
 - **Quien llega a root en menos de lo que tarda una pasada** puede parar el envío. Para eso está también el latido.
+- **Al actualizar un servidor que ya tenía Atalaya llega un aviso: «Usuario nuevo: atalaya-envio»**, con la nota de que
+  apt estaba trabajando. Es verdad y pasa una vez. Callar un nombre fijo le daría a un atacante uno con el que
+  esconderse.
 - **Solo SMTP con usuario y clave.** Ni servidores sin contraseña ni OAuth.
 - Los avisos pueden acabar en el correo no deseado: `probar-correo` lo recuerda.
 

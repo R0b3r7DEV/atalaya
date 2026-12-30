@@ -25,7 +25,7 @@ ellos: necesitan otro servidor y alguien que sepa leerlos.
 - **Ninguna IP sale del servidor.** El país se calcula en local (DB-IP Lite). El aviso dice «desde Rusia», no desde
   qué dirección.
 - **Privilegios mínimos:** solo un recolector corto corre como root, y no interpreta nada. El análisis corre como un
-  usuario sin privilegios y sin red.
+  usuario sin privilegios y sin red. El correo lo manda otro usuario, el único que tiene la clave.
 - **Pocos avisos y claros.** Si un aviso no sirve para actuar, va al parte, no al correo urgente.
 - **Código abierto** (GPL-3.0): un programa que corre en tu servidor tiene que poder auditarse.
 
@@ -45,6 +45,8 @@ sudo apt install ./atalaya_0.0.1_all.deb
 sudo atalaya comprobar
 sudo atalaya simular
 ```
+
+Para que los avisos salgan del servidor hace falta una cuenta de correo cualquiera: [cómo ponerla](docs/correo.md).
 
 `comprobar` dice si está bien instalada. `simular` dice qué haría con lo de las últimas 24 horas: qué lee, qué reglas
 aplica y qué avisos dejaría. Ninguna de las dos cambia nada.

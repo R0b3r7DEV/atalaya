@@ -1,10 +1,10 @@
 .\" Página de manual de atalaya (ADR 0014).
-.TH ATALAYA 8 "2026-12-29" "atalaya 0.0.1" "Administración del sistema"
+.TH ATALAYA 8 "2026-12-30" "atalaya 0.0.1" "Administración del sistema"
 .SH NOMBRE
 atalaya \- vigilante de ataques para servidores Debian y Ubuntu
 .SH SINOPSIS
 .B atalaya
-.RB { version | config | comprobar | simular | recoger | analizar | paises }
+.RB { version | config | comprobar | simular | probar\-correo | recoger | analizar | enviar | paises }
 .RI [ opciones ]
 .SH DESCRIPCIÓN
 Atalaya lee los registros del servidor (SSH, fail2ban, nftables), hace una foto
@@ -19,7 +19,7 @@ Junta los pasos para quedarse que llegan pocos minutos después de una
 entrada (una cadena de ataque) y avisa de los cambios hechos sin nadie
 conectado (los «fantasma»: alguien que entra por la web no deja sesión).
 Lo que instala apt no cuenta: la foto lo distingue con las huellas de dpkg.
-Avisa de lo urgente y deja un parte diario y un
+Avisa por correo de lo urgente, y manda un parte diario y un
 informe semanal. Ninguna IP sale del servidor.
 .PP
 El trabajo lo hacen solos los temporizadores de systemd
@@ -29,18 +29,21 @@ El trabajo lo hacen solos los temporizadores de systemd
 .BR atalaya\-analizar.timer
 y
 .BR atalaya\-paises.timer ).
+El correo sale al acabar cada pasada del analizador
+.RB ( atalaya\-envio.service ).
 A mano solo hacen falta
 .BR config ,
-.B comprobar
+.BR comprobar ,
+.B simular
 y
-.BR simular .
+.BR probar\-correo .
 .SH ÓRDENES
 .TP
 .B version
 Enseña la versión.
 .TP
 .B config
-Enseña la configuración final y de dónde sale cada valor; si tiene errores, los
+Como root. Enseña la configuración final y de dónde sale cada valor; si tiene errores, los
 enseña todos.
 .TP
 .B comprobar
@@ -54,6 +57,11 @@ hasta 168): qué lee, qué reglas aplica y qué avisos dejaría para el envío. 
 el estado real del analizador, pero no cambia nada. Sale con 0 si ha ido bien, 1
 si algo no se ha podido leer y 2 si no se ha podido simular.
 .TP
+.B probar\-correo
+Como root. Manda un correo de prueba por el mismo camino que los avisos y dice si
+ha salido. Sale con 0 si ha salido, 1 si no (o no a todos) y 2 si falta la
+configuración o la clave.
+.TP
 .B recoger \fR[\fB\-\-parte\fR registros|sistema|todo|procesos]
 Como root. Una pasada del recolector.
 .B procesos
@@ -62,6 +70,10 @@ propia unidad.
 .TP
 .B analizar
 Como el usuario atalaya. Una pasada del analizador.
+.TP
+.B enviar
+Como el usuario atalaya\-envio, dentro de su unidad, que es la que tiene la
+clave. Manda lo que espera. Si falla, reintenta a los 2, 4, 8... minutos.
 .TP
 .B paises
 Como el usuario atalaya, con red. Descarga la base de países de DB-IP Lite.
@@ -73,8 +85,11 @@ La configuración del paquete.
 .I /etc/atalaya/conf.d/*.conf
 Los cambios propios; se leen después, por orden alfabético.
 .TP
+.I /etc/atalaya/credenciales/correo
+La clave del correo, en una línea. De root y con permisos 0400.
+.TP
 .I /var/lib/atalaya/
-Los lotes, el estado, los avisos y la base de países.
+Los lotes, el estado, los avisos que esperan y la base de países.
 .SH VÉASE TAMBIÉN
 .BR systemctl (1),
 .BR journalctl (1),

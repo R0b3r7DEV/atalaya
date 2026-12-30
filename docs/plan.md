@@ -112,7 +112,8 @@ laboratorio de pruebas.
 ### H4. Web y correo
 
 - [ ] Fuentes web: nginx, Caddy y Apache (formatos de registro por defecto y JSON).
-- [ ] Envío de correo por SMTP con TLS (cualquier proveedor), con la clave en un fichero 0400.
+- [x] Envío de correo por SMTP con TLS (cualquier proveedor), con la clave en un fichero 0400
+  ([ADR 0021](adr/0021-correo.md)).
 
 ### v0.1
 

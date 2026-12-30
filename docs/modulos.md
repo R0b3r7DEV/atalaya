@@ -13,7 +13,7 @@ de seguridad (R1 a R23), en el [ADR 0003](adr/0003-modelo-de-amenazas.md).
 | --- | --- | --- | --- |
 | Fuente | líneas de texto (ya cortadas a 4 KB) | `Evento`s | `leer(lineas, opciones, contexto)` |
 | Regla | `Evento`s ya validados | `Aviso`s | `evaluar(eventos, opciones, contexto)` |
-| Salida | un `Aviso` | nada | `enviar(aviso, opciones, contexto)` |
+| Salida | un `Envio` ya redactado y la clave | los destinatarios rechazados | `enviar(envio, opciones, clave)` |
 
 Cada módulo es un solo fichero de Python con cuatro nombres: `API` (la versión del contrato, hoy `1`), `NOMBRE` (el
 del fichero, sin `.py`), `OPCIONES` y su función.
@@ -66,8 +66,9 @@ sudo install -o root -g root -m 0644 solo_estos_usuarios.py /etc/atalaya/modulos
 Atalaya solo carga un módulo de cliente si él y todas las carpetas que lo contienen son de root y nadie más puede
 escribir en ellos (R11), y solo si se nombra en la configuración. No puede llamarse igual que uno de Atalaya.
 
-**Un módulo es código que corre en tu servidor.** Corre con el usuario `atalaya`, sin red y sin privilegios, pero
-puede leer lo que lee Atalaya. Instala solo módulos que hayas leído.
+**Un módulo es código que corre en tu servidor.** Una fuente o una regla corre con el usuario `atalaya`, sin red y sin
+privilegios, pero puede leer lo que lee Atalaya. Una salida corre con el usuario `atalaya-envio`, **con red y con la
+clave**. Instala solo módulos que hayas leído.
 
 ## Reglas para escribir uno
 
@@ -106,6 +107,23 @@ Una regla solo recibe los eventos de la pasada en curso, pero el `contexto` le d
 
 La regla no guarda estado propio: lo que necesite recordar, lo saca de ahí. Así una regla de cliente puede juntar
 varias cosas (una shell bajo el servidor web y, después, un usuario nuevo) sin escribir nada.
+
+## Escribir una salida
+
+Una salida saca los avisos del servidor por otro canal ([ADR 0021](adr/0021-correo.md)). No los redacta: recibe un
+`Envio` con el `asunto` y el `cuerpo` ya limpios, sin IPs y con los enlaces rotos.
+
+- `enviar(envio, opciones, clave)` devuelve la lista de destinatarios que no se han aceptado, vacía si ha ido bien.
+- Si no ha salido, lanza `NoEnviado` (de `atalaya.salidas.correo`) con **un texto fijo, sin la clave ni lo que conteste
+  el otro lado**. Ese texto se enseña y se guarda. De cualquier otro error solo se enseña su tipo.
+- No reintenta: de eso se ocupa el envío. Con un límite de tiempo en cada conexión.
+- Siempre cifrada y con el certificado comprobado (R17).
+- El destino sale de `opciones`, nunca del texto.
+- Lo que sea de red se importa **dentro** de la función: el analizador carga el módulo para comprobar la configuración,
+  y no puede tener nada de red cargado (R13).
+- La clave es la de `/etc/atalaya/credenciales/correo`, se llame como se llame la salida. Solo puede haber una activa.
+
+`src/atalaya/salidas/correo.py` sirve de ejemplo.
 
 ## Para que entre en Atalaya
 
