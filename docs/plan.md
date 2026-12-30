@@ -101,8 +101,10 @@ laboratorio de pruebas.
 - [x] Extra: avisar si hay software sin vigilar, el que no viene de apt (WordPress y sus plugins, pip, npm, Composer,
       imágenes de Docker, binarios en `/opt`), y decir cuál. `apt upgrade` no los actualiza
       ([ADR 0019](adr/0019-software-sin-vigilar.md)).
-- [ ] Una regla de «cadena de ataque»: varios pasos para quedarse (usuario, sudo, clave, cron) en pocos minutos
-      después de entrar. Es el ritmo de un ataque automatizado o hecho con IA.
+- [x] Una regla de «cadena de ataque»: varios pasos para quedarse (usuario, sudo, clave, cron) en pocos minutos
+      después de entrar. Es el ritmo de un ataque automatizado o hecho con IA. También avisa de los cambios sin nadie
+      conectado, y la foto mira cron, systemd, lo que se ejecuta al entrar y las puertas traseras
+      ([ADR 0020](adr/0020-cadena-de-ataque.md)).
 - [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).
 - [ ] H-1: una fuente para los registros del servidor web (nginx y Apache), con su ADR.
 - [ ] H-5: el título del aviso de CPU dice «lleva 15 minutos» y es la media de 15 minutos.

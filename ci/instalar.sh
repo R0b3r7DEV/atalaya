@@ -62,7 +62,15 @@ if [ "$codigo" -gt 2 ] || ! grep -q "^  bien   Usuario y grupo «atalaya»" /tmp
 fi
 grep -E "^  (mal|aviso)" /tmp/comprobar || true
 # Una pasada de verdad de cada parte, como lo harían las unidades.
-atalaya recoger --parte sistema >/dev/null || falla "atalaya recoger --parte sistema"
+# En el contenedor no corre systemd y loginctl no funciona: ese problema, y solo ese, es de esperar (ADR 0020).
+codigo=0
+atalaya recoger --parte sistema >/tmp/recoger || codigo=$?
+otros=$(grep -E "^  - " /tmp/recoger |
+  grep -vx "  - sesiones: loginctl no ha funcionado; no se sabe quién está conectado" || true)
+if [ "$codigo" -gt 1 ] || { [ "$codigo" -eq 1 ] && [ -n "$otros" ]; }; then
+  cat /tmp/recoger
+  falla "atalaya recoger --parte sistema"
+fi
 setpriv --reuid=atalaya --regid=atalaya --clear-groups atalaya analizar || falla "atalaya analizar"
 # simular, con el estado que acaba de dejar el analizador: corre, ve su foto y no cambia nada (ADR 0015).
 find /var/lib/atalaya /etc/atalaya -printf '%p %s %T@\n' | sort >/tmp/antes-simular

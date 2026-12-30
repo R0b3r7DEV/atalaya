@@ -176,6 +176,27 @@ probable es que alguien haya entrado por la web o por un servicio.
 Los avisos sueltos **siguen como hoy**. La cadena va además de ellos, no en su lugar: si esta regla fallara, o el
 atacante fuera lento, no se pierde nada.
 
+### Comprobado en el laboratorio
+
+En los dos servidores (Debian 13 y Ubuntu 26.04), con el paquete instalado y la unidad real `atalaya-sistema` en su
+caja:
+
+- loginctl funciona dentro de la caja: la foto trae la sesión abierta (usuario, servicio, clase, desde), sin IP.
+- La primera foto 2 no dio ningún aviso: lo de los sitios nuevos entró como línea base y el día apuntó «vigila desde
+  hoy: cron, systemd, entrar, puertas». La foto marcó 28 y 54 ficheros como de apt.
+- **Cadena:** entrando como el usuario de prueba, un guion creó un usuario, lo metió en sudo y le puso una clave en un
+  segundo. Salió un aviso `cadena.ataque` crítico con todos los pasos, además de los sueltos de siempre.
+- **Fantasma:** con `systemd-run`, un fichero nuevo en `/etc/cron.d` sin nadie conectado (y `minutos = 5` para no
+  esperar un cuarto de hora). Salió «Cambio sin nadie conectado: Ha aparecido /etc/cron.d/prueba-fantasma».
+- **apt sin sesión:** el laboratorio no tiene red, así que se instaló con `systemd-run` un paquete de prueba hecho a
+  propósito, que crea un usuario del sistema y un fichero en `/etc/cron.d`. Ni cadena ni fantasma: el fichero salió
+  con la marca « apt» (solo al parte) y el usuario, con su aviso suelto y la frase de que apt estaba instalando.
+- La prueba enseñó dos cosas que se arreglaron: borrar el usuario de prueba daba una cadena (lo que desaparece y los
+  ficheros de cuentas contaban como pasos), y el aviso de un usuario nuevo de apt no decía que apt estaba trabajando.
+
+Después se quitó todo lo de prueba (usuarios, paquete, ficheros, unidades y la configuración de 5 minutos) y
+`atalaya comprobar` quedó sin nada mal en los dos.
+
 ## Por qué
 
 - **El ritmo es la señal.** Una persona tarda en crear un usuario, darle sudo y poner una clave; un programa lo hace en
