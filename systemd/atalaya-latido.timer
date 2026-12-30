@@ -1,0 +1,15 @@
+[Unit]
+Description=Atalaya: latir, cada minuto
+Documentation=https://github.com/R0b3r7DEV/atalaya
+# Aquí y no solo en el servicio: sin dirección, el diario tendría una línea inútil por minuto. Lo arranca probar-latido.
+ConditionPathExists=/etc/atalaya/credenciales/latido
+
+[Timer]
+OnCalendar=*:*:00
+# Cada servidor en su segundo, siempre el mismo: el servicio de fuera no los recibe todos a la vez.
+RandomizedDelaySec=20s
+FixedRandomDelay=yes
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

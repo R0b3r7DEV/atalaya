@@ -1,0 +1,51 @@
+# Atalaya: el latido (ADR 0022). Visita una dirección de un servicio de fuera, solo si todo funciona.
+# Mismo usuario que el envío, pero sin la clave del correo: cada unidad recibe solo lo suyo.
+[Unit]
+Description=Atalaya: latir para que se note si deja de vigilar
+Documentation=https://github.com/R0b3r7DEV/atalaya
+After=network-online.target
+ConditionPathExists=/etc/atalaya/credenciales/latido
+
+[Service]
+Type=oneshot
+User=atalaya-envio
+Group=atalaya-envio
+ExecStart=/usr/bin/python3 -I -m atalaya latir
+LoadCredential=latido:/etc/atalaya/credenciales/latido
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/var:ro
+BindPaths=/var/lib/atalaya/envio
+BindReadOnlyPaths=/var/lib/atalaya/salida
+InaccessiblePaths=-/etc/atalaya/credenciales
+InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/ssh -/etc/ssl/private -/boot -/srv -/opt -/mnt -/media
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+MemoryMax=128M
+CPUQuota=50%
+TasksMax=8
+Nice=5
+TimeoutStartSec=30

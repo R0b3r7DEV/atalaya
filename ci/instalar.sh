@@ -74,6 +74,10 @@ FIN
   install -m 0400 /dev/null $conf/credenciales/correo
   no_puede atalaya cat $conf/credenciales/correo
   no_puede atalaya-envio cat $conf/credenciales/correo
+  install -m 0400 /dev/null $conf/credenciales/latido
+  no_puede atalaya cat $conf/credenciales/latido
+  no_puede atalaya-envio cat $conf/credenciales/latido
+  rm $conf/credenciales/latido
 }
 
 como() {
@@ -97,7 +101,7 @@ apt-get install -qq -y "$deb" >/dev/null
 # (seis avisos críticos y una cadena de ataque falsa al actualizar, visto en el laboratorio).
 [[ "$(getent passwd atalaya-envio)" == *:/nonexistent:/usr/sbin/nologin ]] || falla "el usuario atalaya-envio"
 permisos
-for parte in recoger sistema analizar paises; do
+for parte in recoger sistema procesos analizar paises latido; do
   [ "$(systemctl is-enabled "atalaya-$parte.timer")" = "enabled" ] || falla "atalaya-$parte.timer no está activado"
 done
 atalaya version
@@ -159,6 +163,20 @@ if grep -q "clave-de-prueba" /tmp/probar /tmp/comprobar; then
   falla "la clave sale por pantalla"
 fi
 rm /etc/atalaya/conf.d/correo.conf
+
+echo "== El latido y la guardia (ADR 0022)"
+# La guardia la arrancan los temporizadores (Wants=), no el arranque del sistema.
+[ "$(systemctl is-enabled atalaya-guardia.service)" = "static" ] || falla "atalaya-guardia.service no es «static»"
+# Sin lo que les da systemd, dicen qué falta: ni un volcado de Python ni nada a medias.
+for orden in "latir" "despedir --credencial /no/existe"; do
+  codigo=0
+  # shellcheck disable=SC2086
+  como atalaya-envio atalaya $orden >/tmp/orden 2>&1 || codigo=$?
+  if [ "$codigo" -ne 2 ] || grep -q Traceback /tmp/orden || ! grep -q "/etc/atalaya/credenciales/" /tmp/orden; then
+    cat /tmp/orden
+    falla "atalaya $orden sin credencial (código $codigo)"
+  fi
+done
 
 echo "== Reinstalar"
 apt-get install -qq -y --reinstall "$deb" >/dev/null
