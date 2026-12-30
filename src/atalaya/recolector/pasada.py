@@ -21,7 +21,7 @@ from atalaya.nucleo import entradas
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas, escribir_atomico
 from atalaya.nucleo.texto import limpiar
 
-from . import actualizaciones, ajustes, foto, journald, lote, medidas, procesos, seguir
+from . import actualizaciones, ajustes, foto, journald, lote, medidas, procesos, seguir, sin_vigilar
 
 CARPETA_CONFIG = "/etc/atalaya"
 CARPETA_DATOS = "/var/lib/atalaya"
@@ -42,6 +42,7 @@ class Resumen:
     medidas: bool = False  # el lote lleva la carga y los discos (ADR 0011)
     actualizaciones: bool = False  # y si el servidor está al día (ADR 0018)
     servicios: bool = False  # los servicios con librerías viejas (ADR 0018)
+    sin_vigilar: bool = False  # el software que apt no actualiza (ADR 0019)
     problemas: list = field(default_factory=list)
 
 
@@ -73,6 +74,7 @@ class Estado:
     foto: "dict | None" = None        # huella y momento de la última foto mandada
     medido: "int | None" = None       # cuándo se midieron la carga y los discos
     actualizado: "int | None" = None  # cuándo se miró si el servidor está al día (ADR 0018)
+    buscado: "int | None" = None      # cuándo se buscó el software que apt no actualiza (ADR 0019)
 
 
 def _momento_valido(valor: object) -> bool:
@@ -99,10 +101,10 @@ def _leer_estado(recogida_fd: int, fichero: str = ESTADO) -> "tuple[Estado, list
         ultima = crudo.get("foto")
         if ultima is not None and not _foto_valida(ultima):
             raise ValueError("estado")
-        medido, actualizado = crudo.get("medidas"), crudo.get("actualizaciones")
-        if not _momento_valido(medido) or not _momento_valido(actualizado):
+        medido, actualizado, buscado = crudo.get("medidas"), crudo.get("actualizaciones"), crudo.get("sin_vigilar")
+        if not all(_momento_valido(m) for m in (medido, actualizado, buscado)):
             raise ValueError("estado")
-        return Estado(dict(entradas_), ultima, medido, actualizado), []
+        return Estado(dict(entradas_), ultima, medido, actualizado, buscado), []
     except (TypeError, KeyError, ValueError, RecursionError, AttributeError):
         return Estado(), [
             "el estado del recolector estaba roto; se empieza de cero (desde el final de cada entrada)"
@@ -117,6 +119,8 @@ def _guardar_estado(recogida: str, estado: Estado, fichero: str = ESTADO) -> Non
         datos["medidas"] = estado.medido
     if estado.actualizado is not None:
         datos["actualizaciones"] = estado.actualizado
+    if estado.buscado is not None:
+        datos["sin_vigilar"] = estado.buscado
     escribir_atomico(os.path.join(recogida, fichero), (json.dumps(datos, indent=1) + "\n").encode("utf-8"), 0o600)
 
 
@@ -134,6 +138,7 @@ def pasada(
     parte: str = "todo",
     hacer_actualizaciones=actualizaciones.hacer,
     hacer_servicios=procesos.viejos,
+    hacer_sin_vigilar=sin_vigilar.hacer,
 ) -> Resumen:
     """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras.
 
@@ -150,10 +155,12 @@ def pasada(
         hacer_medidas = None
     if hacer_medidas is None or not leidos.medidas.actualizaciones:
         hacer_actualizaciones = None
+    if hacer_medidas is None or not leidos.medidas.sin_vigilar:
+        hacer_sin_vigilar = None
     if parte == "registros":
         hacer_foto = None
     if parte == "procesos":
-        hacer_foto = hacer_medidas = hacer_actualizaciones = None
+        hacer_foto = hacer_medidas = hacer_actualizaciones = hacer_sin_vigilar = None
     if parte != "procesos" or not leidos.medidas.actualizaciones:
         hacer_servicios = None
     recogida = os.path.join(datos, "recogida")
@@ -163,7 +170,7 @@ def pasada(
         compartida_fd = lote.comprobar_compartida(os.path.join(datos, "entrada"), dueno, grupo)
         try:
             return _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
-                           hacer_medidas, parte, hacer_actualizaciones, hacer_servicios)
+                           hacer_medidas, parte, hacer_actualizaciones, hacer_servicios, hacer_sin_vigilar)
         finally:
             os.close(compartida_fd)
     finally:
@@ -171,7 +178,8 @@ def pasada(
 
 
 def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
-            hacer_medidas=None, parte="todo", hacer_actualizaciones=None, hacer_servicios=None) -> Resumen:
+            hacer_medidas=None, parte="todo", hacer_actualizaciones=None, hacer_servicios=None,
+            hacer_sin_vigilar=None) -> Resumen:
     resumen = Resumen()
     if lote.pendientes(compartida_fd) >= lote.MAXIMO_PENDIENTES:
         resumen.atrasado = True  # no se avanza: los registros esperan en su sitio (ADR 0005)
@@ -205,10 +213,11 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
             resumen.bytes += len(datos)
     datos_foto, ultima = _foto(hacer_foto, leidos.foto, previo.foto, momento, resumen)
     datos_medidas, medido = _medidas(hacer_medidas, leidos.medidas, previo.medido, momento, resumen)
-    actualizado = previo.actualizado
+    actualizado, buscado = previo.actualizado, previo.buscado
     if datos_medidas is not None:
         actualizado = _actualizaciones(hacer_actualizaciones, leidos.medidas, actualizado, momento, datos_medidas,
                                        resumen)
+        buscado = _sin_vigilar(hacer_sin_vigilar, leidos.medidas, buscado, momento, datos_medidas, resumen)
     servicios = None
     if hacer_servicios is not None:
         try:
@@ -224,10 +233,11 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
         resumen.foto = datos_foto is not None
         resumen.medidas = datos_medidas is not None
         resumen.actualizaciones = datos_medidas is not None and "actualizaciones" in datos_medidas
+        resumen.sin_vigilar = datos_medidas is not None and "sin_vigilar" in datos_medidas
     # Después del lote: si algo falla antes, se vuelve a leer lo mismo.
     for nuevo_cursor, cursor in cursores:
         os.replace(nuevo_cursor, cursor)
-    _guardar_estado(recogida, Estado(nuevo, ultima, medido, actualizado), fichero)
+    _guardar_estado(recogida, Estado(nuevo, ultima, medido, actualizado, buscado), fichero)
     return resumen
 
 
@@ -243,6 +253,22 @@ def _actualizaciones(hacer, ajustes_medidas, actualizado, momento, datos_medidas
         resumen.problemas.append(limpiar(f"actualizaciones: {error}", 300))
         return ahora
     datos_medidas["actualizaciones"] = datos
+    resumen.problemas.extend(limpiar(problema, 300) for problema in problemas)
+    return ahora
+
+
+def _sin_vigilar(hacer, ajustes_medidas, buscado, momento, datos_medidas, resumen) -> "int | None":
+    """Si toca (cada «sin_vigilar_cada»), añade a las medidas el software que apt no actualiza (ADR 0019). Devuelve
+    cuándo se buscó."""
+    ahora = int(momento.timestamp())
+    if hacer is None or (buscado is not None and 0 <= ahora - buscado < ajustes_medidas.sin_vigilar_cada):
+        return buscado
+    try:
+        datos, problemas = hacer()
+    except (OSError, ValueError) as error:
+        resumen.problemas.append(limpiar(f"software sin vigilar: {error}", 300))
+        return ahora
+    datos_medidas["sin_vigilar"] = datos
     resumen.problemas.extend(limpiar(problema, 300) for problema in problemas)
     return ahora
 
