@@ -229,6 +229,10 @@ caja:
 - La prueba enseñó dos cosas que se arreglaron: borrar el usuario de prueba daba una cadena (lo que desaparece y los
   ficheros de cuentas contaban como pasos), y el aviso de un usuario nuevo de apt no decía que apt estaba trabajando.
 
+Tras los cambios de la revisión se repitió en los dos servidores: actualizar el paquete no dio ningún aviso; un
+`useradd -m` solo, su aviso suelto y ninguna cadena; un fichero en `/etc/sudoers.d` desde otra conexión, la cadena de 2
+pasos; y 30 unidades de golpe en la carpeta de un usuario, un único aviso. El fantasma no se repitió.
+
 Después se quitó todo lo de prueba (usuarios, paquete, ficheros, unidades y la configuración de 5 minutos) y
 `atalaya comprobar` quedó sin nada mal en los dos.
 
