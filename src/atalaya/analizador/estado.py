@@ -43,6 +43,9 @@ VACIO = {
     "sin_vigilar": {},          # «que:ruta» del software que apt no actualiza -> desde cuándo (ADR 0019)
     "sin_vigilar_marca": None,  # cuándo apareció la última cosa nueva; None si no hay nada
     "eventos_recientes": [],    # los de la última hora que ven todas las reglas (ADR 0020, analizador/recientes.py)
+    "sesiones": {},             # las últimas sesiones que llegaron: {"lista": [...] o None}; {} si nunca (ADR 0020)
+    "apt_ultima": 0,            # la última vez que trabajó apt, según dpkg.log
+    "arranque": 0,              # cuándo arrancó el servidor; 0 si no se sabe
 }
 DIA = {
     "pasadas": 0, "lotes": 0, "fotos": 0, "eventos": {}, "ssh_fallos": 0, "inexistentes": 0, "usuarios": {},

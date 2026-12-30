@@ -35,14 +35,14 @@ class ConAnalizador(ConCarpeta):
         self.escribir("conf/atalaya.conf", texto)
 
     def lote(self, datos: str = "", foto: "str | None" = None, momento=AHORA, problemas=None, otras=(),
-             medidas=None) -> str:
+             medidas=None, sesiones=None) -> str:
         recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
         entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
         try:
             partes = [("ssh", "ssh_authlog", datos.encode(), [])] if datos else []
             partes += [(nombre, fuente, texto.encode(), []) for nombre, fuente, texto in otras]
             return lote.escribir(recogida, entrada, os.getgid(), momento, partes, problemas,
-                                 foto.encode() if foto is not None else None, medidas)
+                                 foto.encode() if foto is not None else None, medidas, None, sesiones)
         finally:
             os.close(recogida)
             os.close(entrada)
@@ -676,3 +676,98 @@ class EventosRecientes(ConAnalizador):
         self.assertEqual(vistos[1][0], ["ssh.entrada"])          # ve la entrada de la primera, no los fallos
         self.assertEqual(vistos[1][1], ["ssh.fallo"])            # y los de su pasada, como siempre
         self.assertFalse(contiene_ip(json.dumps(self.estado()["eventos_recientes"])))
+
+
+def espiar(vistos: list):
+    """Una regla de prueba que apunta lo que le llega, metida en la pasada como si fuera del paquete."""
+    import types
+    from unittest import mock
+
+    def mirar(eventos, opciones, contexto_):
+        vistos.append({"eventos": list(eventos), "contexto": contexto_})
+        return iter(())
+
+    espia = types.SimpleNamespace(nombre="espia", funcion=mirar, opciones={})
+    original = pasada._cargar
+
+    def cargar(*args, **kwargs):
+        cargados = original(*args, **kwargs)
+        cargados.reglas.append((espia, {}))
+        return cargados
+
+    return mock.patch.object(pasada, "_cargar", cargar)
+
+
+LAB = {"usuario": "lab", "servicio": "sshd", "clase": "user", "tipo": "tty", "desde": int(AHORA.timestamp()) - 60}
+
+
+class Sesiones(ConAnalizador):
+    """ADR 0020: las sesiones del lote se convierten en eventos y el contexto dice quién está conectado."""
+
+    def pasar(self, sesiones, minutos=0):
+        vistos = []
+        momento = AHORA + timedelta(minutes=minutos)
+        with espiar(vistos):
+            self.lote(momento=momento, sesiones=sesiones)
+            resumen = self.analizar(momento)
+        return vistos[0], resumen
+
+    def test_primera_vez_no_da_eventos(self):
+        visto, _ = self.pasar({"lista": [LAB], "apt": 0, "arranque": 100})
+        self.assertEqual([e.tipo for e in visto["eventos"]], [])
+        self.assertEqual(visto["contexto"].conectados, ({k: LAB[k] for k in ("usuario", "servicio", "clase",
+                                                                              "desde")},))
+        self.assertEqual(int(visto["contexto"].arranque.timestamp()), 100)
+
+    def test_sesion_que_se_abre_y_se_cierra(self):
+        self.pasar({"lista": [], "apt": 0, "arranque": 100})
+        visto, _ = self.pasar({"lista": [LAB], "apt": 0, "arranque": 100}, 1)
+        (abierta,) = visto["eventos"]
+        self.assertEqual((abierta.tipo, abierta.datos["cambio"], abierta.datos["usuario"]),
+                         ("sistema.sesion", "abierta", "lab"))
+        self.assertEqual(int(abierta.momento.timestamp()), LAB["desde"])
+        self.assertEqual(abierta.datos["desde"], abierta.momento.strftime("%Y-%m-%dT%H:%M:%S"))
+        visto, _ = self.pasar({"lista": [], "apt": 0, "arranque": 100}, 2)
+        (cerrada,) = visto["eventos"]
+        self.assertEqual((cerrada.datos["cambio"], cerrada.momento), ("cerrada", AHORA + timedelta(minutes=2)))
+        self.assertEqual(visto["contexto"].conectados, ())
+        self.assertIn("sistema.sesion", [e.tipo for e in visto["contexto"].recientes])
+
+    def test_apt_ha_trabajado(self):
+        hace = int(AHORA.timestamp()) - 300
+        visto, _ = self.pasar({"lista": [], "apt": hace, "arranque": 100})
+        (apt,) = visto["eventos"]
+        self.assertEqual((apt.tipo, int(apt.momento.timestamp())), ("sistema.apt", hace))
+        visto, _ = self.pasar({"lista": [LAB], "apt": hace, "arranque": 100}, 1)
+        self.assertNotIn("sistema.apt", [e.tipo for e in visto["eventos"]])  # sin trabajar otra vez, nada
+
+    def test_conectados_none_si_no_se_sabe(self):
+        visto, _ = self.pasar({"lista": None, "apt": 0, "arranque": 0})
+        self.assertIsNone(visto["contexto"].conectados)
+        self.assertIsNone(visto["contexto"].arranque)
+        visto, _ = self.pasar({"lista": [LAB], "apt": 0, "arranque": 0}, 1)
+        self.assertEqual(visto["eventos"], [])  # de no saber a saber: no es que se acaben de abrir todas
+        vistos = []
+        with espiar(vistos):
+            self.analizar(AHORA + timedelta(minutes=2))  # sin lote nuevo: se queda lo último que se supo
+        self.assertEqual(len(vistos[0]["contexto"].conectados), 1)
+
+    def test_lote_con_sesion_rara_no_vale(self):
+        raras = [
+            {"lista": [{**LAB, "usuario": "Root;rm"}], "apt": 0, "arranque": 1},
+            {"lista": [{**LAB, "servicio": "s" * 40}], "apt": 0, "arranque": 1},
+            {"lista": [{**LAB, "desde": -1}], "apt": 0, "arranque": 1},
+            {"lista": [{**LAB, "ip": "203.0.113.7"}], "apt": 0, "arranque": 1},
+            {"lista": [LAB] * 101, "apt": 0, "arranque": 1},
+            {"lista": "nadie", "apt": 0, "arranque": 1},
+            {"lista": [], "apt": "ayer", "arranque": 1},
+            {"lista": [], "apt": 0},
+            {"lista": [], "apt": True, "arranque": 1},
+            [],
+        ]
+        for i, rara in enumerate(raras):
+            with self.subTest(rara=rara):
+                self.lote(momento=AHORA + timedelta(seconds=i), sesiones=rara)
+                resumen = self.analizar(AHORA + timedelta(seconds=i))
+                self.assertTrue(any("descartado" in p and "sesi" in p for p in resumen.problemas), resumen.problemas)
+        self.assertEqual(self.estado()["sesiones"], {})

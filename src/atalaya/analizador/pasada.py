@@ -199,11 +199,14 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
             eventos.extend(_medidas(lote, estado))
         if lote.servicios is not None:
             eventos.append(_servicios(lote, estado))
+        if lote.sesiones is not None:
+            eventos.extend(_sesiones(lote, estado))
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
     previos = recientes.cargar(estado, ahora)
-    para_reglas = dataclasses.replace(contexto, recientes=previos)
+    para_reglas = dataclasses.replace(contexto, recientes=previos, conectados=_conectados(estado),
+                                      arranque=_arranque(estado, ahora))
     for modulo, opciones in cargados.reglas:
         try:
             for aviso in modulo.funcion(list(eventos), opciones, para_reglas):
@@ -279,6 +282,67 @@ def _foto(lote, estado, hoy, resumen) -> list[Evento]:
     estado["foto"] = lote.foto.decode("utf-8", "replace")
     estado["ultima_foto"] = int(lote.momento.timestamp())
     return eventos
+
+
+def _clave_sesion(sesion: dict) -> tuple:
+    return (sesion["usuario"], sesion["servicio"], sesion["desde"])
+
+
+def _sesiones(lote, estado) -> list[Evento]:
+    """Las sesiones que se han abierto o cerrado desde el lote anterior, y si apt ha trabajado (ADR 0020).
+
+    La primera vez, o al pasar de no saber quién estaba a saberlo, solo se apunta: no es que se acaben de abrir todas.
+    """
+    nuevas, momento, zona = lote.sesiones, lote.momento, lote.momento.tzinfo
+    eventos = []
+
+    def hora(segundos: int) -> datetime:
+        return datetime.fromtimestamp(segundos, zona)
+
+    if nuevas["apt"] > estado["apt_ultima"]:
+        cuando = hora(nuevas["apt"])
+        eventos.append(Evento("sistema.apt", cuando, "sesiones", {"ultima": cuando.strftime("%Y-%m-%dT%H:%M:%S")}))
+        estado["apt_ultima"] = nuevas["apt"]
+    estado["arranque"] = nuevas["arranque"]
+    antes = estado["sesiones"].get("lista") if isinstance(estado["sesiones"], dict) else None
+    if nuevas["lista"] is not None and isinstance(antes, list):
+        previas = {_clave_sesion(s): s for s in antes if isinstance(s, dict) and _sesion_bien(s)}
+        ahora_ = {_clave_sesion(s): s for s in nuevas["lista"]}
+        for clave in sorted(set(ahora_) - set(previas)):
+            sesion = ahora_[clave]
+            eventos.append(_evento_sesion(sesion, "abierta", hora(sesion["desde"])))
+        for clave in sorted(set(previas) - set(ahora_)):
+            eventos.append(_evento_sesion(previas[clave], "cerrada", momento))
+    estado["sesiones"] = {"lista": nuevas["lista"]}
+    return eventos
+
+
+def _sesion_bien(sesion: dict) -> bool:
+    return all(isinstance(sesion.get(c), str) for c in ("usuario", "servicio", "clase")) and type(
+        sesion.get("desde")) is int
+
+
+def _evento_sesion(sesion: dict, cambio: str, momento: datetime) -> Evento:
+    desde = datetime.fromtimestamp(sesion["desde"], momento.tzinfo).strftime("%Y-%m-%dT%H:%M:%S")
+    return Evento("sistema.sesion", momento, "sesiones", {
+        "usuario": sesion["usuario"], "servicio": sesion["servicio"], "clase": sesion["clase"], "cambio": cambio,
+        "desde": desde,
+    })
+
+
+def _conectados(estado) -> "tuple[dict, ...] | None":
+    """Las sesiones abiertas según el último lote que las trajo; None si no se sabe (ADR 0020)."""
+    guardadas = estado["sesiones"]
+    lista = guardadas.get("lista") if isinstance(guardadas, dict) else None
+    if not isinstance(lista, list):
+        return None
+    return tuple({c: s[c] for c in ("usuario", "servicio", "clase", "desde")} for s in lista
+                 if isinstance(s, dict) and _sesion_bien(s))
+
+
+def _arranque(estado, ahora: datetime) -> "datetime | None":
+    segundos = estado["arranque"]
+    return datetime.fromtimestamp(segundos, ahora.tzinfo) if type(segundos) is int and segundos > 0 else None
 
 
 def _dias(desde: int, hasta: datetime) -> int:
