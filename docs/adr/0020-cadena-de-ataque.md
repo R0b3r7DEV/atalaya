@@ -31,7 +31,9 @@ Hoy cada regla solo ve los eventos de su pasada (dos minutos). Una cadena dura m
   `fail2ban.estado` y los dos nuevos de este ADR (`sistema.sesion` y `sistema.apt`). No guarda los que llegan a miles
   (`ssh.fallo`, `nftables.paquete`) ni las medidas. La lista va en `contratos.py` (`RECIENTES`), junto a
   `TIPOS_EVENTO`.
-- Como mucho **1.000 eventos**; si hay más, se quedan los más nuevos. Cada uno se guarda con su tipo, momento,
+- Como mucho **1.000 eventos**; si hay más, se quedan los más nuevos. Y como mucho 100 de una misma cuenta (sus
+  entradas y sus sesiones) o de una carpeta en la que un usuario puede crear lo que quiera: el ruido de uno no echa las
+  entradas de los demás. Cada uno se guarda con su tipo, momento,
   fuente, datos y país (el código de dos letras, nunca la IP: R16). Al leer el estado se vuelven a crear con
   `Evento(...)`, que los valida otra vez: un estado tocado a mano no mete nada que no cumpla el contrato.
 - Las reglas los reciben en `contexto.recientes`, una tupla **solo para leer**, de los más viejos a los más nuevos,
@@ -51,8 +53,8 @@ El recolector, en la parte `sistema`, añade al lote:
   entorno. De cada una solo se guardan el usuario, el servicio (`sshd`, `login`…), la clase y la hora de
   inicio (`TimestampMonotonic` más el arranque: `Timestamp` sale escrito para personas); **nunca de dónde
   viene**. Las de la clase `manager` (el `systemd --user` de cada sesión) no cuentan. Como mucho 100 sesiones.
-- **Cuándo trabajó apt por última vez**: la hora de la última línea de `/var/log/dpkg.log` (fichero de root, leído con
-  `O_NOFOLLOW` y como mucho los últimos 64 KB).
+- **Cuándo trabajó apt por última vez**: la hora de la última línea de `/var/log/dpkg.log` (leído con `O_NOFOLLOW` y
+  como mucho los últimos 64 KB). Solo vale si es de root y nadie más puede escribir en él.
 - **Cuándo arrancó el servidor** (`btime` de `/proc/stat`).
 
 Igual que la foto, las sesiones solo van en el lote si han cambiado. El analizador compara y saca
@@ -72,12 +74,12 @@ Además de lo que ya mira, sacado de la lista de persistencia en Linux de MITRE 
 | cron | `/etc/cron.hourly`, `.daily`, `.weekly`, `.monthly` | Huella de cada fichero, como `/etc/cron.d` |
 | El crontab de cada usuario | `/var/spool/cron/crontabs/<usuario>` | Ver abajo: sin abrirlo como root |
 | Trabajos de at | `/var/spool/cron/atjobs` | Solo el nombre, el dueño, el tamaño y la fecha (`fstatat`, sin abrir) |
-| Unidades de systemd del sistema | `/etc/systemd/system` (con sus carpetas `*.wants` y `*.d`) | Huella de cada fichero; los enlaces, con su destino (`readlinkat`, sin seguirlos) |
+| Unidades de systemd del sistema | `/etc/systemd/system`, `/usr/local/lib/systemd/system` y `/etc/systemd/user` (con sus carpetas `*.wants`, `*.requires`, `*.upholds` y `*.d`) | Huella de cada fichero; los enlaces, con su destino (`readlinkat`, sin seguirlos) |
 | Unidades que vienen con los paquetes | `/usr/lib/systemd/system` | Solo las que no son de ningún paquete, o las que no coinciden con lo que instaló apt |
 | Unidades de cada usuario | `~/.config/systemd/user` | Como las claves: leídas con los permisos de ese usuario |
 | Lo que se ejecuta al entrar | `/etc/profile`, `/etc/profile.d`, `/etc/bash.bashrc`, `/etc/environment`, `/etc/update-motd.d` | Huella de cada fichero |
 | Lo que se ejecuta al entrar, de cada usuario | `~/.bashrc`, `~/.profile`, `~/.bash_profile`, `~/.bash_login`, `~/.bash_logout` | Como las claves |
-| Puertas traseras del sistema | `/etc/pam.d`, `/etc/rc.local`, `/etc/udev/rules.d`, `/etc/modules-load.d`, `/etc/ld.so.conf.d` | Huella de cada fichero |
+| Puertas traseras del sistema | `/etc/pam.d`, `/etc/rc.local`, `/etc/udev/rules.d`, `/etc/modules-load.d`, `/etc/modprobe.d`, `/etc/ld.so.conf.d`, `/etc/apt/apt.conf.d`, `/etc/init.d`, los `system-generators` de `/etc/systemd` y `/usr/local/lib/systemd` | Huella de cada fichero |
 
 **El crontab de cada usuario sin abrirlo como root.** La carpeta es `1730 root:crontab`: el grupo `crontab` puede
 escribir en ella (el programa `crontab` tiene ese grupo). La regla del recolector dice que root nunca abre nada por su
@@ -89,6 +91,13 @@ el fichero no es de ese usuario, sale `inseguro`. Así se lee solo lo que el usu
 que vigila (`mira cron-usuarios`, `mira systemd`…). Si un sitio no estaba en la foto anterior, sus líneas son el punto
 de partida: no avisan, y el parte dice «Atalaya vigila desde hoy: …». Sin esto, la primera foto tras actualizar
 daría un aviso crítico por cada fichero de `pam.d` o de systemd.
+
+Lo mismo vale para una carpeta que se añade a un sitio que ya se miraba. La línea de cada carpeta va siempre en la
+foto, aunque no exista («ausente»), así que crearla no la convierte en punto de partida: eso sí avisa.
+
+**Lo que no se puede leer se dice.** El hijo que lee la carpeta de un usuario tiene su uid, y ese usuario lo puede
+parar. Si no contesta, o contesta algo raro, la foto lleva `~usuario/* error`: es un aviso y un paso, y sus ficheros no
+salen como desaparecidos. De las unidades de cada usuario se miran 200 como mucho; si hay más, se dice.
 
 **Ficheros de cada usuario.** Salen como `sistema.fichero` con la ruta `~usuario/.bashrc` (o
 `~usuario/.config/systemd/user/x.service`); el crontab, como `~usuario/crontab`.
@@ -104,7 +113,13 @@ actualización. Los enlaces, en cambio, van siempre en la foto aunque sean de un
 apuntan, y reapuntar un alias (por ejemplo `sshd.service`) a una unidad propia es una forma de quedarse. Y la marca
 solo vale para un fichero de root que nadie más puede escribir, sin setuid ni setgid: un `pam.d/sshd` con el contenido
 de Debian pero escribible por todos no es «lo de apt», y un cambio de dueño o de permisos nunca se disculpa por apt. MD5 está roto para buscar dos ficheros que choquen entre sí, pero no para crear uno con la huella de un
-fichero que ya existe (segunda preimagen): un atacante no puede hacer un fichero suyo con la huella del de Debian.
+fichero que ya existe (segunda preimagen). Lo que sí puede hacer un atacante que ya es root es cambiar la huella en el
+registro de dpkg. Por eso la marca sola no basta: apt tiene que haber trabajado en los 15 minutos anteriores, y lo más
+grave (`/etc/sudoers`, `/etc/sudoers.d`, `/etc/cron.d`, `/etc/crontab` y `/etc/ld.so.preload`) sigue siendo crítico
+aunque lleve la marca.
+
+**Sin el índice de dpkg**, `/usr/lib/systemd/system` no se mira en esa pasada (`sin-indice`): si no, sus cientos de
+unidades saldrían como nuevas. El problema sale en el parte.
 
 **La foto espera a dpkg.** Mientras dpkg instala, los ficheros están a medio cambiar y el índice aún no tiene sus
 huellas nuevas: cada uno daría un aviso falso. Si hay un proceso llamado `dpkg` (`/proc/<pid>/comm`) con el uid
@@ -116,8 +131,21 @@ más de 30 minutos trabajando».
 **El grupo `crontab`, solo para el crontab.** El hijo que lee los ficheros de un usuario hoy no lleva ningún grupo
 extra. Para su crontab lleva también `crontab`, y nada más.
 
-Los cambios en los sitios nuevos son **críticos**, como los de cron y sudoers, salvo los marcados `apt`, que solo van
-en el parte. Los avisos sueltos dicen además si apt estaba trabajando a esa hora.
+Los cambios en los sitios nuevos son **críticos**, como los de cron y sudoers. Con apt recién terminado:
+
+- lo que lleva la marca `apt` solo va en el parte (menos lo más grave, de arriba);
+- lo que un paquete cambia sin huella es **urgente**, no crítico: el enlace que activa una unidad de
+  `/usr/lib/systemd/system` y los `/etc/pam.d/common-*`, que escribe `pam-auth-update`;
+- los demás avisos sueltos dicen que apt estaba trabajando, pero solo si apt puede hacer algo así. En una clave, un
+  grupo con poder o la carpeta de un usuario, esa frase tranquilizaría sin motivo.
+
+**Lo que se crea en masa es un solo aviso.** Cualquiera con una cuenta puede crear miles de ficheros en
+`~/.config/systemd/user` o en la cola de at, y tapar con ellos los avisos de verdad. Con más de 5 cambios en una hora en
+una de esas carpetas sale un resumen crítico, como mucho uno cada hora. En la cadena y en el fantasma, cada carpeta de
+esas es un solo paso.
+
+**Un nombre raro no calla a los demás.** Si una regla falla con un evento, se le vuelven a dar de uno en uno y solo se
+pierde ese; el parte lo dice.
 
 ### 4. La regla `cadena`
 
@@ -126,7 +154,7 @@ Usa los eventos recientes. Un **paso para quedarse** es cualquiera de estos:
 - un usuario nuevo, o con otro uid o shell;
 - alguien que entra en un grupo con poder;
 - una clave de SSH nueva o cambiada;
-- un cambio en un fichero vigilado que no es de apt (no cuenta lo que desaparece: borrar no es quedarse; y un cambio
+- un cambio en un fichero vigilado (no cuenta lo que desaparece: borrar no es quedarse; y un cambio
   de contenido en `/etc/passwd`, `/etc/shadow`, `/etc/group` o `/etc/gshadow` no cuenta si en la misma foto hay un
   evento de usuario o de grupo que lo explica: crear una cuenta es un paso, no cinco. Sin ese evento, o con otros
   permisos, sí cuenta: la contraseña de root escrita a mano es un paso);
@@ -134,10 +162,16 @@ Usa los eventos recientes. Un **paso para quedarse** es cualquiera de estos:
 - una tabla de nftables cambiada o borrada;
 - fail2ban parado.
 
+**No es un paso lo que explica apt**, si ha trabajado en los 15 minutos anteriores: un usuario nuevo sin shell, un
+fichero con la marca `apt`, el enlace que activa una unidad de un paquete, `common-*` de pam, `/etc/group` y
+`/etc/gshadow`, un puerto que se abre o fail2ban que para. Así, un `apt install` hecho a mano no es una cadena. La hora
+sola no basta: apt no crea usuarios con shell, ni los mete en sudo, ni pone claves, ni toca la carpeta de nadie.
+Tampoco son pasos los `.bashrc` que `useradd` copia de `/etc/skel` en la misma foto que crea al usuario: van al parte.
+
 **Cadena tras entrar.** Una entrada por SSH (o una sesión que empieza) y, en los `minutos` siguientes (15 por
-defecto), `pasos` o más (2 por defecto). Cada paso se une a la entrada más reciente de los `minutos` anteriores; si hay
-dos entradas seguidas del mismo usuario, cuentan como una. Los pasos repetidos (el mismo fichero cambiado dos veces)
-cuentan una vez. Da un aviso **crítico**:
+defecto), `pasos` o más (2 por defecto). Cada paso es del usuario que entró el último en los `minutos` anteriores. Si
+ese usuario ha entrado varias veces, sus pasos cuentan juntos: abrir una conexión por paso no esquiva la cadena. Los
+pasos repetidos (el mismo fichero cambiado dos veces) cuentan una vez. Da un aviso **crítico**:
 
 ```text
 Posible ataque en marcha: entrada de deploy y 3 pasos para quedarse en 4 minutos
@@ -156,7 +190,7 @@ no en cada uno. Así un ataque que da cincuenta pasos manda cuatro avisos, no ci
 
 - no hay ninguna sesión abierta (ni en este lote ni en el anterior);
 - no ha habido ninguna entrada por SSH en los `minutos` anteriores;
-- apt no ha trabajado en los `minutos` anteriores;
+- no es algo que explique apt (lo de arriba);
 - el servidor no acaba de arrancar (los 10 primeros minutos no cuentan: cloud-init crea usuarios y claves sin nadie
   conectado).
 
@@ -171,7 +205,7 @@ probable es que alguien haya entrado por la web o por un servicio.
 | `pasos` | 2 | Cuántos pasos tras entrar hacen una cadena, de 2 a 10 |
 | `fantasma` | sí | «no» en servidores que se cambian sin sesión (Plesk, Puppet…) |
 | `fantasma_ignorar` | vacío | Rutas (con `*`) cuyos cambios sin sesión no avisan |
-| `usuarios_de_confianza` | vacío | Cuentas que hacen cadenas a propósito (Ansible); sus pasos siguen avisando sueltos |
+| `usuarios_de_confianza` | vacío | Cuentas que hacen cadenas a propósito (Ansible): sus pasos no son de nadie más y siguen avisando sueltos |
 
 Los avisos sueltos **siguen como hoy**. La cadena va además de ellos, no en su lugar: si esta regla fallara, o el
 atacante fuera lento, no se pierde nada.
@@ -226,7 +260,7 @@ Después se quitó todo lo de prueba (usuarios, paquete, ficheros, unidades y la
 - **`loginctl --json`.** No trae ni el servicio ni la hora de inicio, y no existe en las versiones de systemd de
   Debian 12 y Ubuntu 24.04.
 - **Fiarse de la hora de apt para todo.** Un atacante que actúe mientras corren las actualizaciones pasaría por apt.
-  La huella de dpkg no se puede imitar.
+  Por eso hacen falta las dos cosas: la hora y que el cambio sea de los que hace apt.
 
 ## Compromiso
 
@@ -244,4 +278,9 @@ Después se quitó todo lo de prueba (usuarios, paquete, ficheros, unidades y la
 - El estado crece hasta 1.000 eventos (unos 300 KB como mucho), dentro de su límite de 8 MB.
 - Mientras dpkg trabaja (como mucho 30 minutos) no hay foto: un cambio hecho en ese rato se ve al acabar.
 - La foto mira más ficheros: unos cientos más por minuto, todos pequeños.
+- Un atacante que ya es root puede cambiar el registro de dpkg y esperar a que apt trabaje: un cambio suyo en
+  `pam.d` iría entonces solo al parte. En sudoers y cron, no. Contra root no hay defensa completa dentro del servidor.
+- Un usuario sin shell o un puerto nuevos, justo después de apt, no suman a la cadena. Sus avisos sueltos salen igual.
+- Mientras una cuenta de confianza trabaja, los pasos de otro que entró antes no hacen cadena. Siguen los sueltos.
+- Los enlaces de `/etc/rc?.d` no se miran: apuntan a `/etc/init.d`, que sí.
 - Quien use Plesk, Puppet o Ansible sin sesión tendrá que apagar el fantasma o decirle qué ignorar.
