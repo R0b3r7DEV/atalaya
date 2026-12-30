@@ -137,5 +137,40 @@ class OrdenDespedir(ConCarpeta):
         self.assertIn("/etc/atalaya/credenciales/correo", texto)
 
 
+class OrdenLatir(ConCarpeta):
+    def ejecutar(self, direccion: "str | None", resultado=(True, "OK")):
+        import contextlib
+        import os
+        from unittest import mock
+
+        from atalaya.envio import latido
+
+        entorno = {}
+        if direccion is not None:
+            self.escribir("cred/latido", direccion, 0o400)
+            entorno["CREDENTIALS_DIRECTORY"] = os.path.join(self.carpeta, "cred")
+        salida = io.StringIO()
+        with mock.patch.dict(os.environ, entorno, clear=True), contextlib.redirect_stdout(salida), \
+                mock.patch.object(latido, "pasada", return_value=resultado) as falsa:
+            codigo = cli.main(["latir"])
+        return codigo, salida.getvalue(), falsa
+
+    def test_late(self):
+        codigo, texto, falsa = self.ejecutar("https://ejemplo.org/secreto\n")
+        self.assertEqual((codigo, falsa.call_args.args[2]), (0, "https://ejemplo.org/secreto"))
+        self.assertIn("Latido apuntado: OK", texto)
+        self.assertNotIn("secreto", texto)
+
+    def test_no_late(self):
+        codigo, texto, _ = self.ejecutar("https://ejemplo.org/secreto", (False, "systemd no contesta"))
+        self.assertEqual(codigo, 1)
+        self.assertIn("No se ha latido: systemd no contesta", texto)
+
+    def test_sin_direccion(self):
+        codigo, texto, falsa = self.ejecutar(None)
+        self.assertEqual((codigo, falsa.called), (2, False))
+        self.assertIn("/etc/atalaya/credenciales/latido", texto)
+
+
 if __name__ == "__main__":
     unittest.main()
