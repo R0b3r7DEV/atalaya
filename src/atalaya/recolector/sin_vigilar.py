@@ -12,7 +12,11 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
+
+from atalaya.nucleo.contratos import unidad_con_ip
+from atalaya.nucleo.texto import limpiar
 
 RAICES_WEB = ("var/www", "srv")
 MAXIMO_FICHERO = 64 * 1024
@@ -21,6 +25,15 @@ MAXIMO_CARPETAS = 20000
 PROFUNDIDAD = 4
 NO_BAJAR = frozenset({"node_modules", "vendor", ".git", "uploads"})
 MAXIMO_DETALLE = 200
+MAXIMO_COSAS = 100
+MAXIMO_SALIDA = 256 * 1024
+TIEMPO = 120
+ORDEN = [sys.executable, "-I", "-m", "atalaya.recolector.sin_vigilar"]
+QUE = frozenset({"programa", "pip", "npm", "wordpress", "composer", "npm_proyecto", "python", "docker"})
+RUTA = re.compile(r"/[^\x00-\x1f\x7f]{0,199}")
+CONTENEDOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+IMAGEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,180}")
+FALLO_HIJO = "software sin vigilar: la búsqueda como nobody no ha funcionado"
 
 VERSION_WP = re.compile(rb"\$wp_version\s*=\s*'([^'\n]{1,40})'")
 VERSION_CABECERA = re.compile(rb"^[ \t/*#@]*Version:[ \t]*(\S{1,40})", re.MULTILINE | re.IGNORECASE)
@@ -307,6 +320,108 @@ def buscar(raiz: str = "/") -> "tuple[list[dict], list[str]]":
     except Cortada:
         problemas.append(f"software sin vigilar: búsqueda cortada a las {MAXIMO_CARPETAS} carpetas")
     return sorted(busqueda.cosas, key=lambda c: (c["que"], c["ruta"])), problemas
+
+
+# --- Como root ----------------------------------------------------------------------------------------------
+
+
+def lanzar_hijo(orden: "list[str] | None" = None) -> "bytes | None":
+    """Lanza la búsqueda como nobody, sin entorno y desde /. Su salida, o None si falla, tarda o habla de más."""
+    from atalaya.recolector import actualizaciones
+
+    orden = orden or ORDEN
+    cambio = {}
+    if os.geteuid() == 0:
+        uid, gid = actualizaciones._nadie()
+        cambio = {"user": uid, "group": gid, "extra_groups": []}
+    try:
+        hecho = subprocess.run(  # noqa: S603 - orden fija, sin intérprete de órdenes
+            orden, stdin=subprocess.DEVNULL, capture_output=True, env=actualizaciones.ENTORNO, timeout=TIEMPO,
+            check=False, cwd="/", **cambio,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if hecho.returncode != 0 or len(hecho.stdout) > MAXIMO_SALIDA:
+        return None
+    return hecho.stdout
+
+
+def docker(raiz: str = "/") -> "list[dict]":
+    """Los contenedores de Docker. /var/lib/docker es de root y nadie más puede escribir en él."""
+    busqueda = _Busqueda(raiz)
+    fd = busqueda.raiz_fd("var/lib/docker/containers")
+    if fd is None:
+        return []
+    cosas = []
+    try:
+        for ident, es_carpeta in busqueda.entradas(fd):
+            if not es_carpeta:
+                continue
+            datos = _json(busqueda.leer(fd, (ident, "config.v2.json"), 1024 * 1024))
+            if not isinstance(datos, dict) or not isinstance(datos.get("Name"), str):
+                continue
+            nombre = datos["Name"].lstrip("/")
+            if not CONTENEDOR.fullmatch(nombre):
+                continue
+            imagen = (datos.get("Config") or {}).get("Image") if isinstance(datos.get("Config"), dict) else None
+            detalle = ""
+            if isinstance(imagen, str) and IMAGEN.fullmatch(imagen):
+                estado = datos.get("State")
+                parado = isinstance(estado, dict) and estado.get("Running") is False
+                detalle = f"imagen {imagen}" + (" (parado)" if parado else "")
+            cosas.append({"que": "docker", "ruta": nombre, "version": "", "detalle": detalle})
+    finally:
+        os.close(fd)
+    return sorted(cosas, key=lambda c: c["ruta"])
+
+
+def _texto(valor: object, maximo: int) -> bool:
+    return isinstance(valor, str) and len(valor) <= maximo and limpiar(valor, maximo) == valor
+
+
+def _forma(cosa: object) -> "dict | None":
+    """La cosa con su forma exacta, o None. R16: lo que lleve una IP se cambia."""
+    if not isinstance(cosa, dict) or set(cosa) != {"que", "ruta", "version", "detalle"} or cosa["que"] not in QUE:
+        return None
+    ruta, version, detalle = cosa["ruta"], cosa["version"], cosa["detalle"]
+    patron = CONTENEDOR if cosa["que"] == "docker" else RUTA
+    if not (isinstance(ruta, str) and patron.fullmatch(ruta) and _texto(ruta, 200)):
+        return None
+    if not _texto(version, 40) or not _texto(detalle, MAXIMO_DETALLE):
+        return None
+    return {
+        "que": cosa["que"],
+        "ruta": "(ruta con una IP)" if unidad_con_ip(ruta) else ruta,
+        "version": "(con forma de IP)" if unidad_con_ip(version) else version,
+        "detalle": "(con una IP)" if unidad_con_ip(detalle) else detalle,
+    }
+
+
+def validar(cosas: object) -> "tuple[list[dict], int]":
+    """Las cosas válidas (como mucho 100) y cuántas se han descartado por no tener la forma."""
+    if not isinstance(cosas, list):
+        return [], 1
+    validas = [f for f in (_forma(c) for c in cosas) if f is not None]
+    return validas[:MAXIMO_COSAS], len(cosas) - len(validas)
+
+
+def hacer(lanzar=lanzar_hijo, raiz: str = "/") -> "tuple[dict, list[str]]":
+    """Lo que va al lote: {«cosas»: como mucho 100, por (que, ruta); «cuantas»: todas}, y los problemas."""
+    problemas: list[str] = []
+    crudo = _json(lanzar())
+    if not isinstance(crudo, dict) or not isinstance(crudo.get("cosas"), list):
+        problemas.append(FALLO_HIJO)
+        crudo = {"cosas": [], "problemas": []}
+    if isinstance(crudo.get("problemas"), list):
+        problemas += [limpiar(p, 300) for p in crudo["problemas"] if isinstance(p, str)][:5]
+    todas = list(crudo["cosas"]) + docker(raiz)
+    validas = [f for f in (_forma(c) for c in todas) if f is not None]
+    descartadas = len(todas) - len(validas)
+    if descartadas:
+        problemas.append(f"software sin vigilar: {descartadas} cosa{'s' if descartadas > 1 else ''} "
+                         f"descartada{'s' if descartadas > 1 else ''} (forma no válida)")
+    validas.sort(key=lambda c: (c["que"], c["ruta"]))
+    return {"cosas": validas[:MAXIMO_COSAS], "cuantas": len(validas)}, problemas
 
 
 def salida(raiz: str = "/") -> str:

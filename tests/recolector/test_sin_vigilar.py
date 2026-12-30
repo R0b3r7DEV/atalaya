@@ -1,5 +1,7 @@
 import json
 import os
+import sys
+import unittest
 from unittest import mock
 
 from atalaya.recolector import sin_vigilar
@@ -125,6 +127,84 @@ class Buscar(ConCarpeta):
         self.assertEqual(json.loads(salida)["cosas"][0]["ruta"], "/opt/miapp")
 
 
+def cosa(**cambios):
+    base = {"que": "pip", "ruta": "/usr/local/lib/python3.13/dist-packages", "version": "", "detalle": "1 paquete: x 1"}
+    return {**base, **cambios}
+
+
+class Validar(unittest.TestCase):
+    def test_valida_la_forma(self):
+        buenas = [cosa(), cosa(que="docker", ruta="web", detalle="imagen nginx:1.25")]
+        malas = [
+            "no", cosa(que="raro"), {**cosa(), "x": 1}, {k: v for k, v in cosa().items() if k != "version"},
+            cosa(ruta="relativa"), cosa(ruta="/a\nb"), cosa(detalle="a\x1bb"), cosa(version="v" * 41),
+            cosa(detalle="d" * 201), cosa(ruta=7), cosa(que="docker", ruta="/web"),
+        ]
+        self.assertEqual(sin_vigilar.validar(buenas + malas), (buenas, len(malas)))
+        self.assertEqual(sin_vigilar.validar("no es una lista"), ([], 1))
+        validas, descartadas = sin_vigilar.validar([cosa(ruta=f"/opt/a{n}") for n in range(150)])
+        self.assertEqual((len(validas), descartadas), (100, 0))
+
+    def test_una_ruta_con_ip(self):
+        (limpia,), _ = sin_vigilar.validar([cosa(ruta="/var/www/10.0.0.1", detalle="en 192.0.2.7", version="1.2.3.4")])
+        self.assertEqual(limpia, {"que": "pip", "ruta": "(ruta con una IP)", "version": "(con forma de IP)",
+                                  "detalle": "(con una IP)"})
+
+
+class Docker(ConCarpeta):
+    def contenedor(self, ident: str, datos: dict) -> None:
+        self.escribir(f"var/lib/docker/containers/{ident}/config.v2.json", json.dumps(datos))
+
+    def test_docker(self):
+        self.contenedor("a1", {"Name": "/web", "Config": {"Image": "nginx:1.25"}, "State": {"Running": True}})
+        self.contenedor("b2", {"Name": "/viejo", "Config": {"Image": "redis:6"}, "State": {"Running": False}})
+        self.contenedor("c3", {"Name": "/raro", "Config": {"Image": "imagen con espacios"}})
+        self.escribir("var/lib/docker/containers/d4/config.v2.json", "no es json")
+        self.assertEqual(sin_vigilar.docker(self.carpeta), [
+            {"que": "docker", "ruta": "raro", "version": "", "detalle": ""},
+            {"que": "docker", "ruta": "viejo", "version": "", "detalle": "imagen redis:6 (parado)"},
+            {"que": "docker", "ruta": "web", "version": "", "detalle": "imagen nginx:1.25"},
+        ])
+
+    def test_sin_docker(self):
+        self.assertEqual(sin_vigilar.docker(self.carpeta), [])
+        self.assertEqual(sin_vigilar.hacer(lambda: b'{"cosas": [], "problemas": []}', self.carpeta),
+                         ({"cosas": [], "cuantas": 0}, []))
+
+    def test_el_hijo_falla_o_miente(self):
+        self.assertEqual(sin_vigilar.hacer(lambda: None, self.carpeta), (
+            {"cosas": [], "cuantas": 0}, ["software sin vigilar: la búsqueda como nobody no ha funcionado"]))
+        self.assertEqual(sin_vigilar.hacer(lambda: b"no es json", self.carpeta)[1],
+                         ["software sin vigilar: la búsqueda como nobody no ha funcionado"])
+        mil = json.dumps({"cosas": [cosa(ruta=f"/opt/a{n:04}") for n in range(1000)] + [cosa(que="x")],
+                          "problemas": ["uno", 7, "z" * 500]}).encode()
+        datos, problemas = sin_vigilar.hacer(lambda: mil, self.carpeta)
+        self.assertEqual((len(datos["cosas"]), datos["cuantas"]), (100, 1000))
+        self.assertEqual(problemas, [
+            "uno", "z" * 299 + "…", "software sin vigilar: 1 cosa descartada (forma no válida)"])
+
+    def test_hacer_junta_las_dos_partes(self):
+        self.escribir("var/lib/docker/containers/a1/config.v2.json",
+                      json.dumps({"Name": "/web", "Config": {"Image": "nginx:1.25"}, "State": {"Running": True}}))
+        datos, problemas = sin_vigilar.hacer(lambda: json.dumps({"cosas": [cosa()], "problemas": []}).encode(),
+                                             self.carpeta)
+        self.assertEqual(([c["que"] for c in datos["cosas"]], datos["cuantas"], problemas), (["docker", "pip"], 2, []))
+
+
+class Hijo(unittest.TestCase):
+    def test_baja_a_nobody(self):
+        salida = sin_vigilar.lanzar_hijo([sys.executable, "-I", "-c", "import os; print(os.getuid(), os.getgroups())"])
+        if os.geteuid() == 0:
+            import pwd
+            self.assertEqual(salida, f"{pwd.getpwnam('nobody').pw_uid} []\n".encode())
+        else:
+            self.assertEqual(salida, f"{os.getuid()} {os.getgroups()}\n".encode())
+
+    def test_falla_o_habla_de_mas(self):
+        self.assertIsNone(sin_vigilar.lanzar_hijo([sys.executable, "-I", "-c", "raise SystemExit(1)"]))
+        self.assertIsNone(sin_vigilar.lanzar_hijo([sys.executable, "-I", "-c", "print('x' * 300000)"]))
+        self.assertIsNone(sin_vigilar.lanzar_hijo(["/no/existe"]))
+
+
 if __name__ == "__main__":
-    import unittest
     unittest.main()
