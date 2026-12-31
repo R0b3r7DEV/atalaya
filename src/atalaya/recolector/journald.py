@@ -137,6 +137,8 @@ def _ejecutar(argumentos: list, maximo: int) -> "tuple[bytes, int, str | None]":
                 proceso.wait()
             proceso.stdout.close()
             proceso.stderr.close()
+    if codigo == 1 and not datos and not descartados and not errores:
+        return b"", 0, None  # systemd 252 (Debian 12): con --cursor-file y ninguna entrada sale con 1, sin decir nada
     if codigo != 0:
         texto = limpiar(errores.decode("utf-8", errors="replace"), 300)
         return b"", 0, f"journalctl terminó con el código {codigo}: {texto}"

@@ -101,6 +101,19 @@ class LeerNuevo(ConJournalctl):
         self.assertNotIn("\x1b", leido.error)
         self.assertEqual(leido.datos, b"")
 
+    def test_debian_12_sin_ninguna_entrada_no_es_un_error(self):
+        """systemd 252: con --cursor-file y nada que dar sale con 1, sin escribir nada (un servidor sin SSH)."""
+        open(os.path.join(self.bin, "systemd252"), "w").close()
+        for inicio in (None, 1798455000):
+            with self.subTest(inicio=inicio):
+                leido = self.leer(inicio=inicio)
+                self.assertEqual((leido.datos, leido.error), (b"", None))
+
+    def test_un_codigo_1_con_explicacion_si_es_un_error(self):
+        with open(os.path.join(self.bin, "codigo"), "w") as fichero:
+            fichero.write("1")
+        self.assertIn("código 1", self.leer().error)
+
     def test_si_tarda_demasiado_se_corta(self):
         open(os.path.join(self.bin, "lento"), "w").close()
         with mock.patch.object(journald, "TIEMPO_MAXIMO", 1):
@@ -148,6 +161,12 @@ class PasadaConJournald(ConJournalctl):
             with self.assertRaises(OSError):
                 self.pasar()
         self.assertIn(b"importante", self.contenido(self.pasar()))
+
+    def test_debian_12_lo_primero_que_llega_a_un_diario_vacio_no_se_pierde(self):
+        open(os.path.join(self.bin, "systemd252"), "w").close()
+        self.assertEqual(self.pasar().problemas, [])
+        self.registros(["Invalid user x from 198.51.100.9 port 4"])
+        self.assertIn(b"Invalid user x", self.contenido(self.pasar()))
 
     def test_un_error_de_journalctl_es_un_problema_en_el_lote(self):
         self.pasar()
