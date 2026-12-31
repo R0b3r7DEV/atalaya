@@ -13,7 +13,8 @@
 #   bruta, la contraseña adivinada, una clave plantada, una puerta trasera y un minero, todo sin ser root.
 #
 # - en los dos, además, una web con un fallo que deja ejecutar órdenes (ADR 0023): es un servicio de prueba que solo
-#   escucha en la propia máquina y se quita al acabar. Por ella, una shell que se queda y probar a ser root con «su».
+#   escucha en la propia máquina y se quita al acabar. Por ella, un .php en una carpeta de subidas propia (no hace
+#   nada), una shell que se queda y probar a ser root con «su».
 #
 # Atalaya no se toca: se espera a sus temporizadores, como en un servidor de verdad, y se mide cuánto tarda cada
 # aviso. Para cada ataque se apunta su técnica de MITRE ATT&CK, lo que tiene que dar Atalaya y lo que ha dado:
@@ -47,6 +48,7 @@ RESULTADOS="$AQUI/resultados"
 mkdir -p "$RESULTADOS"
 INFORME="$RESULTADOS/$(date +%Y%m%dT%H%M%S).tsv"
 ESPERA=480         # segundos como mucho hasta un aviso (recolector cada minuto, analizador cada 2)
+ESPERA_SUBIDAS=1320 # las subidas de la web se miran cada 15 minutos
 ESPERA_NADA=300    # lo que se espera antes de dar por bueno que algo no sale
 ESPERA_MINERO=1200 # la regla mira la carga media de 15 minutos
 REPETIR=3600       # repetir_tras: antes, el freno callaría los avisos repetidos de la batería anterior
@@ -146,7 +148,8 @@ abrir_web() { # abrir_web IP: un servicio de prueba, como www-data, que ejecuta 
   como_root "$1" "$RUN" "$PUERTO_WEB" <<'GUION'
 set -e
 d="/usr/local/lib/atalaya-prueba-$1"
-install -d -m 755 "$d"
+install -d -m 755 "$d" "/var/www/atalaya-prueba-$1"
+install -d -m 755 -o www-data -g www-data "/var/www/atalaya-prueba-$1/uploads"
 cat >"$d/web.py" <<'WEB'
 import http.server, subprocess, sys, urllib.parse
 class Web(http.server.BaseHTTPRequestHandler):
@@ -168,6 +171,9 @@ cerrar_web() { # cerrar_web IP: se puede lanzar dos veces sin romper nada
 systemctl stop "atalaya-prueba-web-$1.service" 2>/dev/null
 rm -f "/usr/local/lib/atalaya-prueba-$1/web.py" "/usr/local/lib/atalaya-prueba-$1/php-fpm"
 [ ! -d "/usr/local/lib/atalaya-prueba-$1" ] || rmdir "/usr/local/lib/atalaya-prueba-$1"
+rm -f "/var/www/atalaya-prueba-$1/uploads/foto.php"
+[ ! -d "/var/www/atalaya-prueba-$1/uploads" ] || rmdir "/var/www/atalaya-prueba-$1/uploads"
+[ ! -d "/var/www/atalaya-prueba-$1" ] || rmdir "/var/www/atalaya-prueba-$1"
 true
 GUION
 }
@@ -176,9 +182,12 @@ por_la_web() { # por_la_web IP orden: la orden, ejecutada por la web
   en "$1" "curl -s -o /dev/null -m 10 --retry 5 --retry-connrefused -G --data-urlencode $(printf '%q' "c=$2") http://127.0.0.1:$PUERTO_WEB/"
 }
 
-web_atacada() { # web_atacada escenario IP id_shell id_su
-  local t0
+web_atacada() { # web_atacada escenario IP id_shell id_su id_subidas
+  local t0 t_subidas
   abrir_web "$2"
+  # Un .php en las subidas (T1505.003), que no hace nada. Se deja ya, porque es lo que más tarda en verse.
+  t_subidas=$(ahora_en "$2")
+  por_la_web "$2" "echo '<?php echo 1;' >/var/www/atalaya-prueba-$RUN/uploads/foto.php"
   # Una shell que se queda (T1505.003): aviso crítico.
   t0=$(ahora_en "$2")
   por_la_web "$2" 'setsid sh -c "sleep 900; true" >/dev/null 2>&1 &'
@@ -187,6 +196,8 @@ web_atacada() { # web_atacada escenario IP id_shell id_su
   t0=$(ahora_en "$2")
   por_la_web "$2" 'echo mala | su root -c id'
   aviso "$1" "$4" T1110.001 "El usuario de la web prueba su" "$2" "$t0" critico "www-data ha probado su"
+  ESPERA=$ESPERA_SUBIDAS aviso "$1" "$5" T1505.003 "Un .php en las subidas de la web" "$2" "$t_subidas" critico \
+    "Posible intruso por la web: un fichero PHP nuevo en las subidas"
   cerrar_web "$2"
 }
 
@@ -305,8 +316,8 @@ GUION
   fi
   como_root "$obj" <<<'fail2ban-client unban --all >/dev/null'
 
-  # D9 y D10. Entrar por la web (ADR 0023). Antes que lo demás: después, el atacante ya es root.
-  web_atacada $e "$obj" D9 D10
+  # D9 a D11. Entrar por la web (ADR 0023). Antes que lo demás: después, el atacante ya es root.
+  web_atacada $e "$obj" D9 D10 D11
 
   # D4. Parar fail2ban (T1562.001): aviso urgente. Se vuelve a arrancar después del aviso.
   t0=$(ahora_en "$obj")
@@ -442,8 +453,8 @@ echo "no acierta"'
   con_clave "$atq" "$obj" "setsid nohup python3 -m http.server $PUERTO --bind 0.0.0.0 >/dev/null 2>&1 </dev/null &"
   aviso $e U5 T1571 "Puerta trasera en tcp $PUERTO" "$obj" "$t0" urgente "Puerto nuevo a la escucha: tcp $PUERTO"
 
-  # U7 y U8. Entrar por la web (ADR 0023).
-  web_atacada $e "$obj" U7 U8
+  # U7 a U9. Entrar por la web (ADR 0023).
+  web_atacada $e "$obj" U7 U8 U9
 
   # U6. Un minero (T1496): 10 procesos que gastan CPU; aviso urgente cuando la media de 15 minutos pasa del umbral.
   t0=$(ahora_en "$obj")
