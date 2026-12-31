@@ -7,7 +7,8 @@ llevar algo escrito por un atacante (el nombre de un fichero), así que solo va 
 import re
 from collections import Counter
 from dataclasses import dataclass
-from typing import Iterable, Mapping
+from datetime import datetime
+from typing import Iterable, Mapping, Sequence
 
 from atalaya.nucleo import paises
 from atalaya.nucleo.contratos import Gravedad
@@ -133,6 +134,23 @@ def redactar(mensajes: Mapping[str, Mensaje], descartados: int) -> "list[Envio]"
             envios.append(aparte(clase, n, m, descartados))
             descartados = 0
     return envios
+
+
+def despedida(motivo: str, temporizadores: Sequence[str], servidor: str, momento: datetime) -> Envio:
+    """El correo de la guardia (ADR 0022). Todo el texto es de aquí: los nombres de los temporizadores son fijos."""
+    cuando = momento.strftime("%d/%m/%Y %H:%M")
+    if motivo in ("reinicio", "apagado"):
+        que = "reiniciando" if motivo == "reinicio" else "apagando"
+        bloques = [f"El servidor {servidor} se está {que} ({cuando}). Mientras tanto, Atalaya no vigila.", "",
+                   "Si no lo has pedido tú ni es una actualización, entra en cuanto vuelva y mira quién ha entrado."]
+        return Envio(f"[Atalaya] {servidor} se está {que}", _cuerpo(bloques), ())
+    unidades = [f"atalaya-{t}.timer" for t in temporizadores] or ["atalaya-guardia.service"]
+    parando = unidades[0] if len(unidades) == 1 else ", ".join(unidades[:-1]) + " y " + unidades[-1]
+    bloques = [f"Alguien con permisos de root está parando {parando} en {servidor} ({cuando}).",
+               "Desde ahora, Atalaya no vigila del todo: puede que no llegue ningún aviso más.", "",
+               "Si no has sido tú, entra ya y mira quién está conectado. Para volver a arrancarla:",
+               "  sudo systemctl start " + " ".join(unidades)]
+    return Envio(f"[Atalaya] Están parando Atalaya en {servidor}", _cuerpo(bloques), ())
 
 
 def resumen(mensajes: Mapping[str, Mensaje], descartados: int = 0) -> Envio:

@@ -1,6 +1,8 @@
 [Unit]
 Description=Atalaya: foto del sistema y medidas, cada minuto
 Documentation=https://github.com/R0b3r7DEV/atalaya
+# La guardia avisa si paran este temporizador (ADR 0022).
+Wants=atalaya-guardia.service
 
 [Timer]
 OnBootSec=1min

@@ -104,5 +104,71 @@ class OrdenEnviar(ConCarpeta):
             shutil.rmtree(f"{self.carpeta}/cred", ignore_errors=True)
 
 
+class OrdenDespedir(ConCarpeta):
+    def ejecutar(self, clave: "str | None", **resultado):
+        import contextlib
+        import os
+        from unittest import mock
+
+        from atalaya.envio import guardia, pasada
+
+        carpeta = os.path.join(self.carpeta, "cred")
+        if clave is not None:
+            self.escribir("cred/correo", clave, 0o400)
+        salida = io.StringIO()
+        with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": carpeta}, clear=True), contextlib.redirect_stdout(salida), \
+                mock.patch.object(guardia, "despedir", return_value=pasada.Resumen(**resultado)) as falsa:
+            codigo = cli.main(["despedir"])
+        return codigo, salida.getvalue(), falsa
+
+    def test_con_clave(self):
+        codigo, texto, falsa = self.ejecutar("s3cr3t0\n", correos=1)
+        self.assertEqual((codigo, falsa.call_args.args), (0, ("/etc/atalaya", "/var/lib/atalaya", "s3cr3t0")))
+        self.assertNotIn("s3cr3t0", texto)
+
+    def test_con_problemas_y_sin_clave(self):
+        self.assertEqual(self.ejecutar("x", problemas=["no contesta"])[0], 1)
+        import shutil
+        shutil.rmtree(f"{self.carpeta}/cred")
+        codigo, texto, falsa = self.ejecutar(None)
+        self.assertEqual((codigo, falsa.called), (2, False))
+        self.assertIn("/etc/atalaya/credenciales/correo", texto)
+
+
+class OrdenLatir(ConCarpeta):
+    def ejecutar(self, direccion: "str | None", resultado=(True, "OK")):
+        import contextlib
+        import os
+        from unittest import mock
+
+        from atalaya.envio import latido
+
+        entorno = {}
+        if direccion is not None:
+            self.escribir("cred/latido", direccion, 0o400)
+            entorno["CREDENTIALS_DIRECTORY"] = os.path.join(self.carpeta, "cred")
+        salida = io.StringIO()
+        with mock.patch.dict(os.environ, entorno, clear=True), contextlib.redirect_stdout(salida), \
+                mock.patch.object(latido, "pasada", return_value=resultado) as falsa:
+            codigo = cli.main(["latir"])
+        return codigo, salida.getvalue(), falsa
+
+    def test_late(self):
+        codigo, texto, falsa = self.ejecutar("https://ejemplo.org/secreto\n")
+        self.assertEqual((codigo, falsa.call_args.args[2]), (0, "https://ejemplo.org/secreto"))
+        self.assertIn("Latido apuntado: OK", texto)
+        self.assertNotIn("secreto", texto)
+
+    def test_no_late(self):
+        codigo, texto, _ = self.ejecutar("https://ejemplo.org/secreto", (False, "systemd no contesta"))
+        self.assertEqual(codigo, 1)
+        self.assertIn("No se ha latido: systemd no contesta", texto)
+
+    def test_sin_direccion(self):
+        codigo, texto, falsa = self.ejecutar(None)
+        self.assertEqual((codigo, falsa.called), (2, False))
+        self.assertIn("/etc/atalaya/credenciales/latido", texto)
+
+
 if __name__ == "__main__":
     unittest.main()

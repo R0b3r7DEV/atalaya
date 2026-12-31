@@ -12,7 +12,7 @@ from typing import Iterable
 from atalaya.nucleo.mensajes import MAXIMO, Mensaje, MensajeInvalido, interpretar
 
 MAXIMO_POR_PASADA = 220  # los 200 que deja el analizador y sitio para las pruebas, que son las más nuevas
-_NOMBRE = re.compile(r"aviso-\d{8}T\d{6}-[0-9a-f]{16}\.json")
+NOMBRE = re.compile(r"aviso-\d{8}T\d{6}-[0-9a-f]{16}\.json")
 
 
 def _leer_uno(salida_fd: int, nombre: str, dueno: int) -> Mensaje:
@@ -39,7 +39,7 @@ def leer(salida_fd: int, dueno: int) -> "tuple[dict[str, Mensaje], list[str]]":
     malos: "list[str]" = []
     # Una carpeta con ese nombre ni se cuenta: no se puede quitar, y muchas taparían los avisos de verdad.
     with os.scandir(salida_fd) as entradas:
-        nombres = sorted(e.name for e in entradas if _NOMBRE.fullmatch(e.name) and not e.is_dir(follow_symlinks=False))
+        nombres = sorted(e.name for e in entradas if NOMBRE.fullmatch(e.name) and not e.is_dir(follow_symlinks=False))
     for nombre in nombres[:MAXIMO_POR_PASADA]:
         try:
             validos[nombre] = _leer_uno(salida_fd, nombre, dueno)

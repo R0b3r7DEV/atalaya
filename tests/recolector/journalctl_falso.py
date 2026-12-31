@@ -4,6 +4,7 @@ Sin --cursor-file (como en `atalaya simular`) da todo y no deja ningún cursor.
 
 Lee los registros de «registros.txt», al lado de este fichero, una por línea: «número<TAB>JSON». El cursor es el
 número del último registro dado. Si existe «codigo», sale con ese código; si existe «lento», tarda.
+Si existe «systemd252», imita a Debian 12: con --cursor-file y nada que dar, sale con 1 sin escribir nada.
 """
 
 import os
@@ -32,6 +33,8 @@ def main() -> int:
         salida = registros[-1:]
     else:  # --since: todo lo que hay (las pruebas no miran la hora)
         salida = registros
+    if not registros and ruta_cursor and os.path.exists(os.path.join(AQUI, "systemd252")):
+        return 1
     for _, texto in salida:
         sys.stdout.write(texto + "\n")
     if salida and ruta_cursor:

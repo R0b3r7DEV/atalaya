@@ -12,6 +12,7 @@ from atalaya import simulacion
 from atalaya.analizador import estado as estados
 from atalaya.envio import consulta
 from atalaya.envio import estado as estado_envio
+from atalaya.envio import latido as latido_envio
 from atalaya.nucleo import hijo
 from atalaya.recolector.ajustes import Entrada
 from tests.ayuda import ConCarpeta
@@ -202,6 +203,66 @@ class Correo(unittest.TestCase):
     def test_no_se_ha_podido_preguntar_o_configuracion_mala(self):
         self.assertEqual(niveles(c.correo(None, "", lambda _: None)), ["mal"])
         self.assertEqual(niveles(self.correo(errores=["x"], salida="")), ["mal"])
+
+
+class Latido(unittest.TestCase):
+    AHORA = 1_800_000_000
+
+    def latido(self, existe: bool = True, problema: str = "", **estado) -> list:
+        respuesta = consulta.Respuesta([], "", [], "web-1", dict(estado_envio.VACIO), {**latido_envio.VACIO, **estado})
+        return c.latido(respuesta, existe, problema, self.AHORA)
+
+    def test_sin_direccion(self):
+        (resultado,) = self.latido(existe=False, problema="Falta")
+        self.assertEqual(resultado.nivel, "aviso")
+        self.assertIn("Nadie de fuera se entera", resultado.texto)
+        self.assertIn("docs/latido.md", resultado.texto)
+
+    def test_direccion_que_leen_otros(self):
+        self.assertEqual(niveles(self.latido(problema="la pueden leer otros", ultimo=self.AHORA)), ["mal"])
+
+    def test_late(self):
+        self.assertEqual(niveles(self.latido(ultimo=self.AHORA - 299)), ["bien"])
+
+    def test_no_late(self):
+        (resultado,) = self.latido(ultimo=self.AHORA - 301, motivo="systemd no contesta")
+        self.assertEqual(resultado.nivel, "mal")
+        self.assertIn("systemd no contesta", resultado.texto)
+        (resultado,) = self.latido()
+        self.assertEqual(resultado.nivel, "mal")
+        self.assertIn("sudo atalaya probar-latido", resultado.texto)
+        self.assertEqual(niveles(self.latido(ultimo=self.AHORA + 9999)), ["mal"])  # el reloj ha ido hacia atrás
+
+    def test_no_se_ha_podido_preguntar(self):
+        self.assertEqual(c.latido(None, True, "", self.AHORA), [])  # ya lo dice lo del correo
+
+
+class Guardia(unittest.TestCase):
+    def guardia(self, estado: str = "active", clave_de: float = 100, **cambios) -> list:
+        datos = {"errores": [], "salida": "correo", "para": [], "servidor": "web-1", **cambios}
+        ejecutar = lambda _: (f"Id=atalaya-guardia.service\nActiveState={estado}\n"  # noqa: E731
+                              "ActiveEnterTimestampMonotonic=200000000\n").encode()
+        # Arrancó hace 300 s: a las 200 en la hora de la prueba.
+        return c.guardia(consulta.Respuesta(estado=dict(estado_envio.VACIO), **datos), clave_de, 500, 500_000_000, ejecutar)
+
+    def test_en_su_puesto(self):
+        self.assertEqual(niveles(self.guardia()), ["bien"])
+
+    def test_parada(self):
+        for estado in ("inactive", "failed", "activating"):
+            (resultado,) = self.guardia(estado)
+            self.assertEqual(resultado.nivel, "mal")
+            self.assertIn("sudo systemctl start atalaya-guardia", resultado.texto)
+
+    def test_con_la_clave_vieja(self):
+        (resultado,) = self.guardia(clave_de=250)
+        self.assertEqual(resultado.nivel, "aviso")
+        self.assertIn("sudo atalaya probar-correo", resultado.texto)
+
+    def test_sin_correo_no_hay_guardia(self):
+        self.assertEqual(self.guardia("inactive", salida=""), [])
+        self.assertEqual(self.guardia("inactive", clave_de=0), [])  # sin clave: ya lo dice lo del correo
+        self.assertEqual(c.guardia(None, 100, 500, 1, lambda _: None), [])
 
 
 class Lotes(ConCarpeta):

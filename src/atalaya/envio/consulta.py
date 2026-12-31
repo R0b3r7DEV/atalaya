@@ -2,7 +2,7 @@
 
 La configuración puede cargar una salida de un tercero, y el estado lo escribe quien habla con la red: root no abre
 ninguno de los dos. La respuesta se valida entera, y si algo no cuadra no se cree nada.
-Lo usan probar-correo, comprobar y simular.
+Lo usan probar-correo, probar-latido, comprobar y simular.
 """
 
 import json
@@ -10,21 +10,22 @@ import os
 import pwd
 import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from atalaya.nucleo import hijo, mensajes
 from atalaya.nucleo.config import ErrorConfiguracion
 from atalaya.nucleo.texto import limpiar
 
 from . import estado as estados
-from . import pasada
+from . import latido, pasada
 
 CLAVE = "/etc/atalaya/credenciales/correo"
+DIRECCION = "/etc/atalaya/credenciales/latido"
 ENVIO = "atalaya-envio"
 UNIDAD = "atalaya-envio.service"
 TIEMPO = 30
 MAXIMO = 512 * 1024
-_CAMPOS = {"errores", "salida", "para", "servidor", "estado"}
+_CAMPOS = {"errores", "salida", "para", "servidor", "estado", "latido"}
 _NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 _SERVIDOR = re.compile(r"[A-Za-z0-9.-]{1,64}")
 
@@ -36,11 +37,13 @@ class Respuesta:
     para: "list[str]"    # los destinatarios, si la salida los tiene
     servidor: str
     estado: dict
+    latido: dict = field(default_factory=lambda: dict(latido.VACIO))
 
 
 def como_envio(carpeta: str, datos: str, dueno: int = 0, hasta: str = "/") -> bytes:
     respuesta = {"errores": [], "salida": "", "para": [], "servidor": "servidor",
-                 "estado": estados.leer(os.path.join(datos, "envio"))}
+                 "estado": estados.leer(os.path.join(datos, "envio")),
+                 "latido": latido.leer(os.path.join(datos, "envio"))}
     try:
         respuesta["servidor"] = mensajes.nombre_servidor(pasada.leer_servidor(carpeta, dueno, hasta))
         activa = pasada.leer_config(carpeta, dueno, hasta)
@@ -67,7 +70,7 @@ def interpretar(datos: "bytes | None") -> "Respuesta | None":
                 for c in ("errores", "para"))
             and isinstance(crudo["salida"], str) and (crudo["salida"] == "" or _NOMBRE.fullmatch(crudo["salida"]))
             and isinstance(crudo["servidor"], str) and _SERVIDOR.fullmatch(crudo["servidor"])
-            and estados.vale(crudo["estado"])
+            and estados.vale(crudo["estado"]) and latido.vale(crudo["latido"])
         )
     except (ValueError, TypeError, RecursionError):
         return None
@@ -76,6 +79,8 @@ def interpretar(datos: "bytes | None") -> "Respuesta | None":
     crudo["errores"] = [limpiar(e, 300) for e in crudo["errores"]]
     crudo["para"] = [limpiar(p, 260) for p in crudo["para"]]
     crudo["estado"]["error"] = limpiar(crudo["estado"]["error"], estados.MAXIMO_ERROR)
+    crudo["latido"].update(motivo=limpiar(crudo["latido"]["motivo"], latido.MAXIMO_TEXTO),
+                           respuesta=limpiar(crudo["latido"]["respuesta"], 100))
     return Respuesta(**crudo)
 
 
@@ -89,12 +94,12 @@ def preguntar(carpeta: str, datos: str, grupos: "tuple[int, ...]") -> "Respuesta
                                  grupos))
 
 
-def problema_de_clave(ruta: str = CLAVE, dueno: int = 0) -> str:
-    """Qué le pasa al fichero de la clave, con la orden que lo arregla, o vacío si está bien. No lo abre."""
+def problema_de_clave(ruta: str = CLAVE, dueno: int = 0, que: str = "la clave del correo") -> str:
+    """Qué le pasa al fichero de un secreto, con la orden que lo arregla, o vacío si está bien. No lo abre."""
     try:
         info = os.lstat(ruta)
     except FileNotFoundError:
-        return f"Falta la clave del correo. Ponla con: sudo install -m 0400 /dev/null {ruta} && sudoedit {ruta}"
+        return f"Falta {que}. Ponla con: sudo install -m 0400 /dev/null {ruta} && sudoedit {ruta}"
     except OSError as error:
         return f"No se puede ver {ruta}: {limpiar(error.strerror or '', 100)}."
     if not stat.S_ISREG(info.st_mode):
@@ -103,7 +108,7 @@ def problema_de_clave(ruta: str = CLAVE, dueno: int = 0) -> str:
         return f"{ruta} tiene que ser de root: sudo chown root:root {ruta}"
     if info.st_mode & 0o077:
         return (f"{ruta} lo pueden leer o cambiar otros ({stat.S_IMODE(info.st_mode):04o}): sudo chmod 0400 {ruta}. "
-                "Cambia también la clave: puede haberla visto alguien.")
+                "Cámbiala también: puede haberla visto alguien.")
     if info.st_size == 0:
-        return f"La clave del correo está vacía. Escríbela, en una línea, con: sudoedit {ruta}"
+        return f"{que.capitalize()} está vacía. Escríbela, en una línea, con: sudoedit {ruta}"
     return ""

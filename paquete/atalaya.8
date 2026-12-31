@@ -1,10 +1,10 @@
 .\" Página de manual de atalaya (ADR 0014).
-.TH ATALAYA 8 "2026-12-30" "atalaya 0.0.1" "Administración del sistema"
+.TH ATALAYA 8 "2026-12-31" "atalaya 0.0.1" "Administración del sistema"
 .SH NOMBRE
 atalaya \- vigilante de ataques para servidores Debian y Ubuntu
 .SH SINOPSIS
 .B atalaya
-.RB { version | config | comprobar | simular | probar\-correo | recoger | analizar | enviar | paises }
+.RB { version | config | comprobar | simular | probar\-correo | probar\-latido | recoger | analizar | enviar | latir | despedir | paises }
 .RI [ opciones ]
 .SH DESCRIPCIÓN
 Atalaya lee los registros del servidor (SSH, fail2ban, nftables), hace una foto
@@ -21,6 +21,8 @@ conectado (los «fantasma»: alguien que entra por la web no deja sesión).
 Lo que instala apt no cuenta: la foto lo distingue con las huellas de dpkg.
 Avisa por correo de lo urgente, y manda un parte diario y un
 informe semanal. Ninguna IP sale del servidor.
+Avisa también si alguien la para o si se apaga el servidor, y puede latir: visitar
+cada minuto la dirección de un servicio de fuera, que avisa si deja de recibirla.
 .PP
 El trabajo lo hacen solos los temporizadores de systemd
 .RB ( atalaya\-recoger.timer ,
@@ -31,12 +33,17 @@ y
 .BR atalaya\-paises.timer ).
 El correo sale al acabar cada pasada del analizador
 .RB ( atalaya\-envio.service ).
+El latido lo lleva
+.B atalaya\-latido.timer
+y el correo de parada,
+.BR atalaya\-guardia.service .
 A mano solo hacen falta
 .BR config ,
 .BR comprobar ,
-.B simular
+.BR simular ,
+.B probar\-correo
 y
-.BR probar\-correo .
+.BR probar\-latido .
 .SH ÓRDENES
 .TP
 .B version
@@ -62,6 +69,11 @@ Como root. Manda un correo de prueba por el mismo camino que los avisos y dice s
 ha salido. Sale con 0 si ha salido, 1 si no (o no a todos) y 2 si falta la
 configuración o la clave.
 .TP
+.B probar\-latido
+Como root. Late una vez, dice qué contesta el servicio de fuera y, si ha ido bien,
+deja el latido en marcha. Sale con 0 si ha latido, 1 si no y 2 si falta el
+fichero de la dirección, está vacío o no tiene los permisos que tocan.
+.TP
 .B recoger \fR[\fB\-\-parte\fR registros|sistema|todo|procesos]
 Como root. Una pasada del recolector.
 .B procesos
@@ -75,6 +87,14 @@ Como el usuario atalaya. Una pasada del analizador.
 Como el usuario atalaya\-envio, dentro de su unidad, que es la que tiene la
 clave. Manda lo que espera. Si falla, reintenta a los 2, 4, 8... minutos.
 .TP
+.B latir
+Como el usuario atalaya\-envio, dentro de su unidad, que es la que tiene la
+dirección. Solo late si Atalaya vigila de verdad.
+.TP
+.B despedir
+Como el usuario atalaya\-envio. La lanza la guardia al pararse: manda el correo de
+parada, de reinicio o de apagado.
+.TP
 .B paises
 Como el usuario atalaya, con red. Descarga la base de países de DB-IP Lite.
 .SH FICHEROS
@@ -87,6 +107,9 @@ Los cambios propios; se leen después, por orden alfabético.
 .TP
 .I /etc/atalaya/credenciales/correo
 La clave del correo, en una línea. De root y con permisos 0400.
+.TP
+.I /etc/atalaya/credenciales/latido
+La dirección del latido, en una línea. Es un secreto: de root y con permisos 0400.
 .TP
 .I /var/lib/atalaya/
 Los lotes, el estado, los avisos que esperan y la base de países.

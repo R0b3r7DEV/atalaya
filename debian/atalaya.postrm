@@ -8,7 +8,7 @@ if [ "$1" = "purge" ]; then
 	rm -rf --one-file-system /var/lib/atalaya /etc/atalaya
 	rm -f /var/lib/systemd/timers/stamp-atalaya-recoger.timer /var/lib/systemd/timers/stamp-atalaya-sistema.timer \
 		/var/lib/systemd/timers/stamp-atalaya-procesos.timer /var/lib/systemd/timers/stamp-atalaya-analizar.timer \
-		/var/lib/systemd/timers/stamp-atalaya-paises.timer
+		/var/lib/systemd/timers/stamp-atalaya-paises.timer /var/lib/systemd/timers/stamp-atalaya-latido.timer
 	# Con algún proceso suyo todavía en marcha, userdel falla: el usuario se queda y se dice.
 	for usuario in atalaya atalaya-envio; do
 		if getent passwd "$usuario" >/dev/null; then

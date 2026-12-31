@@ -49,6 +49,7 @@ class Capas(ConCarpeta):
         final = self.cargar()
         self.assertEqual(final["atalaya"], {
             "servidor": "", "hora_parte": 8, "avisos_por_tipo": 10, "repetir_tras": 3600, "informe_semanal": True,
+            "avisar_reinicio": True,
         })
         self.assertEqual(final.secciones["atalaya"]["servidor"].origen, "por defecto")
 

@@ -54,6 +54,9 @@ sudo atalaya probar-correo
 Manda un correo por el mismo camino que los avisos de verdad y dice si ha salido. **Si no lo ves en la bandeja de
 entrada, busca en el correo no deseado** y márcalo como bueno. Mejor descubrirlo hoy que el día del ataque.
 
+Desde ese momento sale también un correo si alguien para Atalaya o se apaga el servidor. Para enterarte además de que se
+ha caído, pon [el latido](latido.md).
+
 No hay que reiniciar nada. El primer correo de verdad puede traer un resumen de lo que llevaba más de un día esperando.
 
 ## Qué llega

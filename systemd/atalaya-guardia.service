@@ -1,0 +1,63 @@
+# Atalaya: la guardia (ADR 0022). Manda un correo cuando paran Atalaya o se apaga el servidor.
+# Está atada a los temporizadores: al parar uno (PartOf=), systemd la para a ella antes (After=), y al pararse avisa.
+# La arrancan ellos (Wants=). No espera a que haya red: retrasaría el arranque de un servidor sin salida.
+[Unit]
+Description=Atalaya: avisar si la paran o se apaga el servidor
+Documentation=https://github.com/R0b3r7DEV/atalaya
+PartOf=atalaya-recoger.timer atalaya-sistema.timer atalaya-procesos.timer atalaya-analizar.timer
+After=atalaya-recoger.timer atalaya-sistema.timer atalaya-procesos.timer atalaya-analizar.timer
+# Al apagar, el orden es el contrario: se para cuando todavía hay red, DNS y systemd contesta. Hace falta network.target:
+# network-online.target solo ordena si alguna unidad lo ha pedido, y aquí no se pide.
+After=network.target network-online.target nss-lookup.target dbus.service
+ConditionPathExists=/etc/atalaya/credenciales/correo
+# Pase lo que pase, vuelve: sin esto, tras 5 arranques seguidos systemd la dejaría parada.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=atalaya-envio
+Group=atalaya-envio
+# No hace nada hasta que la paran (SIGTERM), y entonces manda el correo. No vale ExecStop=: con este aislamiento, systemd
+# ya no deja ver la clave a la orden de parada (comprobado en el laboratorio, ADR 0022).
+ExecStart=/bin/sh -c 'trap "exec /usr/bin/python3 -I -m atalaya despedir" TERM; sleep infinity & wait'
+KillMode=mixed
+Restart=always
+RestartSec=1
+LoadCredential=correo:/etc/atalaya/credenciales/correo
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+TemporaryFileSystem=/var:ro
+BindPaths=/var/lib/atalaya/salida /var/lib/atalaya/envio
+InaccessiblePaths=-/etc/atalaya/credenciales
+InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/ssh -/etc/ssl/private -/boot -/srv -/opt -/mnt -/media
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+MemoryMax=128M
+CPUQuota=50%
+TasksMax=8
+Nice=5
+# Para todo el correo de despedida: si no contesta, el servidor se apaga igual.
+TimeoutStopSec=20

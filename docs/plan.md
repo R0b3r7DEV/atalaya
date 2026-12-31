@@ -114,6 +114,8 @@ laboratorio de pruebas.
 - [ ] Fuentes web: nginx, Caddy y Apache (formatos de registro por defecto y JSON).
 - [x] Envío de correo por SMTP con TLS (cualquier proveedor), con la clave en un fichero 0400
   ([ADR 0021](adr/0021-correo.md)).
+- [x] Latido visto desde fuera, y correo cuando paran Atalaya o se apaga el servidor
+  ([ADR 0022](adr/0022-latido.md)).
 
 ### v0.1
 

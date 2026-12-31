@@ -1,7 +1,6 @@
-"""La orden «atalaya»: version, config, recoger, analizar, enviar, paises, comprobar y simular.
+"""La orden «atalaya»: version, config, recoger, analizar, enviar, despedir, latir, paises, comprobar y simular.
 
-Cada orden importa solo lo suyo: «recoger»
-corre como root y no puede tener cargado el cargador de módulos ni ningún módulo (R19).
+Cada orden importa solo lo suyo: «recoger» corre como root y no puede tener cargado el cargador de módulos ni ningún módulo (R19).
 """
 
 import argparse
@@ -13,6 +12,7 @@ from .nucleo.texto import limpiar
 
 CARPETA = "/etc/atalaya"
 CLAVE = "/etc/atalaya/credenciales/correo"
+DIRECCION = "/etc/atalaya/credenciales/latido"
 
 
 def _mostrar(valor: object) -> str:
@@ -110,12 +110,12 @@ def orden_analizar(carpeta: str, datos: str, salida=sys.stdout) -> int:
     return 1 if resumen.problemas else 0
 
 
-def _clave_de_systemd() -> "str | None":
-    """La clave que systemd deja solo a la unidad del envío (LoadCredential=, R14). None si no está o no vale."""
+def _clave_de_systemd(nombre: str = "correo") -> "str | None":
+    """El secreto que systemd deja solo a una unidad (LoadCredential=, R14). None si no está o no vale."""
     from .nucleo.ficheros import FicheroInseguro, leer_seguro
 
     try:
-        leido = leer_seguro(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], "correo"), 1024)
+        leido = leer_seguro(os.path.join(os.environ["CREDENTIALS_DIRECTORY"], nombre), 1024)
         clave = leido.datos.decode("ascii").rstrip("\r\n")
     except (KeyError, OSError, FicheroInseguro, UnicodeDecodeError):
         return None
@@ -126,16 +126,27 @@ def orden_enviar(carpeta: str, datos: str, salida=sys.stdout) -> int:
     """Una pasada del envío (como el usuario atalaya-envio, en su unidad). 0 bien, 1 con problemas y 2 si no pudo ni
     empezar (sin clave, configuración o carpetas inseguras)."""
     from .envio import pasada
+
+    return _enviar(pasada.pasada, carpeta, datos, _clave_de_systemd(), salida)
+
+
+def orden_despedir(carpeta: str, datos: str, salida=sys.stdout) -> int:
+    """El correo de la guardia, al parar Atalaya o apagarse el servidor (ADR 0022). Devuelve lo mismo que «enviar»."""
+    from .envio import guardia
+
+    return _enviar(guardia.despedir, carpeta, datos, _clave_de_systemd(), salida)
+
+
+def _enviar(hacer, carpeta: str, datos: str, clave: "str | None", salida) -> int:
     from .nucleo.config import ErrorConfiguracion
     from .nucleo.ficheros import FicheroInseguro
 
-    clave = _clave_de_systemd()
     if clave is None:
         print(f"No hay clave, o no vale (una línea, sin tildes): va en {CLAVE} y la da systemd. Para probar el correo: "
               "sudo atalaya probar-correo", file=salida)
         return 2
     try:
-        resumen = pasada.pasada(carpeta, datos, clave)
+        resumen = hacer(carpeta, datos, clave)
     except ErrorConfiguracion as error:
         print(f"La configuración de {carpeta} tiene {len(error.errores)} error(es):", file=salida)
         for linea in error.errores:
@@ -148,6 +159,19 @@ def orden_enviar(carpeta: str, datos: str, salida=sys.stdout) -> int:
     for problema in resumen.problemas:
         print("  - " + limpiar(problema, 400), file=salida)
     return 1 if resumen.problemas else 0
+
+
+def orden_latir(carpeta: str, datos: str, salida=sys.stdout) -> int:
+    """Una visita al servicio de fuera, si todo funciona (ADR 0022). 0 apuntada, 1 no y 2 si no hay dirección."""
+    from .envio import latido
+
+    direccion = _clave_de_systemd("latido")
+    if direccion is None:
+        print(f"No hay dirección del latido, o no vale (una línea): va en {DIRECCION} y la da systemd.", file=salida)
+        return 2
+    bien, texto = latido.pasada(carpeta, datos, direccion)
+    print(("Latido apuntado: " if bien else "No se ha latido: ") + limpiar(texto, 400), file=salida)
+    return 0 if bien else 1
 
 
 def orden_probar_correo(carpeta: str, datos: str, salida=sys.stdout) -> int:
@@ -166,6 +190,20 @@ def orden_probar_correo(carpeta: str, datos: str, salida=sys.stdout) -> int:
     for linea in lineas:
         sangria = len(linea) - len(linea.lstrip(" "))
         print(" " * sangria + limpiar(linea, 500), file=salida)
+    return codigo
+
+
+def orden_probar_latido(carpeta: str, datos: str, salida=sys.stdout) -> int:
+    """Late una vez por el camino de verdad. 0 ha latido, 1 no, 2 si falta la dirección."""
+    from .comprobacion import lectores
+    from .envio import consulta, prueba
+
+    if os.geteuid() != 0:
+        print("atalaya probar-latido lanza el latido de verdad: lánzalo como root (sudo).", file=salida)
+        return 2
+    lineas, codigo = prueba.probar_latido(preguntar=lambda: consulta.preguntar(carpeta, datos, lectores()))
+    for linea in lineas:
+        print(limpiar(linea, 500), file=salida)
     return codigo
 
 
@@ -252,7 +290,10 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden = ordenes.add_parser("enviar", help="una pasada del envío de avisos (en su unidad de systemd, con la clave)")
     orden.add_argument("--carpeta", default=CARPETA, help=f"carpeta de la configuración (por defecto, {CARPETA})")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
+    ordenes.add_parser("despedir", help="el correo de que paran Atalaya (lo lanza la guardia, en su unidad)")
+    ordenes.add_parser("latir", help="el latido: avisa a un servicio de fuera de que todo va bien (en su unidad)")
     ordenes.add_parser("probar-correo", help="manda un correo de prueba y dice si ha salido (como root)")
+    ordenes.add_parser("probar-latido", help="late una vez y dice si el servicio de fuera lo ha apuntado (como root)")
     orden = ordenes.add_parser("paises", help="descarga la base de países de DB-IP Lite (una vez al mes, con red)")
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     orden = ordenes.add_parser("comprobar", help="dice si está bien instalada y si vigila de verdad (como root)")
@@ -272,8 +313,14 @@ def main(argumentos: "list[str] | None" = None) -> int:
         return orden_analizar(args.carpeta, args.datos)
     if args.orden == "enviar":
         return orden_enviar(args.carpeta, args.datos, sys.stdout)
+    if args.orden == "despedir":
+        return orden_despedir(CARPETA, "/var/lib/atalaya", sys.stdout)
+    if args.orden == "latir":
+        return orden_latir(CARPETA, "/var/lib/atalaya", sys.stdout)
     if args.orden == "probar-correo":
         return orden_probar_correo(CARPETA, "/var/lib/atalaya")
+    if args.orden == "probar-latido":
+        return orden_probar_latido(CARPETA, "/var/lib/atalaya")
     if args.orden == "paises":
         return orden_paises(args.datos)
     if args.orden == "comprobar":

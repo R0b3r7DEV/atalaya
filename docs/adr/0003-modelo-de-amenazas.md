@@ -108,8 +108,9 @@ alcance**: ningún programa del propio servidor puede protegerse de root. Lo que
 
 - **Avisar al entrar:** el aviso de una entrada por SSH sale en el mismo ciclo en que se ve, antes de que el
   atacante tenga tiempo de tocar nada.
-- **R23. El silencio también avisa:** el parte diario funciona como latido. Si un día no llega, algo pasa. Más
-  adelante, un aviso externo cuando falta el latido (fuera del servidor, con su ADR).
+- **R23. El silencio también avisa:** el parte diario funciona como latido. Si un día no llega, algo pasa.
+  Además, sale un correo cuando paran Atalaya o se apaga el servidor, y un servicio de fuera avisa si deja de recibir
+  el latido de cada minuto ([ADR 0022](0022-latido.md)).
 
 ### Fuera del alcance
 

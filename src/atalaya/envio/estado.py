@@ -25,6 +25,7 @@ VACIO = {
     "pruebas": [],       # las últimas pruebas que salieron, para que probar-correo lo sepa
     "intentos": [],      # cuándo se intentaron las pruebas de la última hora, para su tope
     "descartados": 0,    # mensajes que no valían, para contarlos en el siguiente correo
+    "despedidas": [],    # cuándo salieron las de la última hora, para su tope (ADR 0022)
 }
 
 
@@ -36,10 +37,11 @@ def vale(valor: object) -> bool:
     numeros = [valor[c] for c in ("fallos", "proximo", "ultimo", "descartados")]
     return (
         len(valor["mandados"]) <= MAXIMO_LISTA and len(valor["correos"]) <= MAXIMO_LISTA
-        and len(valor["intentos"]) <= MAXIMO_LISTA
+        and len(valor["intentos"]) <= MAXIMO_LISTA and len(valor["despedidas"]) <= MAXIMO_LISTA
         and len(valor["pruebas"]) <= MAXIMO_LISTA
         and all(isinstance(n, str) and _NOMBRE.fullmatch(n) for n in (*valor["mandados"], *valor["pruebas"]))
-        and all(type(n) is int and 0 <= n < MAXIMO_NUMERO for n in (*numeros, *valor["correos"], *valor["intentos"]))
+        and all(type(n) is int and 0 <= n < MAXIMO_NUMERO for n in (*numeros, *valor["correos"], *valor["intentos"],
+                                                                         *valor["despedidas"]))
     )
 
 
@@ -51,6 +53,8 @@ def leer(carpeta: str) -> dict:
         return copy.deepcopy(VACIO)
     except (OSError, FicheroInseguro, ValueError, RecursionError):
         valor = None
+    if isinstance(valor, dict):  # lo que guardó una versión anterior no se pierde por no tener lo nuevo
+        valor = {**copy.deepcopy(VACIO), **valor}
     if not vale(valor):
         return {**copy.deepcopy(VACIO), "empezado": True}
     valor["error"] = limpiar(valor["error"], MAXIMO_ERROR)

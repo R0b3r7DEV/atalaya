@@ -74,6 +74,10 @@ FIN
   install -m 0400 /dev/null $conf/credenciales/correo
   no_puede atalaya cat $conf/credenciales/correo
   no_puede atalaya-envio cat $conf/credenciales/correo
+  install -m 0400 /dev/null $conf/credenciales/latido
+  no_puede atalaya cat $conf/credenciales/latido
+  no_puede atalaya-envio cat $conf/credenciales/latido
+  rm $conf/credenciales/latido
 }
 
 como() {
@@ -97,7 +101,7 @@ apt-get install -qq -y "$deb" >/dev/null
 # (seis avisos críticos y una cadena de ataque falsa al actualizar, visto en el laboratorio).
 [[ "$(getent passwd atalaya-envio)" == *:/nonexistent:/usr/sbin/nologin ]] || falla "el usuario atalaya-envio"
 permisos
-for parte in recoger sistema analizar paises; do
+for parte in recoger sistema procesos analizar paises latido; do
   [ "$(systemctl is-enabled "atalaya-$parte.timer")" = "enabled" ] || falla "atalaya-$parte.timer no está activado"
 done
 atalaya version
@@ -159,6 +163,43 @@ if grep -q "clave-de-prueba" /tmp/probar /tmp/comprobar; then
   falla "la clave sale por pantalla"
 fi
 rm /etc/atalaya/conf.d/correo.conf
+
+echo "== El latido y la guardia (ADR 0022)"
+# La guardia la arrancan los temporizadores (Wants=), no el arranque del sistema.
+[ "$(systemctl is-enabled atalaya-guardia.service)" = "static" ] || falla "atalaya-guardia.service no es «static»"
+# Al actualizar, el paquete no para la guardia: mandaría un correo de que están parando Atalaya.
+if grep -q "invoke stop.*guardia" /var/lib/dpkg/info/atalaya.preinst; then
+  falla "actualizar el paquete para la guardia"
+fi
+# Sin lo que les da systemd, dicen qué falta: ni un volcado de Python ni nada a medias.
+for orden in latir despedir; do
+  codigo=0
+  como atalaya-envio atalaya "$orden" >/tmp/orden 2>&1 || codigo=$?
+  if [ "$codigo" -ne 2 ] || grep -q Traceback /tmp/orden || ! grep -q "/etc/atalaya/credenciales/" /tmp/orden; then
+    cat /tmp/orden
+    falla "atalaya $orden sin credencial (código $codigo)"
+  fi
+done
+
+codigo=0
+atalaya probar-latido >/tmp/probar || codigo=$?
+if [ "$codigo" -ne 2 ] || ! grep -q "Falta la dirección del latido" /tmp/probar; then
+  cat /tmp/probar
+  falla "probar-latido sin dirección (código $codigo)"
+fi
+grep -q "Nadie de fuera se entera" /tmp/comprobar || falla "comprobar no dice que falta el latido"
+printf 'https://latidos.ejemplo.org/direccion-de-mentira\n' >/etc/atalaya/credenciales/latido
+chmod 0400 /etc/atalaya/credenciales/latido
+codigo=0
+atalaya probar-latido >/tmp/probar || codigo=$?
+atalaya comprobar >/tmp/comprobar || true
+if [ "$codigo" -ne 1 ] || ! grep -q "journalctl -u atalaya-latido" /tmp/probar; then
+  cat /tmp/probar
+  falla "probar-latido sin systemd (código $codigo)"
+fi
+if grep -q "direccion-de-mentira" /tmp/probar /tmp/comprobar; then
+  falla "la dirección del latido sale por pantalla"
+fi
 
 echo "== Reinstalar"
 apt-get install -qq -y --reinstall "$deb" >/dev/null
