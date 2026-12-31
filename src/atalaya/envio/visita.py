@@ -55,6 +55,8 @@ def visitar(direccion: str, contexto: "ssl.SSLContext | None" = None) -> str:
     pedido = partes.path + (f"?{partes.query}" if partes.query else "")
     conexion = None
     try:
+        # La regla es por los Python que no comprobaban el certificado (antes del 3.4.3): el contexto va siempre puesto.
+        # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
         conexion = http.client.HTTPSConnection(partes.hostname, partes.port or 443, timeout=TIEMPO,
                                                context=contexto or contexto_por_defecto())
         conexion.request("GET", pedido, headers={"User-Agent": "atalaya", "Connection": "close"})
