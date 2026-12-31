@@ -168,7 +168,7 @@ echo "== El latido y la guardia (ADR 0022)"
 # La guardia la arrancan los temporizadores (Wants=), no el arranque del sistema.
 [ "$(systemctl is-enabled atalaya-guardia.service)" = "static" ] || falla "atalaya-guardia.service no es «static»"
 # Al actualizar, el paquete no para la guardia: mandaría un correo de que están parando Atalaya.
-if grep -h "invoke stop" /var/lib/dpkg/info/atalaya.preinst | grep -q "guardia"; then
+if grep -q "invoke stop.*guardia" /var/lib/dpkg/info/atalaya.preinst; then
   falla "actualizar el paquete para la guardia"
 fi
 # Sin lo que les da systemd, dicen qué falta: ni un volcado de Python ni nada a medias.
