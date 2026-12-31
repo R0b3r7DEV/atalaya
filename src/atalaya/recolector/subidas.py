@@ -10,6 +10,7 @@ nombres, fechas y huellas; nunca el contenido.
 El atacante elige los nombres. Uno raro no se salta: se dice «(nombre raro, inodo N)», para poder encontrarlo.
 """
 
+import fnmatch
 import hashlib
 import heapq
 import json
@@ -153,8 +154,9 @@ def _decir(partes: "tuple[str, ...]", inodo: int) -> str:
 
 
 class _Busqueda:
-    def __init__(self, raiz: str, reloj: "Callable[[], float]") -> None:
+    def __init__(self, raiz: str, reloj: "Callable[[], float]", ignorar: "tuple[str, ...]" = ()) -> None:
         self.raiz = raiz
+        self.ignorar = ignorar
         self.reloj = reloj
         self.fin = reloj() + TIEMPO
         self.abiertas = 0
@@ -165,8 +167,6 @@ class _Busqueda:
         self.vistas: "set[tuple[int, int]]" = set()
 
     def no_se_ve(self, partes: "tuple[str, ...]", motivo: str, inodo: int = 0) -> None:
-        if motivo == "permiso":
-            self.parcial = True
         nota = {"ruta": _decir(partes, inodo), "motivo": motivo}
         if len(self.sin_ver) < MAXIMO_SIN_VER and nota not in self.sin_ver:
             self.sin_ver.append(nota)
@@ -298,6 +298,9 @@ class _Busqueda:
             return  # lo han borrado mientras tanto
         if not (stat.S_ISREG(datos.st_mode) or stat.S_ISLNK(datos.st_mode)):
             return
+        ruta = "/" + "/".join((*partes, entrada.name))
+        if any(fnmatch.fnmatchcase(ruta, patron) for patron in self.ignorar):
+            return  # antes de contar: si no, lo ignorado podría dejar fuera a lo demás
         cual = _cual(carpeta, entrada.name, datos)
         if cual is None:
             return
@@ -324,9 +327,10 @@ def _partes(ruta: str) -> "tuple[str, ...]":
     return tuple(p for p in ruta.split("/") if p)
 
 
-def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]" = time.monotonic) -> dict:
+def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]" = time.monotonic,
+           ignorar: "tuple[str, ...]" = ()) -> dict:
     """Los ficheros que cuentan en las carpetas de subidas, los más nuevos primero. Se lanza como nobody."""
-    busqueda = _Busqueda(raiz, reloj)
+    busqueda = _Busqueda(raiz, reloj, ignorar)
     carpetas: "list[tuple[tuple[str, ...], int]]" = [(_partes(ruta), 0) for ruta in extra]
     for base in map(_partes, RAICES):
         if os.path.isdir(os.path.join(raiz, *base)):
@@ -349,13 +353,14 @@ def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]
 # --- El lado de root -----------------------------------------------------------------------------------------
 
 
-def lanzar_hijo(extra: "tuple[str, ...]") -> "bytes | None":
-    return sin_vigilar.lanzar_hijo([*ORDEN, *extra], TIEMPO_HIJO, MAXIMO_SALIDA)
+def lanzar_hijo(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]") -> "bytes | None":
+    return sin_vigilar.lanzar_hijo([*ORDEN, *extra, "--ignorar", *ignorar], TIEMPO_HIJO, MAXIMO_SALIDA)
 
 
-def hacer(extra: "tuple[str, ...]", lanzar=lanzar_hijo) -> "tuple[dict | None, list[str]]":
+def hacer(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]" = (),
+          lanzar=lanzar_hijo) -> "tuple[dict | None, list[str]]":
     """Lo que va al lote, y los problemas. None si la búsqueda ha fallado o no tiene la forma: no se sabe qué hay."""
-    crudo = lanzar(extra)
+    crudo = lanzar(extra, ignorar)
     try:
         datos = json.loads(crudo) if crudo is not None else None
     except (ValueError, RecursionError):
@@ -364,4 +369,6 @@ def hacer(extra: "tuple[str, ...]", lanzar=lanzar_hijo) -> "tuple[dict | None, l
 
 
 if __name__ == "__main__":
-    sys.stdout.buffer.write(json.dumps(buscar("/", tuple(sys.argv[1:])), ensure_ascii=False).encode("utf-8"))
+    corte = sys.argv.index("--ignorar")
+    leido = buscar("/", tuple(sys.argv[1:corte]), ignorar=tuple(sys.argv[corte + 1:]))
+    sys.stdout.buffer.write(json.dumps(leido, ensure_ascii=False).encode("utf-8"))

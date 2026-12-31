@@ -340,14 +340,14 @@ def _subidas(hacer, ajustes_web, previo, momento, resumen) -> "tuple[dict | None
     if hacer is None or (buscado is not None and 0 <= ahora - buscado < ajustes_web.subidas_cada):
         return None, ultima, buscado
     try:
-        datos, problemas = hacer(ajustes_web.carpetas_subidas)
+        datos, problemas = hacer(ajustes_web.carpetas_subidas, ajustes_web.subidas_ignorar)
     except (OSError, ValueError) as error:
         datos, problemas = None, [f"subidas de la web: {error}"]
     resumen.problemas.extend(limpiar(problema, 300) for problema in problemas)
     if datos is None:
         return None, ultima, ahora
-    # Con otras carpetas en la configuración, lo que aparezca en ellas no es nuevo: el analizador tiene que saberlo.
-    carpetas = json.dumps(sorted(ajustes_web.carpetas_subidas)).encode("utf-8")
+    # Si cambia qué se mira, lo que aparezca por eso no es nuevo: el analizador tiene que saberlo.
+    carpetas = json.dumps([sorted(ajustes_web.carpetas_subidas), sorted(ajustes_web.subidas_ignorar)]).encode("utf-8")
     datos = {**datos, "ajustes": hashlib.sha256(carpetas).hexdigest()[:16]}
     huella = hashlib.sha256(json.dumps(datos, sort_keys=True).encode("utf-8")).hexdigest()
     if ultima and ultima["huella"] == huella and 0 <= ahora - ultima["momento"] < CADA_WEB:

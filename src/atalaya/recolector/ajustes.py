@@ -37,6 +37,7 @@ class Web:
     subidas: bool = True
     subidas_cada: int = 900
     carpetas_subidas: "tuple[str, ...]" = ()
+    subidas_ignorar: "tuple[str, ...]" = ()
 
 
 @dataclass(frozen=True)
@@ -86,5 +87,6 @@ def leer_todo(
         Medidas(medidas["activa"], medidas["cada"], medidas["actualizaciones"], medidas["actualizaciones_cada"],
                 medidas["sin_vigilar"], medidas["sin_vigilar_cada"]),
         Web(web["activa"], tuple(web["servicios"]), frozenset(web["puertos_normales"]),
-            web["activa"] and web["subidas"], web["subidas_cada"], tuple(web["carpetas_subidas"])),
+            web["activa"] and web["subidas"], web["subidas_cada"], tuple(web["carpetas_subidas"]),
+            tuple(web["subidas_ignorar"])),
     )

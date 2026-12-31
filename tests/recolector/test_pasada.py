@@ -370,8 +370,8 @@ class LasSubidas(Pasada):
         self.vistas = []
 
     def mirar(self, minutos, subidas=(SUBIDAS, []), parte="sistema", sin_vigilar=None):
-        def hacer(extra):
-            self.vistas.append((minutos, extra))
+        def hacer(extra, ignorar):
+            self.vistas.append((minutos, extra, ignorar) if ignorar else (minutos, extra))
             if isinstance(subidas, Exception):
                 raise subidas
             return subidas
@@ -388,7 +388,7 @@ class LasSubidas(Pasada):
             return resumen, json.load(fichero)
 
     def cuando(self):
-        return [minutos for minutos, _ in self.vistas]
+        return [vista[0] for vista in self.vistas]
 
     def test_cada_quince_minutos_y_solo_si_cambia(self):
         resumen, manifiesto = self.mirar(0)
@@ -440,6 +440,9 @@ class LasSubidas(Pasada):
         self.assertEqual(self.vistas, [(0, ("/srv/b/c",))])
         self.configurar("")
         self.assertNotEqual(self.mirar(60)[1]["subidas"]["ajustes"], otra)  # aunque lo que hay sea lo mismo
+        self.configurar("[web]\nsubidas_ignorar = /srv/x/*\n")
+        self.assertIn("subidas", self.mirar(120)[1])  # quitar o poner una ruta también cambia los ajustes
+        self.assertEqual(self.vistas.pop(), (120, (), ("/srv/x/*",)))
         for texto in ("[web]\nsubidas = no\n", "[web]\nactiva = no\n"):
             self.configurar(texto)
             self.mirar(600)

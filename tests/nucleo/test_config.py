@@ -127,7 +127,7 @@ class Capas(ConCarpeta):
                 self.cargar()
 
     def test_web(self):
-        subidas = {"subidas": True, "subidas_cada": 900, "carpetas_subidas": ()}
+        subidas = {"subidas": True, "subidas_cada": 900, "carpetas_subidas": (), "subidas_ignorar": ()}
         self.assertEqual(self.cargar()["web"],
                          {"activa": True, "servicios": (), "puertos_normales": PUERTOS, **subidas})
         self.escribir("atalaya.conf", "[web]\nservicios = app.service, node@1.service\npuertos_normales = 443, 8443\n")
@@ -140,6 +140,7 @@ class Capas(ConCarpeta):
         for raro in ("servicios = ../x", "servicios = app", "servicios = a/b.service", "puertos_normales = 0",
                      "puertos_normales = 65536", "puertos_normales = abc", "activa = quizá", "ignorar = a:b",
                      "subidas = quizá", "subidas_cada = 1m", "subidas_cada = 2d", "carpetas_subidas = /srv/a, /etc",
+                     "subidas_ignorar = cache/*", "subidas_ignorar = *", "subidas_ignorar = /*", "subidas_ignorar = /srv/*",
                      "carpetas_subidas = " + ", ".join(f"/srv/a{n}" for n in range(21)),
                      "servicios = " + ", ".join(f"a{n}.service" for n in range(21)),
                      "puertos_normales = " + ", ".join(str(n) for n in range(1, 102))):

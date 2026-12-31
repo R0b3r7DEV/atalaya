@@ -77,6 +77,10 @@ WEB: Mapping[str, Opcion] = {
         Lista(CarpetaWeb(), 20), "",
         "Más carpetas de subidas. Las que se llaman uploads, upload, files o media en /var/www y /srv se miran solas.",
     ),
+    "subidas_ignorar": Opcion(
+        Lista(Texto(200, r"/[^/*]+/[^/*]+/.+", "/var/www/web/sites/default/files/php/twig/*"), 20), "",
+        "Rutas (con *) de las carpetas de subidas donde es normal que haya PHP, como la caché de Drupal.",
+    ),
 }
 COMUN: Mapping[str, Opcion] = {
     "tipo": Opcion(Elegir(("fichero", "journald")), OBLIGATORIA, "De dónde se leen las líneas."),

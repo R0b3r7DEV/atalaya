@@ -191,6 +191,16 @@ class NombresRaros(Base):
 
 
 class Topes(Base):
+    def test_ignorar(self):
+        """Lo ignorado no gasta sitio: mil ficheros de una caché no tapan otro."""
+        for n in range(5):
+            self.crear(f"{SUBIDAS}/cache/a/{n}.php")
+        self.crear(f"{SUBIDAS}/x.php")
+        with mock.patch.object(subidas, "MAXIMO_FICHEROS", 2):
+            leido = self.buscar(ignorar=(f"/{SUBIDAS}/cache/*", "/srv/otra/*"))
+        self.assertEqual(([f["ruta"] for f in leido["ficheros"]], leido["cuantos"], leido["parcial"]),
+                         ([f"/{SUBIDAS}/x.php"], 1, False))
+
     def test_muchos_ficheros_y_el_nuevo_sale(self):
         for n in range(60):
             self.crear(f"{SUBIDAS}/{n}.php", "")
@@ -255,7 +265,7 @@ class Topes(Base):
         os.close(escribe)
         self.assertEqual(sorted(f["ruta"] for f in leido["ficheros"]), [f"/{SUBIDAS}/.htaccess", f"/{SUBIDAS}/a.php"])
         self.assertEqual(leido["sin_ver"], [{"ruta": f"/{SUBIDAS}/privada", "motivo": "permiso"}])
-        self.assertTrue(leido["parcial"])
+        self.assertFalse(leido["parcial"])
 
 
 BIEN = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "parcial": False, "sin_ver": [],
@@ -264,15 +274,15 @@ BIEN = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "pa
 
 class Hacer(unittest.TestCase):
     def hacer(self, crudo):
-        return subidas.hacer((), lambda extra: crudo if crudo is None else json.dumps(crudo).encode())
+        return subidas.hacer((), (), lambda *_: crudo if crudo is None else json.dumps(crudo).encode())
 
     def test_bien(self):
         self.assertEqual(self.hacer(BIEN), (BIEN, []))
 
     def test_le_llegan_las_carpetas(self):
         vistas = []
-        subidas.hacer(("/srv/a b",), lambda extra: vistas.append(extra))
-        self.assertEqual(vistas, [("/srv/a b",)])
+        subidas.hacer(("/srv/a b",), ("/srv/c/*",), lambda *argumentos: vistas.append(argumentos))
+        self.assertEqual(vistas, [(("/srv/a b",), ("/srv/c/*",))])
 
     def test_lo_que_no_vale_no_pasa(self):
         fichero = BIEN["ficheros"][0]
@@ -291,9 +301,10 @@ class Hacer(unittest.TestCase):
 
     def test_el_proceso_de_verdad(self):
         with mock.patch.object(subidas, "ORDEN", [sys.executable, "-c", "import sys; print(sys.argv[1:])"]):
-            self.assertEqual(subidas.lanzar_hijo(("/srv/a b", "/srv/c")), b"['/srv/a b', '/srv/c']\n")
+            self.assertEqual(subidas.lanzar_hijo(("/srv/a b", "/srv/c"), ("/srv/d/*",)),
+                             b"['/srv/a b', '/srv/c', '--ignorar', '/srv/d/*']\n")
         with mock.patch.object(subidas, "ORDEN", [sys.executable, "-c", "print('a' * 2000000)"]):
-            self.assertIsNone(subidas.lanzar_hijo(()))
+            self.assertIsNone(subidas.lanzar_hijo((), ()))
         with mock.patch.object(subidas, "ORDEN", [sys.executable, "-c", "import time; time.sleep(9)"]), \
                 mock.patch.object(subidas, "TIEMPO_HIJO", 0.2):
-            self.assertIsNone(subidas.lanzar_hijo(()))
+            self.assertIsNone(subidas.lanzar_hijo((), ()))

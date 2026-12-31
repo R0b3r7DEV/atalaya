@@ -27,6 +27,10 @@ class Web(ConCarpeta):
                          (False, 3600, ("/home/ana/web/fotos", "/srv/a b")))
         self.assertEqual((self.leer().subidas, self.leer().subidas_cada, self.leer().carpetas_subidas), (True, 900, ()))
 
+    def test_subidas_ignorar(self):
+        self.assertEqual(self.leer("[web]\nsubidas_ignorar = /srv/d/files/php/twig/*, /srv/a b/x.php\n").subidas_ignorar,
+                         ("/srv/d/files/php/twig/*", "/srv/a b/x.php"))
+
     def test_sin_mirar_la_web_tampoco_las_subidas(self):
         self.assertFalse(self.leer("[web]\nactiva = no\n").subidas)
 
