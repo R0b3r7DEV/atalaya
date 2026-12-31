@@ -80,9 +80,10 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         "web.proceso": frozenset({"servicio", "usuario", "programa", "pid", "senal"}),
         # Una conexión del usuario de la web a un puerto raro de internet. Nunca a qué dirección.
         "web.conexion": frozenset({"usuario", "puerto"}),
-        # Un programa en una carpeta de subidas de la web (ADR 0023). que: php, htaccess, ini o carpeta; cambio: nuevo,
-        # cambiado o sin-permiso (una carpeta que ya no se puede mirar); cuando: AAAA-MM-DDTHH:MM:SS, según el núcleo;
-        # cuantos: todos los de esa búsqueda, aunque solo lleguen los primeros.
+        # Un programa en una carpeta de subidas de la web (ADR 0023). que: php, htaccess, ini,
+        # enlace (lleva a otro sitio) o carpeta; cambio: nuevo o cambiado; de una carpeta, por qué ya no se puede mirar
+        # (sin-permiso, enlace, demasiadas o codigo); cuando: AAAA-MM-DDTHH:MM:SS, según el núcleo;
+        # cuantos: todos los de esa búsqueda (ficheros, o lo demás), aunque solo lleguen los primeros.
         "web.fichero": frozenset({"ruta", "que", "cambio", "cuando", "cuantos"}),
     }
 )

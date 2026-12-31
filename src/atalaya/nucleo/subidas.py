@@ -9,11 +9,14 @@ import re
 from .contratos import unidad_con_ip
 from .texto import limpiar
 
-QUE = frozenset({"php", "htaccess", "ini"})
-MOTIVOS = frozenset({"permiso", "enlace", "no-existe"})
+QUE = frozenset({"php", "htaccess", "ini", "enlace"})  # enlace: uno que no lleva a un fichero normal
+# Por qué no se ha podido mirar un sitio. tope: era demasiado; codigo: es de una aplicación conocida, no de subidas.
+MOTIVOS = frozenset({"permiso", "enlace", "no-existe", "tope", "codigo"})
 MAXIMO_FICHEROS = 1000
-MAXIMO_NOMBRADAS = 50
-MAXIMO_SIN_VER = 10
+MAXIMO_ENLACES = 200
+MAXIMO_NOMBRADAS = 500
+MAXIMO_POR_MOTIVO = 20
+MAXIMO_SIN_VER = MAXIMO_POR_MOTIVO * len(MOTIVOS) * 2  # dentro y fuera de las subidas
 MAXIMO_RUTA = 200
 HUELLA = re.compile(r"(?:[0-9a-f]{16})?")
 RUTA = re.compile(r"/[^\x00-\x1f\x7f]*|\(ruta rara, inodo [0-9]{1,20}\)")
@@ -29,6 +32,10 @@ def ruta_valida(ruta: object) -> bool:
 
 def _entero(valor: object, minimo: int, maximo: int) -> bool:
     return type(valor) is int and minimo <= valor <= maximo
+
+
+def _numero(valor: object) -> int:
+    return valor if type(valor) is int else -1
 
 
 def _fichero_valido(fichero: object) -> bool:
@@ -53,8 +60,10 @@ def valido(crudo: object) -> bool:
         and all(isinstance(crudo[c], list) for c in ("carpetas", "ficheros", "sin_ver"))
         and len(crudo["carpetas"]) <= MAXIMO_NOMBRADAS and all(map(ruta_valida, crudo["carpetas"]))
         and _entero(crudo["cuantas_carpetas"], len(crudo["carpetas"]), 1_000_000)
-        and len(crudo["ficheros"]) <= MAXIMO_FICHEROS and all(map(_fichero_valido, crudo["ficheros"]))
-        and _entero(crudo["cuantos"], len(crudo["ficheros"]), 1_000_000_000)
+        and all(map(_fichero_valido, crudo["ficheros"]))
+        and sum(f["que"] == "enlace" for f in crudo["ficheros"]) <= MAXIMO_ENLACES
+        and sum(f["que"] != "enlace" for f in crudo["ficheros"]) <= min(MAXIMO_FICHEROS, _numero(crudo["cuantos"]))
+        and _entero(crudo["cuantos"], 0, 1_000_000_000)
         and type(crudo["parcial"]) is bool
         and len(crudo["sin_ver"]) <= MAXIMO_SIN_VER and all(map(_sin_ver_valido, crudo["sin_ver"]))
     )

@@ -72,21 +72,30 @@ son un enlace) y los ficheros que cambian qué se ejecuta, nuevos o cambiados: `
   nada en una carpeta donde escribe la web.
 - La primera vez es el punto de partida: lo que ya hubiera va al parte, no como aviso.
 - Los `index.php` que no hacen nada, que ponen muchos plugins para que no se liste la carpeta, no cuentan: vacíos, con
-  solo comentarios, o que solo dicen «no existe» (404) o acaban. Son formas exactas; para saberlo se lee, como mucho,
-  1 KB.
-- **`files` y `media` no cuentan dentro del código** (`plugins`, `themes`, `wp-includes`, `wp-admin`, `core`, `apps`,
-  `modules`, `src`, `tests`): Nextcloud, Drupal y Elementor tienen programas en carpetas con esos nombres, y cada
-  actualización daría un aviso falso. `uploads` y `upload` cuentan siempre: muchos fallos de plugins suben ahí.
+  solo comentarios, o que solo dicen «no existe» (404), vuelven a la carpeta de arriba o acaban. Son formas exactas;
+  para saberlo se leen, como mucho, 4 KB. Si llevan un byte de control o un segundo `<?`, cuentan.
+- **`files`, `media` y `upload` no cuentan dentro del código** (`core`, `src`, `lib`, `includes`…; las dos primeras,
+  tampoco en `plugins`, `themes` o `apps`). Nextcloud, Drupal, MediaWiki y Elementor tienen programas en carpetas con
+  esos nombres, y cada actualización daría un aviso falso. Moodle y phpBB los tienen en su raíz: se reconocen por sus
+  ficheros. `uploads` cuenta siempre. Está comprobado con los ficheros de 17 aplicaciones.
 - **Un `.htaccess` que solo protege no cuenta.** Drupal y varios plugins los crean solos. Hay una lista cerrada de
   líneas inofensivas; con cualquier otra, o si no se puede leer entero, cuenta.
 - **Un nombre raro no se salta.** Si lleva una IP, no es texto o es demasiado largo, sale como «(nombre raro, inodo N)»,
   y el aviso da la orden para encontrarlo.
-- Tiene topes: 20.000 carpetas, un minuto y los 1.000 ficheros más recientes. Se miran por turnos, para que una carpeta
-  enorme no tape a las demás. Si no llega a todo, o `nobody` no puede entrar, el parte y `comprobar` lo dicen.
-- **Si una búsqueda no lo vio todo, lo viejo no parece nuevo en la siguiente:** se mira también cuándo cambió el
-  fichero, según el núcleo (`ctime`). Quien controla la web no puede falsear esa fecha.
-- **Una carpeta de las subidas que deja de poder mirarse avisa una vez**, como urgente, si antes se podía entrar en
-  todas. Con `mkdir` y permisos 0700 bastaría para esconder el programa.
+- Tiene topes: 150.000 carpetas, un minuto y los 1.000 ficheros más recientes. Se miran por turnos, para que una web
+  enorme no tape a las demás. El proceso tiene además su propio límite de memoria (180 MB): si lo pasa falla él, y no la
+  unidad entera con la foto del sistema.
+- **Un sitio que deja de poder mirarse avisa**, como urgente, porque ahí se puede esconder el programa:
+  - una carpeta sin permiso para `nobody` (con `mkdir` y 0700 basta). Si en esas subidas ya las había, no: hay webs que
+    las crean siempre así;
+  - una carpeta vigilada que pasa a ser un enlace, o que ahora parece el código de una aplicación;
+  - un enlace nuevo dentro de las subidas que no lleva a un fichero normal: por él, la web llega a programas de otro
+    sitio. No se sigue; se dice;
+  - una carpeta con tantas dentro que no se mira entera. Una vez a la semana, como mucho.
+- **Lo viejo no parece nuevo cuando se llega a un sitio que antes no se veía:** porque la búsqueda se cortó ahí (se mira
+  entonces cuándo cambió el fichero, el `ctime` del núcleo), no había permiso o se acaba de añadir a la configuración.
+  En una carpeta que se veía entera, lo que no estaba es nuevo aunque su fecha sea vieja: mover una carpeta ya preparada
+  no cambia la fecha de lo que lleva dentro.
 
 ### Quién lo mira
 
@@ -114,8 +123,8 @@ eventos recientes, y si después hay un cambio para quedarse, el «fantasma» di
 **Opciones**, en dos secciones:
 
 - **`[web]`**, lo que necesita el recolector: `activa`, `servicios` (los que se añaden), `puertos_normales`,
-  `subidas`, `subidas_cada`, `carpetas_subidas` y `subidas_ignorar`. No van en la regla porque el recolector corre como root y nunca lee las
-  secciones de los módulos (R19, [ADR 0005](0005-recolector.md)).
+  `subidas`, `subidas_cada`, `carpetas_subidas` y `subidas_ignorar`. No van en la regla porque el recolector corre como
+  root y nunca lee las secciones de los módulos (R19, [ADR 0005](0005-recolector.md)).
 - **`[regla.acceso_web]`**: `ignorar` (`servicio:programa`, para quien convierta vídeos o use CGI).
 
 `carpetas_subidas` admite rutas de `/home` (`/home/ana/web/fotos`), que R12 prohíbe en el resto de la configuración: ahí
@@ -153,6 +162,9 @@ público, y un atacante sabría dónde esconderse. El aviso y `comprobar` dan la
   mirar en `simular` qué hay.
 - **Donde `nobody` no puede entrar no se ve nada.** Si la web crea siempre así sus carpetas, solo lo dicen el parte y
   `comprobar`.
+- **Un `.php` que se sube, se usa y se borra en menos de 15 minutos no se ve.** Se puede bajar `subidas_cada` a 5.
+- **Más de 1.000 ficheros que ejecutan código en las subidas** (una caché sin ignorar): solo se conocen los más
+  recientes, y uno movido dentro de su carpeta, con fecha vieja, puede pasar por viejo.
 - **Los contenedores quedan fuera.** Dentro es normal que haya `sh`, y pide otra forma de mirar. Para quien tenga la
   web en Docker, las señales 1, 2 y 4 no sirven todavía.
 - **Lo que el atacante deje en el `crontab` de la web** corre dentro de `cron.service`, y las señales 1 y 2 no lo ven. El

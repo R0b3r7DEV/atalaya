@@ -171,26 +171,60 @@ def _orden(texto: str) -> "list[str]":
     return [texto] if len(texto) <= MAXIMO_ORDEN else []
 
 
+# (qué, cambio): título si es uno solo, qué se dice de cada sitio
+_SIN_MIRAR = {
+    ("carpeta", "sin-permiso"): ("Una carpeta de las subidas de la web ya no se puede mirar",
+                                 "Atalaya ya no tiene permiso para entrar"),
+    ("carpeta", "enlace"): ("Una carpeta de subidas de la web ahora es un enlace", "ahora es un enlace a otro sitio"),
+    ("carpeta", "demasiadas"): ("Hay demasiadas carpetas en las subidas de la web para mirarlas todas",
+                                "tiene tantas carpetas dentro que no se han mirado todas"),
+    ("carpeta", "codigo"): ("Una carpeta de subidas de la web ha dejado de mirarse",
+                            "ahora parece el código de una aplicación conocida, y no se mira"),
+    ("enlace", ""): ("Un enlace a otro sitio en las subidas de la web", "un enlace a otro sitio, y Atalaya no los sigue"),
+}
+
+
+def _sin_mirar(evento: Evento) -> "tuple[str, str]":
+    que = _dato(evento, "que")
+    return _SIN_MIRAR.get((que, "" if que == "enlace" else _dato(evento, "cambio")), _SIN_MIRAR["carpeta", "sin-permiso"])
+
+
+def _orden_para(ruta: str, normal: str) -> "list[str]":
+    """La orden para mirar «ruta», o para encontrarla por su inodo si su nombre no se puede decir."""
+    raro = _RARO.fullmatch(ruta)
+    if raro:
+        donde_ = shlex.quote(raro[1]) if raro[1] else "/var/www /srv"
+        return _orden(f"- Mira cuál es: sudo find {donde_} -xdev -inum {raro[2]}")
+    return _orden(normal.format(shlex.quote(ruta)))
+
+
+def _escondidas(eventos: "list[Evento]", clave: str) -> Aviso:
+    cuantas = max([len(eventos), *(e.datos["cuantos"] for e in eventos if type(e.datos.get("cuantos")) is int)])
+    primera = eventos[0]
+    normal = "- Mira qué hay: sudo ls -la -- {}"
+    if _dato(primera, "cambio") == "demasiadas":
+        normal = "- Busca los programas de estos dos días: sudo find {} -xdev -iname '*.ph*' -ctime -2"
+    return Aviso(
+        tipo="web.fichero", gravedad=Gravedad.URGENTE, clave=clave,
+        titulo=_sin_mirar(primera)[0] if cuantas == 1 else
+               f"{cuantas} sitios de las subidas de la web que Atalaya no puede mirar",
+        cuerpo="\n".join([
+            *(f"{_dato(e, 'ruta')}: {_sin_mirar(e)[1]}." for e in eventos[:MAXIMO_LINEAS]),
+            *([f"Y {cuantas - len(eventos[:MAXIMO_LINEAS])} más."] if cuantas > len(eventos[:MAXIMO_LINEAS]) else []),
+            "Es una forma de esconder un programa. También puede ser un cambio tuyo o de tu aplicación.",
+            *_orden_para(_dato(primera, "ruta"), normal),
+        ]),
+    )
+
+
 def _subidas(eventos: "list[Evento]") -> Aviso:
-    escondidas = [e for e in eventos if _dato(e, "que") == "carpeta"]
-    ficheros = [e for e in eventos if _dato(e, "que") != "carpeta"]
+    escondidas = [e for e in eventos if _dato(e, "que") in ("carpeta", "enlace")]
+    ficheros = [e for e in eventos if e not in escondidas]
     huella = hashlib.sha256("\n".join(sorted(f"{_dato(e, 'ruta')} {_dato(e, 'cuando')}" for e in eventos)).encode())
     clave = f"web.fichero:{huella.hexdigest()[:16]}"
     if not ficheros:
-        ruta = _dato(escondidas[0], "ruta")
-        return Aviso(
-            tipo="web.fichero", gravedad=Gravedad.URGENTE, clave=clave,
-            titulo="Una carpeta de las subidas de la web ya no se puede mirar" if len(escondidas) == 1 else
-                   f"{len(escondidas)} carpetas de las subidas de la web ya no se pueden mirar",
-            cuerpo="\n".join([
-                *(_dato(e, "ruta") for e in escondidas[:MAXIMO_LINEAS]),
-                "Hasta ahora Atalaya podía entrar en todas. Quitar los permisos a una carpeta es una forma de esconder "
-                "un programa dentro. También puede ser un cambio de tu aplicación.",
-                *_orden(f"- Mira qué hay: sudo ls -la -- {shlex.quote(ruta)}"),
-            ]),
-        )
+        return _escondidas(escondidas, clave)
     cuantos = max([len(ficheros), *(e.datos["cuantos"] for e in ficheros if type(e.datos.get("cuantos")) is int)])
-    cuantos = max(cuantos - len(escondidas), len(ficheros))
     ques = {_dato(e, "que") for e in ficheros}
     if cuantos == 1:
         que = describir_fichero(ficheros[0])
@@ -204,16 +238,12 @@ def _subidas(eventos: "list[Evento]") -> Aviso:
                       "fallo de la web para volver cuando quiera.")
     if ques - {"php"}:
         cuerpo.append("Un .htaccess o un .user.ini puede hacer que una foto se ejecute como si fuera un programa.")
-    cuerpo += [f"Ya no se puede mirar en {_dato(e, 'ruta')}: puede haber algo escondido." for e in escondidas[:3]]
+    cuerpo += [f"Además, puede haber algo escondido. {_dato(e, 'ruta')}: {_sin_mirar(e)[1]}." for e in escondidas[:3]]
     cuerpo.append("Qué hacer ya:")
     primero = next((e for e in ficheros if _dato(e, "que") == "php"), ficheros[0])
     ruta = _dato(primero, "ruta")
     raro = _RARO.fullmatch(ruta)
-    if raro:
-        donde_ = shlex.quote(raro[1]) if raro[1] else "/var/www /srv"
-        cuerpo += _orden(f"- Mira cuál es: sudo find {donde_} -xdev -inum {raro[2]}")
-    else:
-        cuerpo += _orden(f"- Mira de quién es y de cuándo: sudo stat -- {shlex.quote(ruta)}")
+    cuerpo += _orden_para(ruta, "- Mira de quién es y de cuándo: sudo stat -- {}")
     cuerpo.append("- No lo abras en el navegador: se ejecutaría.")
     cuerpo.append("- No lo borres todavía: su fecha y los registros de la web dicen por dónde han entrado.")
     if not raro and _dato(primero, "que") == "php":

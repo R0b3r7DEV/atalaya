@@ -4,8 +4,11 @@ En esas carpetas van fotos y documentos. Un .php ahí es lo que deja quien aprov
 cuando quiera. También cuentan los ficheros que cambian qué se ejecuta: .htaccess (Apache) y .user.ini (php-fpm).
 
 La búsqueda (buscar) la hace un proceso aparte como nobody, igual que sin_vigilar.py: en esas carpetas escribe la web, y
-quien la controle puede dejar ficheros hechos para engañar al que los lee. Nunca se sigue un enlace. De ahí solo salen
-nombres, fechas y huellas; nunca el contenido.
+quien la controle puede dejar ficheros hechos para engañar al que los lee. Nunca se sigue un enlace: uno que no lleve a
+un fichero normal se dice, porque por él la web llega a programas que están en otro sitio. De ahí solo salen nombres,
+fechas y huellas; nunca el contenido.
+
+Lo que no se ha podido mirar también se dice (sin_ver), con su motivo: si no, bastaría con esconderse ahí.
 
 El atacante elige los nombres. Uno raro no se salta: se dice «(nombre raro, inodo N)», para poder encontrarlo.
 """
@@ -16,28 +19,48 @@ import heapq
 import json
 import os
 import re
+import resource
 import stat
 import sys
 import time
-from collections import deque
+from collections import Counter, deque
 from typing import Callable
 
-from atalaya.nucleo.subidas import MAXIMO_FICHEROS, MAXIMO_NOMBRADAS, MAXIMO_SIN_VER, se_puede_decir, valido
+from atalaya.nucleo.subidas import (
+    MAXIMO_ENLACES, MAXIMO_FICHEROS, MAXIMO_NOMBRADAS, MAXIMO_POR_MOTIVO, se_puede_decir, valido,
+)
 from atalaya.recolector import sin_vigilar
 
 RAICES = ("/var/www", "/srv")
-SIEMPRE = frozenset({"uploads", "upload"})
-SI_NO_ES_CODIGO = frozenset({"files", "media"})  # Nextcloud, Drupal y Elementor tienen código en carpetas así
-CODIGO = frozenset({"plugins", "themes", "wp-includes", "wp-admin", "core", "apps", "modules", "src", "tests"})
+# Nextcloud, Drupal, Moodle, MediaWiki y otras tienen código en carpetas que se llaman igual: no cuentan si están dentro
+# de una de las de la derecha. «uploads» cuenta siempre, y «upload» también en un plugin: muchos fallos suben ahí.
+_LIBRERIAS = frozenset({"core", "src", "tests", "lib", "libraries", "includes", "inc"})
+SUBIDAS = {
+    "uploads": frozenset(),
+    "upload": _LIBRERIAS,
+    "files": _LIBRERIAS | {"plugins", "themes", "wp-includes", "wp-admin", "apps", "modules", "code"},
+}
+SUBIDAS["media"] = SUBIDAS["files"]
+# Las que las tienen en la raíz: (lo que hay en la raíz, en qué subcarpeta está el código; "" es en todas).
+APLICACIONES = (
+    (frozenset({"version.php", "lib", "mod", "repository"}), ""),  # Moodle
+    (frozenset({"viewtopic.php", "ucp.php", "phpbb"}), "phpbb"),   # phpBB
+)
+_SENAS = frozenset().union(*(senas for senas, _ in APLICACIONES))
 NO_BUSCAR = frozenset({"node_modules", "vendor", ".git"})
 PROFUNDIDAD = 6        # hasta dónde se buscan las carpetas de subidas
 HONDURA = 40           # hasta dónde se baja dentro de una
-MAXIMO_CARPETAS = 20000
+MAXIMO_BUSCAR = 50000      # carpetas que se abren en cada raíz para encontrar las de subidas
+MAXIMO_CARPETAS = 150000   # y las que se abren dentro de ellas
+MAXIMO_PENDIENTES = 100000  # los nombres que esperan su turno: es lo que gasta memoria
+MEMORIA = 180 * 1024 * 1024  # si pasa de aquí falla este proceso, y no la unidad entera con la foto (MemoryMax=256M)
 TIEMPO = 60
+TIEMPO_BUSCAR = 15         # en cada raíz
 TIEMPO_HIJO = 90
 MAXIMO_BYTES = 400 * 1024  # lo que pesan los ficheros en el lote (su tope es 1 MB)
-MAXIMO_SALIDA = 512 * 1024
-MAXIMO_INDEX = 1024
+MAXIMO_BYTES_CARPETAS = 100 * 1024
+MAXIMO_SALIDA = 800 * 1024
+MAXIMO_INDEX = 4096
 MAXIMO_HTACCESS = 64 * 1024
 ORDEN = [sys.executable, "-I", "-m", "atalaya.recolector.subidas"]
 FALLO = "subidas de la web: la búsqueda como nobody no ha funcionado"
@@ -49,22 +72,29 @@ INOFENSIVA = re.compile(
     rb"|(?:deny|allow|order|satisfy|require)\s.*"
     rb"|options(?:\s+(?:-[a-z]+|none))+"
     rb"|</?(?:ifmodule|ifversion|files|filesmatch)\b[^<>]*>"
-    rb"|php_flag\s+engine\s+off"
+    rb"|php_flag\s+engine\s+(?:off|0)"
     rb"|remove(?:handler|type)(?:\s+\.?[a-z0-9]+)+"
     rb"|header\s+set\s+x-robots-tag\s+\"[a-z, ]*\""
     rb"|sethandler\s+(?:none|default-handler|drupal_security_do_not_remove_[a-z0-9_]+)"
     rb")?", re.IGNORECASE,
 )
-# Lo que puede hacer un index.php puesto solo para que no se liste la carpeta: decir que no existe o acabar. Formas
-# exactas y textos fijos: nada que salga de quien lo visita, ni otra función.
-_ACABAR = rb"(?:exit|die)\s*(?:\(\s*\))?"
-SIN_EFECTO = re.compile(
-    rb"(?:header\s*\(\s*(?:\$_SERVER\s*\[\s*'SERVER_PROTOCOL'\s*\]\s*\.\s*' |'(?:Status: |HTTP/[0-9.]+ ))"
-    rb"40[0-9] [A-Za-z ]+'\s*\)"
-    rb"|http_response_code\s*\(\s*40[0-9]\s*\)"
-    rb"|" + _ACABAR +
-    rb"|defined\s*\(\s*'[A-Z_]+'\s*\)\s*(?:\|\||or)\s*" + _ACABAR + rb")\s*;"
-)
+# Los bytes de control, menos tabulador y salto de línea. Con uno detrás (\v, \f), «<?php» no abre nada y PHP lo imprime:
+# lo que venga después puede no ser lo que parece. Un fichero que lleve alguno siempre cuenta.
+DE_CONTROL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# Lo que puede hacer un index.php puesto solo para que no se liste la carpeta: decir que no existe o que no se guarde,
+# volver a la carpeta de arriba, o acabar. Formas exactas y textos fijos: nada que salga de quien lo visita, ni otra
+# función.
+_CABECERA = r"(?:(?:Status:|HTTP/[0-9.]+|Expires:|Cache-Control:|Pragma:) [A-Za-z0-9 ,:=/-]*|Location: [./]+)"
+_PROTOCOLO = r"\$_SERVER\s*\[\s*'SERVER_PROTOCOL'\s*\]\s*\.\s*' 40[0-9] [A-Za-z ]+'"
+_FECHA = r"""(['"])Last-Modified: \1\s*\.\s*gmdate\s*\(\s*(['"])D, d M Y H:i:s\2\s*\)\s*\.\s*(['"]) GMT\3"""
+_ACABAR = r"(?:exit|die)\s*(?:\(\s*\))?"
+SIN_EFECTO = re.compile((
+    r"(?:header\s*\(\s*(?:" + _PROTOCOLO + "|" + _FECHA + f"|'{_CABECERA}'" + f'|"{_CABECERA}"' + ")"
+    r"\s*(?:,\s*(?:true|false)\s*)?\)"
+    r"|http_response_code\s*\(\s*40[0-9]\s*\)"
+    r"|defined\s*\(\s*'[A-Z_]+'\s*\)\s*(?:\|\||or)\s*" + _ACABAR +
+    "|" + _ACABAR + r")\s*;"
+).encode())
 CARPETA = sin_vigilar.CARPETA
 FICHERO = sin_vigilar.FICHERO
 
@@ -74,6 +104,8 @@ FICHERO = sin_vigilar.FICHERO
 
 def _no_hace_nada(datos: bytes) -> bool:
     """Un index.php que no hace nada: vacío, o «<?php», comentarios y SIN_EFECTO. Ante la duda, no lo es."""
+    if DE_CONTROL.search(datos) or datos.count(b"<?") > 1:
+        return False
     resto = datos.strip()
     if not resto:
         return True
@@ -102,6 +134,8 @@ def _no_hace_nada(datos: bytes) -> bool:
 def _solo_protege(datos: bytes) -> bool:
     """La línea va sin espacios a los lados: con «\\s*» en la expresión, una de 64 KB de espacios la haría eterna."""
     lineas = [linea.strip() for linea in datos.split(b"\n")]
+    if DE_CONTROL.search(datos):
+        return False
     return all(not linea.endswith(b"\\") and INOFENSIVA.fullmatch(linea) for linea in lineas)
 
 
@@ -156,13 +190,17 @@ def _cambio(datos: os.stat_result) -> int:
 # --- Nombres -------------------------------------------------------------------------------------------------
 
 
+IMITA = re.compile(r"\((?:nombre raro|ruta rara), inodo")  # un nombre así llevaría a mirar otro fichero
+
+
 def _decir(partes: "tuple[str, ...]", inodo: int) -> str:
     """La ruta, o algo que la sustituya sin confundirla con otra: por el inodo se puede encontrar (find -inum)."""
     ruta = "/" + "/".join(partes)
-    if se_puede_decir(ruta):
+    if se_puede_decir(ruta) and not IMITA.search(ruta):
         return ruta
-    sin_nombre = "/" + "/".join((*partes[:-1], f"(nombre raro, inodo {inodo})"))
-    return sin_nombre if se_puede_decir(sin_nombre) else f"(ruta rara, inodo {inodo})"
+    encima = "/" + "/".join(partes[:-1])
+    sin_nombre = f"{encima.rstrip('/')}/(nombre raro, inodo {inodo})"
+    return sin_nombre if se_puede_decir(sin_nombre) and not IMITA.search(encima) else f"(ruta rara, inodo {inodo})"
 
 
 # --- Buscar --------------------------------------------------------------------------------------------------
@@ -174,166 +212,247 @@ class _Busqueda:
         self.ignorar = ignorar
         self.reloj = reloj
         self.fin = reloj() + TIEMPO
-        self.abiertas = 0
+        self.dentro = False  # ya se está mirando dentro de las carpetas de subidas
         self.parcial = False
         self.cuantos = 0
         self.sin_ver: "list[dict]" = []
+        self.por_motivo: "Counter[tuple[str, bool]]" = Counter()
         self.mejores: "list[tuple[int, str, str, str]]" = []  # montículo: los de cambio más reciente
+        self.enlaces: "list[tuple[int, str, str, str]]" = []  # aparte: mil enlaces no pueden tapar un .php
         self.vistas: "set[tuple[int, int]]" = set()
 
+    # --- Lo que no se puede mirar
+
     def no_se_ve(self, partes: "tuple[str, ...]", motivo: str, inodo: int = 0) -> None:
+        """Cada motivo tiene su sitio, dentro y fuera de las subidas: mil enlaces no tapan una carpeta cerrada."""
         nota = {"ruta": _decir(partes, inodo), "motivo": motivo}
-        if len(self.sin_ver) < MAXIMO_SIN_VER and nota not in self.sin_ver:
+        if self.por_motivo[motivo, self.dentro] < MAXIMO_POR_MOTIVO and nota not in self.sin_ver:
+            self.por_motivo[motivo, self.dentro] += 1
             self.sin_ver.append(nota)
+
+    def a_medias(self, partes: "tuple[str, ...]", inodo: int = 0) -> None:
+        self.parcial = True
+        self.no_se_ve(partes, "tope", inodo)
+
+    def _apuntar(self, partes: "tuple[str, ...]", error: OSError, encima: "int | None" = None) -> None:
+        """Por qué no se ha podido abrir una carpeta; «encima» es la que la contiene, si se ha podido abrir."""
+        inodo, enlace = 0, False
+        if encima is not None:
+            try:
+                datos = os.stat(partes[-1], dir_fd=encima, follow_symlinks=False)
+                inodo, enlace = datos.st_ino, stat.S_ISLNK(datos.st_mode)
+            except OSError:
+                pass
+        if enlace:
+            self.no_se_ve(partes, "enlace", inodo)
+        elif isinstance(error, PermissionError):
+            self.no_se_ve(partes, "permiso", inodo)
+        elif isinstance(error, (FileNotFoundError, NotADirectoryError)):
+            self.no_se_ve(partes, "no-existe", inodo)
+        else:
+            self.a_medias(partes, inodo)
 
     def abrir(self, partes: "tuple[str, ...]", seguidas: int = 0) -> "int | None":
         """Abre una carpeta paso a paso, sin seguir enlaces salvo en las «seguidas» primeras (son de root)."""
         try:
             actual = os.open(os.path.join(self.raiz, *partes[:seguidas]), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         except OSError as error:
-            self._apuntar(partes, error)
+            self._apuntar(partes[:seguidas], error)
             return None
-        for parte in partes[seguidas:]:
+        for hasta, parte in enumerate(partes[seguidas:], seguidas + 1):
             try:
                 siguiente = os.open(parte, CARPETA, dir_fd=actual)
             except OSError as error:
-                self._apuntar(partes, error, self._es_enlace(actual, parte))
+                existe = not isinstance(error, FileNotFoundError)
+                self._apuntar(partes[:hasta] if existe else partes, error, actual if existe else None)
                 return None
             finally:
                 os.close(actual)
             actual = siguiente
         return actual
 
-    @staticmethod
-    def _es_enlace(carpeta: int, nombre: str) -> bool:
-        try:
-            return stat.S_ISLNK(os.stat(nombre, dir_fd=carpeta, follow_symlinks=False).st_mode)
-        except OSError:
-            return False
-
-    def _apuntar(self, partes: "tuple[str, ...]", error: OSError, enlace: bool = False) -> None:
-        if enlace:
-            self.no_se_ve(partes, "enlace")
-        elif isinstance(error, PermissionError):
-            self.no_se_ve(partes, "permiso")
-        elif isinstance(error, (FileNotFoundError, NotADirectoryError)):
-            self.no_se_ve(partes, "no-existe")
-        else:
-            self.parcial = True
-
-    def cabe(self, maximo: int) -> bool:
-        if self.abiertas >= maximo or self.reloj() >= self.fin:
-            self.parcial = True
-            return False
-        return True
+    # --- Encontrar las carpetas de subidas
 
     def encontrar(self, base: "tuple[str, ...]") -> "list[tuple[str, ...]]":
-        """Las carpetas de subidas bajo una raíz. Gasta como mucho la mitad de las carpetas que se pueden abrir."""
-        encontradas, cola = [], deque([base])
-        while cola:
-            partes = cola.popleft()
-            if not self.cabe(MAXIMO_CARPETAS // 2):
+        """Las carpetas de subidas bajo una raíz. Por turnos entre las webs: una con miles de carpetas, puestas para eso
+        o no, no deja sin encontrar las de las demás."""
+        encontradas: "list[tuple[str, ...]]" = []
+        hasta, abiertas, pendientes = min(self.fin, self.reloj() + TIEMPO_BUSCAR), 0, 1
+        turnos = deque([(base, deque([(base, False)]))])
+        while turnos:
+            web, cola = turnos.popleft()
+            if abiertas >= MAXIMO_BUSCAR or self.reloj() >= hasta:
+                for a_medias in (web, *(otra for otra, _ in turnos)):
+                    self.a_medias(a_medias)
                 break
-            fd = self.abrir(partes, len(base))
-            if fd is None:
-                continue
-            self.abiertas += 1
-            codigo = any(p.lower() in CODIGO for p in partes[len(base):])
-            try:
-                with os.scandir(fd) as lista:
-                    entradas = sorted((e.name, e.is_symlink(), e.inode()) for e in lista
-                                      if e.is_symlink() or e.is_dir(follow_symlinks=False))
-            except OSError:
-                self.parcial = True
-                continue
-            finally:
-                os.close(fd)
-            for nombre, enlace, inodo in entradas:
-                bajo = nombre.lower()
-                de_subidas = bajo in SIEMPRE or (bajo in SI_NO_ES_CODIGO and not codigo)
-                if enlace:
-                    if de_subidas:
-                        self.no_se_ve((*partes, nombre), "enlace", inodo)
-                elif de_subidas:
-                    encontradas.append((*partes, nombre))
-                elif bajo not in NO_BUSCAR and len(partes) - len(base) < PROFUNDIDAD - 1:
-                    cola.append((*partes, nombre))
+            (partes, es_codigo), abiertas, pendientes = cola.popleft(), abiertas + 1, pendientes - 1
+            for nombre, es_codigo_dentro in self.carpetas_de(partes, base, es_codigo, encontradas, hasta):
+                # Una sola web puede ocupar la mitad de lo que se guarda en memoria; el resto es para las demás.
+                if pendientes >= MAXIMO_PENDIENTES or len(cola) >= MAXIMO_PENDIENTES // 2:
+                    self.a_medias(web)
+                    break
+                pendientes += 1
+                if partes == base:
+                    turnos.append(((*base, nombre), deque([((*base, nombre), es_codigo_dentro)])))
+                else:
+                    cola.append(((*partes, nombre), es_codigo_dentro))
+            if cola:
+                turnos.append((web, cola))
         return encontradas
+
+    def carpetas_de(self, partes: "tuple[str, ...]", base: "tuple[str, ...]", es_codigo: bool,
+                    encontradas: "list[tuple[str, ...]]", hasta: float) -> "list[tuple[str, bool]]":
+        """Las subcarpetas en las que seguir buscando, y si son el código de una aplicación conocida. Las de subidas van
+        a «encontradas»."""
+        fd = self.abrir(partes, len(base))
+        if fd is None:
+            return []
+        senas, entradas = set(), []
+        try:
+            with os.scandir(fd) as lista:
+                for numero, e in enumerate(lista):
+                    if len(entradas) >= MAXIMO_PENDIENTES or (numero % 1000 == 999 and self.reloj() >= hasta):
+                        self.a_medias(partes)
+                        break
+                    if e.name in _SENAS:
+                        senas.add(e.name)
+                    if e.is_symlink() or e.is_dir(follow_symlinks=False):
+                        entradas.append((e.name, e.is_symlink(), e.inode()))
+        except OSError:
+            self.a_medias(partes)
+            return []
+        finally:
+            os.close(fd)
+        # /srv/apps/tienda es una web, no el código de una.
+        encima = {p.lower() for p in partes[len(base) + (base == ("srv",)):]}
+        codigo_en = [donde for necesita, donde in APLICACIONES if necesita <= senas]
+        seguir = []
+        for nombre, enlace, inodo in sorted(entradas):
+            bajo, hija = nombre.lower(), (*partes, nombre)
+            suyo = es_codigo or any(donde in ("", nombre) for donde in codigo_en)
+            if bajo in SUBIDAS and not encima & SUBIDAS[bajo]:
+                if suyo and bajo != "uploads":
+                    self.no_se_ve(hija, "codigo", inodo)
+                elif enlace:
+                    self.no_se_ve(hija, "enlace", inodo)
+                    continue
+                else:
+                    encontradas.append(hija)
+                    continue
+            if not enlace and bajo not in NO_BUSCAR and len(partes) - len(base) < PROFUNDIDAD - 1:
+                seguir.append((nombre, suyo))
+        return seguir
+
+    # --- Mirar dentro
 
     def recorrer(self, carpetas: "list[tuple[tuple[str, ...], int]]") -> None:
         """Cada carpeta entera, por turnos: una enorme no deja sin mirar a las demás."""
-        turnos = deque((deque([partes]), seguidas, len(partes)) for partes, seguidas in carpetas)
+        abiertas, pendientes = 0, len(carpetas)
+        turnos = deque((deque([partes]), seguidas, partes) for partes, seguidas in carpetas)
         while turnos:
             cola, seguidas, base = turnos.popleft()
-            if not self.cabe(MAXIMO_CARPETAS):
+            ahora = self.reloj()
+            if abiertas >= MAXIMO_CARPETAS or ahora >= self.fin:
+                for a_medias in (base, *(otra for _, _, otra in turnos)):
+                    self.a_medias(a_medias)
                 return
             # A una sola carpeta con millones de fotos, solo su parte del tiempo que queda.
-            ahora = self.reloj()
             hasta = ahora + max((self.fin - ahora) / (len(turnos) + 1), 1)
-            partes = cola.popleft()
-            for nombre in self.mirar(partes, seguidas, hasta):
-                if len(partes) - base < HONDURA:
-                    cola.append((*partes, nombre))
-                else:
-                    self.parcial = True
+            partes, abiertas, pendientes = cola.popleft(), abiertas + 1, pendientes - 1
+            caben = max(min(MAXIMO_PENDIENTES - pendientes, MAXIMO_PENDIENTES // 2 - len(cola)), 0)
+            if len(partes) - len(base) >= HONDURA:
+                caben = 0
+            dentro, entera = self.mirar(partes, seguidas, hasta, caben)
+            if not entera:
+                self.a_medias(base)
+            pendientes += len(dentro)
+            cola.extend((*partes, nombre) for nombre in dentro)
             if cola:
                 turnos.append((cola, seguidas, base))
 
-    def mirar(self, partes: "tuple[str, ...]", seguidas: int, hasta: float) -> "list[str]":
-        """Apunta los ficheros de una carpeta que cuentan, y devuelve sus subcarpetas."""
+    def mirar(self, partes: "tuple[str, ...]", seguidas: int, hasta: float, caben: int) -> "tuple[list[str], bool]":
+        """Apunta lo que cuenta en una carpeta. Devuelve sus subcarpetas, como mucho «caben», y si se ha visto entera."""
         fd = self.abrir(partes, seguidas)
         if fd is None:
-            return []
-        self.abiertas += 1
+            return [], True
         dentro: "list[str]" = []
+        entera = True
         try:
             propia = os.fstat(fd)
             if (propia.st_dev, propia.st_ino) in self.vistas:
-                return []
+                return [], True
             self.vistas.add((propia.st_dev, propia.st_ino))
             with os.scandir(fd) as lista:
                 for numero, entrada in enumerate(lista):
                     if numero % 1000 == 999 and self.reloj() >= hasta:
-                        self.parcial = True
+                        entera = False
                         break
                     if entrada.is_dir(follow_symlinks=False):
-                        dentro.append(entrada.name)
-                    elif _interesa(entrada.name):
-                        self.fichero(fd, partes, entrada)
+                        if len(dentro) < caben:
+                            dentro.append(entrada.name)
+                        else:
+                            entera = False
+                    elif _interesa(entrada.name) or entrada.is_symlink():
+                        self.fichero(fd, partes, entrada, propia)
         except OSError:
-            self.parcial = True
+            entera = False
         finally:
             os.close(fd)
-        return sorted(dentro)
+        return sorted(dentro), entera
 
-    def fichero(self, carpeta: int, partes: "tuple[str, ...]", entrada: os.DirEntry) -> None:
-        try:
-            datos = entrada.stat(follow_symlinks=False)
-        except OSError:
-            return  # lo han borrado mientras tanto
-        if not (stat.S_ISREG(datos.st_mode) or stat.S_ISLNK(datos.st_mode)):
-            return
+    def fichero(self, carpeta: int, partes: "tuple[str, ...]", entrada: os.DirEntry,
+                de_la_carpeta: os.stat_result) -> None:
+        interesa = _interesa(entrada.name)
         ruta = "/" + "/".join((*partes, entrada.name))
         if any(fnmatch.fnmatchcase(ruta, patron) for patron in self.ignorar):
             return  # antes de contar: si no, lo ignorado podría dejar fuera a lo demás
-        cual = _cual(carpeta, entrada.name, datos)
+        try:
+            datos = entrada.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return  # lo han borrado mientras tanto
+        except OSError:
+            # La carpeta solo deja ver los nombres (0744), pero la web sí entra. Cuenta, con la fecha de la carpeta.
+            datos = de_la_carpeta
+        if interesa and (datos is de_la_carpeta or stat.S_ISREG(datos.st_mode) or stat.S_ISLNK(datos.st_mode)):
+            cual = _cual(carpeta, entrada.name, datos)
+            lista, maximo = self.mejores, MAXIMO_FICHEROS
+        elif not interesa and self.lleva_a_otro_sitio(carpeta, entrada.name):
+            cual = ("enlace", self.destino(carpeta, entrada.name))
+            lista, maximo = self.enlaces, MAXIMO_ENLACES
+        else:
+            return
         if cual is None:
             return
-        self.cuantos += 1
-        nuevo = (_cambio(datos), _decir((*partes, entrada.name), datos.st_ino), *cual)
-        if len(self.mejores) < MAXIMO_FICHEROS:
-            heapq.heappush(self.mejores, nuevo)
+        self.cuantos += interesa
+        nuevo = (_cambio(datos), _decir((*partes, entrada.name), entrada.inode()), *cual)
+        if len(lista) < maximo:
+            heapq.heappush(lista, nuevo)
         else:
-            heapq.heappushpop(self.mejores, nuevo)
+            heapq.heappushpop(lista, nuevo)
+
+    @staticmethod
+    def lleva_a_otro_sitio(carpeta: int, nombre: str) -> bool:
+        """Un enlace que no lleva a un fichero normal, o no se sabe: el /tmp de la web puede no ser el de Atalaya."""
+        try:
+            return not stat.S_ISREG(os.stat(nombre, dir_fd=carpeta).st_mode)
+        except OSError:
+            return True
+
+    @staticmethod
+    def destino(carpeta: int, nombre: str) -> str:
+        try:
+            return hashlib.sha256(os.fsencode(os.readlink(nombre, dir_fd=carpeta))).hexdigest()[:16]
+        except OSError:
+            return ""
 
     def lista(self) -> "list[dict]":
         ficheros, bytes_ = [], 0
-        for cambio, ruta, que, huella in sorted(self.mejores, reverse=True):
+        for cambio, ruta, que, huella in [*sorted(self.mejores, reverse=True), *sorted(self.enlaces, reverse=True)]:
             bytes_ += len(ruta.encode("utf-8")) + 100
             if bytes_ > MAXIMO_BYTES:
                 break
             ficheros.append({"ruta": ruta, "que": que, "huella": huella, "cambio": cambio})
-        if len(ficheros) < self.cuantos:
+        if sum(f["que"] != "enlace" for f in ficheros) < self.cuantos:
             self.parcial = True
         return ficheros
 
@@ -350,6 +469,7 @@ def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]
     for base in map(_partes, RAICES):
         if os.path.isdir(os.path.join(raiz, *base)):
             carpetas += [(partes, len(base)) for partes in busqueda.encontrar(base)]
+    busqueda.dentro = True
     abiertas = []
     for partes, seguidas in carpetas:
         fd = busqueda.abrir(partes, seguidas)
@@ -359,8 +479,14 @@ def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]
     busqueda.recorrer([(partes, seguidas) for partes, seguidas, _ in abiertas])
     ficheros = busqueda.lista()
     nombres = list(dict.fromkeys(_decir(partes, inodo) for partes, _, inodo in abiertas))
+    caben, bytes_ = [], 0
+    for nombre in nombres[:MAXIMO_NOMBRADAS]:
+        bytes_ += len(nombre.encode("utf-8"))
+        if bytes_ > MAXIMO_BYTES_CARPETAS:
+            break
+        caben.append(nombre)
     return {
-        "carpetas": nombres[:MAXIMO_NOMBRADAS], "cuantas_carpetas": len(nombres), "ficheros": ficheros,
+        "carpetas": caben, "cuantas_carpetas": len(nombres), "ficheros": ficheros,
         "cuantos": busqueda.cuantos, "parcial": busqueda.parcial, "sin_ver": busqueda.sin_ver,
     }
 
@@ -389,6 +515,7 @@ def hacer(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]" = (),
 
 
 if __name__ == "__main__":
+    resource.setrlimit(resource.RLIMIT_AS, (MEMORIA, MEMORIA))
     corte = sys.argv.index("--ignorar")
     leido = buscar("/", tuple(sys.argv[1:corte]), ignorar=tuple(sys.argv[corte + 1:]))
     sys.stdout.buffer.write(json.dumps(leido, ensure_ascii=False).encode("utf-8"))

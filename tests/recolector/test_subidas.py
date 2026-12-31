@@ -31,6 +31,18 @@ INDEX_WPFORMS = """<?php
 header( $_SERVER['SERVER_PROTOCOL'] . ' 404 Not Found' );
 header( 'Status: 404 Not Found' );
 """
+INDEX_PRESTASHOP = """<?php
+/**
+ * """ + "Licencia. " * 150 + """
+ */
+header('Expires: Mon, 26 Jul 1997 05:00:00 GMT');
+header('Last-Modified: ' . gmdate('D, d M Y H:i:s') . ' GMT');
+header("Cache-Control: no-store, no-cache, must-revalidate");
+header('Cache-Control: post-check=0, pre-check=0', false);
+header('Pragma: no-cache');
+header('Location: ../');
+exit;
+"""
 HTACCESS_WPFORMS = """
 # BEGIN WPForms
 <Files *>
@@ -81,14 +93,27 @@ class Que(Base):
 
     def test_que_carpetas(self):
         si = ("srv/tienda/pub/media", "var/www/d/sites/default/files", "var/www/p/upload", "var/www/Uploads",
-              "var/www/blog/wp-content/plugins/x/uploads", "srv/a/core/upload")
+              "var/www/blog/wp-content/plugins/x/uploads", "var/www/blog/wp-content/plugins/x/upload", "srv/apps/t/media",
+              "srv/src/t/files", "var/www/phpbb/files", "var/www/lib/uploads")
         no = ("var/www/nube/apps/files", "var/www/d/core/modules/media", "var/www/blog/wp-content/plugins/x/files",
               "var/www/blog/wp-content/themes/t/media", "var/www/a/node_modules/x/uploads", "var/www/a/vendor/x/uploads",
-              "var/www/a/.git/uploads", "var/www/a/b/c/d/e/f/uploads", "var/www/blog/fotos", "opt/a/uploads")
+              "var/www/a/.git/uploads", "var/www/nube/lib/public/Files", "var/www/wiki/includes/upload", "srv/a/core/upload",
+              "var/www/pma/libraries/classes/Plugins/Import/Upload", "srv/m/app/code/Magento/Media", "var/www/a/b/c/d/e/f/uploads", "var/www/blog/fotos", "opt/a/uploads")
         for carpeta in si + no:
             self.crear(f"{carpeta}/x.php")
         self.assertEqual(self.rutas(), sorted(f"/{c}/x.php" for c in si))
         self.assertEqual(self.buscar()["cuantas_carpetas"], len(si))
+
+    def test_aplicaciones_con_codigo_en_carpetas_asi(self):
+        for nombre in ("version.php", "lib/x", "mod/x", "repository/upload/lib.php", "files/index.php", "media/x.php",
+                       "a/uploads/x.php"):
+            self.crear(f"var/www/aula/{nombre}")
+        for nombre in ("viewtopic.php", "ucp.php", "phpbb/files/x.php", "files/x.php"):
+            self.crear(f"var/www/foro/{nombre}")
+        leido = self.buscar()
+        self.assertEqual(sorted(leido["carpetas"]), ["/var/www/aula/a/uploads", "/var/www/foro/files"])
+        self.assertEqual({(n["ruta"], n["motivo"]) for n in leido["sin_ver"]}, {
+            (f"/var/www/{r}", "codigo") for r in ("aula/files", "aula/media", "aula/repository/upload", "foro/phpbb/files")})
 
     def test_dentro_de_las_subidas_se_mira_todo(self):
         for donde in ("vendor", "plugins/files", ".oculta", "a/b/c/d/e/f/g/h"):
@@ -111,7 +136,8 @@ class Inocentes(Base):
     def test_index_sin_codigo(self):
         for texto in ("", "\n", "<?php", "<?php\n// Silence is golden.\n", "<?php\n# nada\n/* ni\naquí ?> */\n?>\n",
                       "<?PHP // x ?>\n", INDEX_WPFORMS, "<?php\nhttp_response_code(403);\nexit;", "<?php die();",
-                      "<?php header('HTTP/1.0 403 Forbidden'); exit();", "<?php defined( 'ABSPATH' ) || exit; // x"):
+                      "<?php header('HTTP/1.0 403 Forbidden'); exit();", "<?php defined( 'ABSPATH' ) || exit; // x",
+                      INDEX_PRESTASHOP, "<?php header('Location: ../'); exit;"):
             with self.subTest(texto=texto):
                 self.crear(f"{SUBIDAS}/index.php", texto)
                 self.assertEqual(self.rutas(), [])
@@ -122,7 +148,9 @@ class Inocentes(Base):
                       "<?php header($_GET['a']);", "<?php header('X: ' . `id`);", "<?php exit(system('id'));",
                       "<?php header( \"${system('id')} 404 Not Found\" );", "<?php header('Location: //malo.example');",
                       "<?php exit; system(1);", "<?php defined('A') || system(1);", "<?php http_response_code(200)&&f();",
-                      "<?php\n//" + "a" * 2000):
+                      "<?php\x0b//<?php system(1);", "<?php\x0c/*<?php system(1); /* */", "<?php // <?php system(1);",
+                      "<?php //\x00\n", "\x0b<?php", 'header("Expires: $x");', '<?php header("Expires: {$_GET[1]}");',
+                      "<?php header('Location: /x');", "<?php\n//" + "a" * 5000):
             with self.subTest(texto=texto[:30]):
                 self.crear(f"{SUBIDAS}/index.php", texto)
                 self.assertEqual(len(self.rutas()), 1)
@@ -133,7 +161,7 @@ class Inocentes(Base):
 
     def test_htaccess_que_solo_protege(self):
         for texto in ("deny from all", "Options -Indexes\ndeny from all\n", HTACCESS_DRUPAL, HTACCESS_WPFORMS, "", "# nada\r\n\r\n",
-                      "Order deny,allow\nDeny from all\nSatisfy All\nRequire all denied",
+                      "php_flag engine 0", "Order deny,allow\nDeny from all\nSatisfy All\nRequire all denied",
                       '<FilesMatch "\\.(php|phtml)$">\n  Require all denied\n</FilesMatch>'):
             with self.subTest(texto=texto[:30]):
                 self.crear(f"{SUBIDAS}/.htaccess", texto)
@@ -142,7 +170,7 @@ class Inocentes(Base):
     def test_htaccess_que_cambia_lo_que_se_ejecuta(self):
         for texto in ("AddType application/x-httpd-php .jpg", "deny from all\nAddHandler php-script .png",
                       "Options +ExecCGI", "Options -Indexes +ExecCGI", "Options All", "SetHandler application/x-httpd-php",
-                      "SetHa\\\nndler x", "# x \\\nAddType a .b", "php_flag engine on", "Header set Content-Type text/html", "RemoveHandler .php +x",
+                      "SetHa\\\nndler x", "# x \\\nAddType a .b", "php_flag engine on", "# a\x00b", "Header set Content-Type text/html", "RemoveHandler .php +x",
                       "Header set X-Robots-Tag \"a\" \"expr=%{x}\"", "AddHandler x .php", "php_value auto_prepend_file x.jpg",
                       "RewriteRule .* - [H=application/x-httpd-php]", "<If true>", "#" + "a" * 70000,
                       "Deny from all\\\n"):
@@ -184,6 +212,13 @@ class NombresRaros(Base):
             self.assertRegex(ruta, rf"^/{SUBIDAS}/\(nombre raro, inodo \d+\)$")
         self.assertNotIn("192.0.2", json.dumps(self.buscar()))
 
+    def test_un_nombre_que_imita_a_uno_raro(self):
+        for carpeta in ("(nombre raro, inodo 5)", "(ruta rara, inodo 5)"):
+            self.crear(f"{SUBIDAS}/{carpeta}/x.php")
+            self.crear(f"{SUBIDAS}/{carpeta}.php")
+        self.assertNotIn("inodo 5)", json.dumps(self.buscar()))
+        self.assertEqual(self.buscar()["cuantos"], 4)
+
     def test_carpeta_con_una_ip(self):
         self.crear(f"{SUBIDAS}/192.0.2.7/x.php")
         self.crear("srv/192.0.2.9/uploads/x.php")
@@ -203,7 +238,33 @@ class NombresRaros(Base):
         os.symlink("/dev/zero", carpeta + "/.htaccess")
         os.mkfifo(carpeta + "/.user.ini")
         os.mkfifo(carpeta + "/tuberia.php")
-        self.assertEqual([os.path.basename(r) for r in self.rutas()], [".htaccess", "enlace.php", "index.php"])
+        leido = self.buscar()
+        self.assertEqual(sorted((os.path.basename(f["ruta"]), f["que"]) for f in leido["ficheros"]), [
+            (".htaccess", "htaccess"), ("enlace.php", "php"), ("fuera", "enlace"), ("index.php", "php")])
+        self.assertEqual(leido["cuantos"], 3)  # el enlace a una carpeta no es un fichero que ejecute código
+
+    def test_enlaces_dentro_de_las_subidas(self):
+        """Por un enlace a una carpeta se llega a un programa que no está en las subidas."""
+        carpeta = os.path.dirname(self.crear(f"{SUBIDAS}/foto.jpg", "x"))
+        os.symlink("foto.jpg", carpeta + "/otra.jpg")
+        os.symlink("no-existe", carpeta + "/roto")  # Atalaya tiene su propio /tmp: puede existir para la web
+        os.symlink(self.carpeta, carpeta + "/fuera")
+        primera = self.buscar()["ficheros"]
+        self.assertEqual({(os.path.basename(f["ruta"]), f["que"]) for f in primera}, {("roto", "enlace"), ("fuera", "enlace")})
+        os.unlink(carpeta + "/fuera")
+        os.symlink("/etc", carpeta + "/fuera")
+        self.assertNotEqual({f["huella"] for f in primera}, {f["huella"] for f in self.buscar()["ficheros"]})
+        leido = self.buscar(ignorar=(f"/{SUBIDAS}/*",))
+        self.assertEqual(leido["ficheros"], [])
+
+    def test_mil_enlaces_no_tapan_un_php(self):
+        carpeta = os.path.dirname(self.crear(f"{SUBIDAS}/x.php"))
+        for n in range(30):
+            os.symlink("/etc", f"{carpeta}/{n}")
+        with mock.patch.object(subidas, "MAXIMO_ENLACES", 5):
+            leido = self.buscar()
+        self.assertEqual((leido["ficheros"][0]["que"], len(leido["ficheros"]), leido["cuantos"], leido["parcial"]),
+                         ("php", 6, 1, False))
 
     def test_subidas_que_son_un_enlace(self):
         self.crear("srv/datos/x.php")
@@ -256,9 +317,39 @@ class Topes(Base):
         for n in range(50):
             os.makedirs(os.path.join(self.carpeta, "var/www/a", str(n)))
         self.crear("var/www/a/uploads/2026/x.php")
-        with mock.patch.object(subidas, "MAXIMO_CARPETAS", 30):
+        self.crear("var/www/b/uploads/x.php")
+        self.crear("srv/c/uploads/x.php")
+        with mock.patch.object(subidas, "MAXIMO_BUSCAR", 30):
             leido = self.buscar()
-        self.assertEqual((len(leido["ficheros"]), leido["parcial"]), (1, True))
+        self.assertEqual((len(leido["ficheros"]), leido["parcial"]), (3, True))
+        self.assertEqual(leido["sin_ver"], [{"ruta": "/var/www/a", "motivo": "tope"}])
+
+    def test_lo_que_se_guarda_en_memoria_tiene_tope(self):
+        for n in range(50):
+            os.makedirs(os.path.join(self.carpeta, "var/www/a/uploads", str(n)))
+        self.crear("var/www/a/uploads/x.php")
+        self.crear("var/www/z/uploads/1/x.php")
+        with mock.patch.object(subidas, "MAXIMO_PENDIENTES", 20):
+            leido = self.buscar()
+        self.assertEqual(len(leido["ficheros"]), 2)
+        self.assertEqual(leido["sin_ver"], [{"ruta": "/var/www/a/uploads", "motivo": "tope"}])
+
+    def test_un_motivo_no_tapa_a_otro(self):
+        for n in range(30):
+            os.makedirs(os.path.join(self.carpeta, "var/www", f"a{n}"))
+            os.symlink("/etc", os.path.join(self.carpeta, "var/www", f"a{n}", "files"))
+        self.crear(f"{SUBIDAS}/{'a/' * 60}x.php")
+        leido = self.buscar()
+        self.assertIn({"ruta": f"/{SUBIDAS}", "motivo": "tope"}, leido["sin_ver"])
+        self.assertEqual(len(leido["sin_ver"]), 21)
+
+    def test_carpetas_que_pesan(self):
+        for n in range(30):
+            os.makedirs(os.path.join(self.carpeta, "srv", f"{'😀' * 40}{n}", "uploads"))
+        with mock.patch.object(subidas, "MAXIMO_BYTES_CARPETAS", 2000):
+            leido = self.buscar()
+        self.assertLess(len(leido["carpetas"]), 15)
+        self.assertEqual(leido["cuantas_carpetas"], 30)
 
     def test_tiempo(self):
         self.crear(f"{SUBIDAS}/a/x.php")
@@ -272,6 +363,11 @@ class Topes(Base):
     @unittest.skipUnless(os.geteuid() == 0, "hay que ser root para dejar de serlo")
     def test_como_nobody_lo_que_no_puede_ver(self):
         self.crear(f"{SUBIDAS}/privada/x.php")
+        self.crear(f"{SUBIDAS}/se-lista/y.php")  # se ven los nombres, pero nada más: la web sí puede ejecutarlo
+        os.chmod(os.path.join(self.carpeta, SUBIDAS, "se-lista"), 0o744)
+        self.crear(f"{SUBIDAS}/a  b/x.php")
+        os.chmod(os.path.join(self.carpeta, SUBIDAS, "a  b"), 0o700)
+        rara = os.stat(os.path.join(self.carpeta, SUBIDAS, "a  b")).st_ino
         self.crear(f"{SUBIDAS}/a.php")
         self.crear(f"{SUBIDAS}/.htaccess", "deny from all", 0o600)
         os.chmod(os.path.join(self.carpeta, SUBIDAS, "privada"), 0o700)
@@ -287,8 +383,11 @@ class Topes(Base):
         leido = json.loads(os.read(lee, 65536))
         os.close(lee)
         os.close(escribe)
-        self.assertEqual(sorted(f["ruta"] for f in leido["ficheros"]), [f"/{SUBIDAS}/.htaccess", f"/{SUBIDAS}/a.php"])
-        self.assertEqual(leido["sin_ver"], [{"ruta": f"/{SUBIDAS}/privada", "motivo": "permiso"}])
+        self.assertEqual(sorted(f["ruta"] for f in leido["ficheros"]), [f"/{SUBIDAS}/.htaccess", f"/{SUBIDAS}/a.php", f"/{SUBIDAS}/se-lista/y.php"])
+        self.assertGreater(min(f["cambio"] for f in leido["ficheros"]), 0)
+        self.assertEqual(leido["sin_ver"], [
+            {"ruta": f"/{SUBIDAS}/(nombre raro, inodo {rara})", "motivo": "permiso"},
+            {"ruta": f"/{SUBIDAS}/privada", "motivo": "permiso"}])
         self.assertFalse(leido["parcial"])
 
 
@@ -312,7 +411,7 @@ class Hacer(unittest.TestCase):
         fichero = BIEN["ficheros"][0]
         for malo in (None, [], {}, {**BIEN, "otra": 1}, {**BIEN, "cuantos": 0}, {**BIEN, "cuantos": True},
                      {**BIEN, "parcial": 1}, {**BIEN, "ficheros": [fichero] * 1001, "cuantos": 1001},
-                     {**BIEN, "carpetas": ["/a"] * 51, "cuantas_carpetas": 51}, {**BIEN, "carpetas": ["relativa"]},
+                     {**BIEN, "carpetas": ["/a"] * 501, "cuantas_carpetas": 501}, {**BIEN, "carpetas": ["relativa"]},
                      {**BIEN, "sin_ver": [{"ruta": "/a", "motivo": "otro"}]},
                      *({**BIEN, "ficheros": [{**fichero, **cambio}]} for cambio in (
                          {"ruta": "/srv/192.0.2.7/x.php"}, {"ruta": "/srv/a\nb.php"}, {"ruta": "/" + "a" * 200},

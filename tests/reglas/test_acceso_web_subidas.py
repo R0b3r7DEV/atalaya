@@ -73,15 +73,38 @@ class Subidas(unittest.TestCase):
                 self.assertIsNone(acceso_web.twig(ruta))
                 self.assertNotIn("/*\n", evaluar(fichero(ruta))[0].cuerpo + "\n")
 
+    def test_sitios_que_no_se_pueden_mirar(self):
+        for que, cambio, titulo, orden in (
+                ("carpeta", "enlace", "Una carpeta de subidas de la web ahora es un enlace", "sudo ls -la -- "),
+                ("carpeta", "demasiadas", "Hay demasiadas carpetas en las subidas de la web para mirarlas todas",
+                 "sudo find "),
+                ("carpeta", "codigo", "Una carpeta de subidas de la web ha dejado de mirarse", "sudo ls -la -- "),
+                ("enlace", "nuevo", "Un enlace a otro sitio en las subidas de la web", "sudo ls -la -- "),
+                ("enlace", "cambiado", "Un enlace a otro sitio en las subidas de la web", "sudo ls -la -- ")):
+            with self.subTest(que=que, cambio=cambio):
+                [aviso] = evaluar(fichero(f"{SUBIDAS}/x", que, cambio))
+                self.assertEqual((aviso.gravedad, aviso.titulo), (Gravedad.URGENTE, titulo))
+                self.assertIn(f"{orden}{SUBIDAS}/x", aviso.cuerpo)
+        [aviso] = evaluar(fichero(f"{SUBIDAS}/x", "enlace"), fichero(f"{SUBIDAS}/y", "carpeta", "sin-permiso"))
+        self.assertEqual(aviso.titulo, "2 sitios de las subidas de la web que Atalaya no puede mirar")
+        [aviso] = evaluar(fichero(f"{SUBIDAS}/(nombre raro, inodo 9)", "carpeta", "sin-permiso"))
+        self.assertIn(f"sudo find {SUBIDAS} -xdev -inum 9", aviso.cuerpo)
+
+    def test_un_php_y_un_enlace(self):
+        [aviso] = evaluar(fichero(), fichero(f"{SUBIDAS}/e", "enlace", cuantos=100))
+        self.assertEqual((aviso.gravedad, aviso.titulo), (
+            Gravedad.CRITICO, "Posible intruso por la web: un fichero PHP nuevo en las subidas"))
+        self.assertIn(f"{SUBIDAS}/e", aviso.cuerpo)
+
     def test_una_carpeta_escondida(self):
         [aviso] = evaluar(fichero(f"{SUBIDAS}/x", "carpeta", "sin-permiso"))
         self.assertEqual((aviso.gravedad, aviso.tipo), (Gravedad.URGENTE, "web.fichero"))
         self.assertEqual(aviso.titulo, "Una carpeta de las subidas de la web ya no se puede mirar")
         self.assertIn(f"sudo ls -la -- {SUBIDAS}/x", aviso.cuerpo)
-        [aviso] = evaluar(fichero(cuantos=2), fichero(f"{SUBIDAS}/x", "carpeta", "sin-permiso", 2))
+        [aviso] = evaluar(fichero(cuantos=1), fichero(f"{SUBIDAS}/x", "carpeta", "sin-permiso", 2))
         self.assertEqual(aviso.gravedad, Gravedad.CRITICO)
         self.assertIn("un fichero PHP nuevo", aviso.titulo)
-        self.assertIn(f"Ya no se puede mirar en {SUBIDAS}/x", aviso.cuerpo)
+        self.assertIn(f"{SUBIDAS}/x: Atalaya ya no tiene permiso para entrar.", aviso.cuerpo)
 
     def test_la_clave_distingue_dos_veces_el_mismo(self):
         uno, otro = evaluar(fichero())[0].clave, evaluar(fichero(cuando="2026-12-28T11:58:00"))[0].clave
@@ -89,7 +112,7 @@ class Subidas(unittest.TestCase):
         self.assertRegex(uno, "^web.fichero:[0-9a-f]{16}$")
 
     def test_rutas_largas(self):
-        eventos = [fichero("/srv/" + "ñ" * 185 + f"{n:03}.php", cuantos=20) for n in range(20)]
+        eventos = [fichero("/srv/" + "ñ" * 185 + f"{n:03}.php", cuantos=10) for n in range(20)]
         [aviso] = evaluar(*eventos)
         self.assertIn("No lo borres todavía", aviso.cuerpo)
 

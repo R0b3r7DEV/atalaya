@@ -175,7 +175,7 @@ def _de_las_subidas(datos: dict) -> str:
     """Cuántas carpetas, y qué hay hoy en ellas. No dice que sea nuevo: eso lo sabe el analizador."""
     if not datos["cuantas_carpetas"]:
         return "no hay ninguna"
-    cuantos, rutas = datos["cuantos"], [f["ruta"] for f in datos["ficheros"][:3]]
+    cuantos, rutas = datos["cuantos"], [f["ruta"] for f in datos["ficheros"] if f["que"] != "enlace"][:3]
     if not cuantos:
         return f"{datos['cuantas_carpetas']}, sin ningún fichero que pueda ejecutar código"
     return (f"{datos['cuantas_carpetas']}, con {cuantos} "

@@ -207,7 +207,7 @@ def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, context
     ]
     en_la_web = [e for e in todos if e.tipo == "web.proceso" and e.momento <= evento.momento]
     en_las_subidas = [e for e in todos if e.tipo == "web.fichero" and e.momento <= evento.momento
-                      and _dato(e, "que") != "carpeta"]
+                      and _dato(e, "que") not in ("carpeta", "enlace")]
     if en_la_web:  # ADR 0023
         visto = en_la_web[-1]
         cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} había {acceso_web.describir(visto)} dentro de "

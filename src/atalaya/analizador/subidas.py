@@ -3,9 +3,9 @@
 El recolector manda la lista entera cuando cambia; aquí se compara con la anterior. La primera es el punto de partida:
 lo que ya hubiera sale en el parte, no como aviso.
 
-A veces la búsqueda no lo ve todo: se corta por tiempo o por tamaño, hay carpetas sin permiso, o cambia la configuración.
-Entonces algo viejo puede aparecer por primera vez. Para no llamarlo nuevo se mira cuándo cambió, que es una fecha que
-pone el núcleo y quien controla la web no puede falsear.
+Algo viejo puede aparecer por primera vez: porque la búsqueda anterior no llegó a ese sitio, no tenía permiso o ha
+cambiado la configuración. Solo entonces, y solo para ese sitio, se perdona (_no_es_nuevo). En una carpeta que se veía
+entera, lo que no estaba es nuevo aunque su fecha sea vieja: «mv» no cambia la de lo que lleva dentro.
 """
 
 from datetime import datetime
@@ -15,7 +15,11 @@ from atalaya.nucleo.contratos import ContratoRoto, Evento
 from . import estado as estados
 
 MAXIMO_EVENTOS = 20   # los demás van en «cuantos»
+MAXIMO_NOTAS = 5      # avisos de sitios que no se pueden mirar, además de los ficheros
 MAXIMO_VISTOS = 5000
+MAXIMO_CARPETAS = 1000
+RECORDAR_TOPES = 7 * 86400  # una carpeta que unas veces se mira entera y otras no avisa una vez a la semana
+CAMBIO = {"permiso": "sin-permiso", "enlace": "enlace", "tope": "demasiadas", "codigo": "codigo"}
 MAXIMO_EN_PARTE = 3   # carpetas sin permiso que se nombran en el parte
 FUENTE = "subidas"
 
@@ -25,10 +29,17 @@ def _guardado(estado: dict) -> "dict | None":
     antes = estado["subidas"]
     bien = (
         isinstance(antes, dict) and isinstance(antes.get("vistos"), dict) and type(antes.get("momento")) is int
-        and isinstance(antes.get("ajustes"), str) and type(antes.get("parcial")) is bool
-        and all(isinstance(antes.get(c), list) for c in ("carpetas", "sin_permiso"))
+        and isinstance(antes.get("ajustes"), str) and type(antes.get("incompleta")) is bool
+        and isinstance(antes.get("carpetas"), list) and all(isinstance(c, str) for c in antes["carpetas"])
+        and isinstance(antes.get("notas"), list)
+        and all(isinstance(n, list) and len(n) == 2 and all(isinstance(x, str) for x in n) for n in antes["notas"])
+        and isinstance(antes.get("topes"), dict) and all(type(t) is int for t in antes["topes"].values())
     )
     return antes if bien else None
+
+
+def _bajo(ruta: str, carpeta: str) -> bool:
+    return ruta == carpeta or ruta.startswith(carpeta.rstrip("/") + "/")
 
 
 def _evento(momento: datetime, ruta: str, que: str, cambio: str, cuando: int, cuantos: int) -> Evento:
@@ -39,43 +50,77 @@ def _evento(momento: datetime, ruta: str, que: str, cambio: str, cuando: int, cu
 
 
 def comparar(nuevo: dict, estado: dict, momento: datetime) -> "list[Evento]":
-    """Los eventos de una lista ya validada, los más nuevos primero. Guarda la lista y el resumen del día en «estado»."""
+    """Los eventos de una lista ya validada: los ficheros más nuevos, y después lo que ya no se puede mirar. Guarda la
+    lista y el resumen del día en «estado»."""
     antes, ahora = _guardado(estado), int(momento.timestamp())
-    sin_permiso = [n["ruta"] for n in nuevo["sin_ver"] if n["motivo"] == "permiso"]
+    notas = [[n["ruta"], n["motivo"]] for n in nuevo["sin_ver"]]
     vistos = {f["ruta"]: f["huella"] for f in nuevo["ficheros"]}
-    cambios: "list[tuple[str, str, str, int]]" = []
+    carpetas, topes = list(nuevo["carpetas"]), {}
+    # Los enlaces, aparte de los ficheros: mil no pueden dejar fuera un .php.
+    ficheros: "list[tuple[str, str, str, int]]" = []
+    otros: "list[tuple[str, str, str, int]]" = []
     if antes is not None:
-        incompleta = bool(nuevo["parcial"] or antes["parcial"] or sin_permiso or antes["sin_permiso"]
-                          or nuevo["ajustes"] != antes["ajustes"])
         for f in nuevo["ficheros"]:
             conocida = antes["vistos"].get(f["ruta"])
             # Un .php que ya estaba y cambia no cuenta: las cachés se reescriben solas (ADR 0023).
             if conocida is not None and (f["que"] == "php" or conocida == f["huella"]):
                 continue
-            if incompleta and f["cambio"] < antes["momento"]:
+            if conocida is None and _no_es_nuevo(f, antes, nuevo["ajustes"]):
                 continue
-            cambios.append((f["ruta"], f["que"], "nuevo" if conocida is None else "cambiado", f["cambio"]))
-        cambios += [(ruta, "carpeta", "sin-permiso", ahora) for ruta in _escondidas(sin_permiso, antes, nuevo)]
+            cambio = (f["ruta"], f["que"], "nuevo" if conocida is None else "cambiado", f["cambio"])
+            (otros if f["que"] == "enlace" else ficheros).append(cambio)
+        topes = {ruta: cuando for ruta, cuando in antes["topes"].items() if 0 <= ahora - cuando < RECORDAR_TOPES}
+        if nuevo["ajustes"] == antes["ajustes"]:
+            otros = [(ruta, "carpeta", CAMBIO[motivo], ahora) for ruta, motivo in notas
+                     if _ha_dejado_de_verse(ruta, motivo, antes, topes)] + otros
         if nuevo["parcial"]:  # lo que no ha salido puede seguir ahí
             for ruta, huella in antes["vistos"].items():
                 if len(vistos) >= MAXIMO_VISTOS:
                     break
                 vistos.setdefault(ruta, huella)
-    estado["subidas"] = {"vistos": vistos, "momento": ahora, "ajustes": nuevo["ajustes"], "parcial": nuevo["parcial"],
-                         "carpetas": list(nuevo["carpetas"]), "sin_permiso": sin_permiso}
+        if nuevo["parcial"] or nuevo["cuantas_carpetas"] > len(carpetas):
+            carpetas = list(dict.fromkeys([*carpetas, *antes["carpetas"]]))[:MAXIMO_CARPETAS]
+    topes.update({ruta: ahora for ruta, motivo in notas if motivo == "tope"})
+    contados = sum(f["que"] != "enlace" for f in nuevo["ficheros"])
+    estado["subidas"] = {"vistos": vistos, "momento": ahora, "ajustes": nuevo["ajustes"], "carpetas": carpetas,
+                         "incompleta": contados < nuevo["cuantos"], "notas": notas, "topes": topes}
     if antes is not None and isinstance(antes.get("callados"), list):
         estado["subidas"]["callados"] = antes["callados"]
-    _apuntar_dia(nuevo, sin_permiso, len(cambios), estado, momento)
-    return [_evento(momento, *cambio, len(cambios)) for cambio in cambios[:MAXIMO_EVENTOS]]
+    _apuntar_dia(nuevo, [r for r, motivo in notas if motivo == "permiso"], len(ficheros), estado, momento)
+    return [
+        *(_evento(momento, *cambio, len(ficheros)) for cambio in ficheros[:MAXIMO_EVENTOS]),
+        *(_evento(momento, *cambio, len(otros)) for cambio in otros[:MAXIMO_NOTAS]),
+    ]
 
 
-def _escondidas(sin_permiso: "list[str]", antes: dict, nuevo: dict) -> "list[str]":
-    """Carpetas de las subidas que ya no se pueden mirar. Solo si antes se podía con todas: hay webs que las crean
-    siempre así, y entonces no dice nada. Quien esconde la suya con mkdir en 0700 es el único que lo hace."""
-    if antes["sin_permiso"] or nuevo["ajustes"] != antes["ajustes"]:
-        return []
-    conocidas = tuple(str(c) for c in antes["carpetas"])
-    return [r for r in sin_permiso if r in conocidas or r.startswith(tuple(c + "/" for c in conocidas))]
+def _no_es_nuevo(fichero: dict, antes: dict, ajustes: str) -> bool:
+    """Si algo que no se conocía pudo estar ahí sin que se viera."""
+    ruta, es_viejo = fichero["ruta"], fichero["cambio"] < antes["momento"]
+    if fichero["que"] == "enlace":
+        return es_viejo  # su fecha es la suya: crearlo o moverlo la cambia. Solo se mandan los más nuevos
+    # Alguien le ha dado permiso a Atalaya. Con «chmod -R» todo cambia de fecha, así que la fecha no dice nada.
+    if any(motivo == "permiso" and _bajo(ruta, nota) for nota, motivo in antes["notas"]):
+        return True
+    vigilada = any(_bajo(ruta, carpeta) for carpeta in antes["carpetas"])
+    if ajustes != antes["ajustes"]:
+        return es_viejo or not vigilada
+    a_medias = any(motivo == "tope" and _bajo(ruta, nota) for nota, motivo in antes["notas"])
+    return es_viejo and (antes["incompleta"] or a_medias)
+
+
+def _ha_dejado_de_verse(ruta: str, motivo: str, antes: dict, topes: dict) -> bool:
+    """Si es una forma nueva de esconder algo en un sitio que hasta ahora se miraba."""
+    if motivo not in CAMBIO or [ruta, motivo] in antes["notas"]:
+        return False
+    if motivo == "tope":
+        return ruta not in topes
+    if any(_bajo(carpeta, ruta) for carpeta in antes["carpetas"]):  # la carpeta vigilada, o una de encima
+        return True
+    # Dentro de una vigilada. Hay webs que las crean siempre sin permiso para los demás: si ya las había, no dice nada.
+    return motivo == "permiso" and any(
+        _bajo(ruta, carpeta) and not any(m == "permiso" and _bajo(nota, carpeta) for nota, m in antes["notas"])
+        for carpeta in antes["carpetas"]
+    )
 
 
 def _apuntar_dia(nuevo: dict, sin_permiso: "list[str]", cuantos: int, estado: dict, momento: datetime) -> None:
@@ -90,7 +135,8 @@ def _apuntar_dia(nuevo: dict, sin_permiso: "list[str]", cuantos: int, estado: di
 def callar(estado: dict, eventos: "list[Evento]") -> None:
     """Guarda los eventos cuyo aviso no ha salido (la salida estaba llena), para la pasada siguiente."""
     if eventos and isinstance(estado["subidas"], dict):
-        estado["subidas"]["callados"] = [[e.momento.isoformat(), dict(e.datos)] for e in eventos[:MAXIMO_EVENTOS]]
+        guardar = eventos[:MAXIMO_EVENTOS + MAXIMO_NOTAS]
+        estado["subidas"]["callados"] = [[e.momento.isoformat(), dict(e.datos)] for e in guardar]
 
 
 def vuelven(estado: dict) -> "list[Evento]":

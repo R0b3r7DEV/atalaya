@@ -24,7 +24,7 @@ sudo atalaya comprobar
 | El usuario de la web prueba `sudo` o `su` y no le dejan | Crítico |
 | El usuario de la web está conectado a un puerto raro de internet | Urgente |
 | Un programa nuevo en una carpeta de subidas (`.php`, `.phtml`…), o un `.htaccess` o `.user.ini` que cambia qué se ejecuta | Crítico |
-| Una carpeta de subidas que Atalaya ya no puede mirar | Urgente |
+| Un sitio de las subidas que Atalaya no puede mirar: una carpeta que se cierra, un enlace a otro sitio o demasiadas carpetas | Urgente |
 
 Las cuatro primeras se miran cada minuto. El aviso suele llegar en unos 2 minutos, más lo que tarde el correo. Las
 carpetas de subidas se miran cada 15 minutos.
@@ -50,7 +50,8 @@ carpetas_subidas = /home/ana/web/fotos, /opt/tienda/adjuntos
 ```
 
 Las mira la cuenta `nobody`, que no puede hacer nada en el servidor. Por eso no entra en las carpetas cerradas a los
-demás usuarios, y `comprobar` te dirá cuáles son.
+demás usuarios, y `comprobar` te dirá cuáles son. Tampoco sigue enlaces: si tus subidas son un enlace a otro disco, pon
+la carpeta de verdad en `carpetas_subidas`.
 
 ## Qué hacer si avisa
 
@@ -119,8 +120,8 @@ subidas_ignorar = /var/www/web/sites/default/files/php/twig/*
 
 Lo que ignores deja de verse, también si lo pone un atacante. Ignora la carpeta más pequeña que puedas.
 
-Para apagar todo lo de la web (no lo recomendamos): `activa = no` en `[web]`; solo las subidas, `subidas = no`. Lo de `sudo` y `su` es una entrada aparte,
-`[entrada.sudo]`.
+Para apagar todo lo de la web (no lo recomendamos): `activa = no` en `[web]`; solo las subidas, `subidas = no`. Lo de
+`sudo` y `su` es una entrada aparte, `[entrada.sudo]`.
 
 Después de cualquier cambio, `sudo atalaya comprobar`.
 
@@ -131,6 +132,7 @@ Después de cualquier cambio, `sudo atalaya comprobar`.
   y se conecta por un puerto normal, como el 443.
 - **Un `.php` fuera de las subidas,** en un tema o un plugin por ejemplo: ahí los pone cada actualización.
 - **Un `.php` de las subidas que ya estaba y cambia.** Las cachés lo hacen todo el tiempo.
+- **Un `.php` que se sube, se usa y se borra en menos de 15 minutos.** Puedes bajar el plazo: `subidas_cada = 5m`.
 - **Los contenedores** (Docker, Podman). Si hay alguno en marcha, `comprobar` lo dice.
 - **Los servicios de usuario** (`systemctl --user`) y lo que se lanza a mano en una sesión, como `node app.js` dentro de
   `tmux`. Una web tiene que ser un servicio del sistema.

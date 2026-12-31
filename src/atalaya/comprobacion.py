@@ -252,9 +252,19 @@ def subidas(ajustes_web, hacer=None) -> "list[Resultado]":
     por_que = {
         "permiso": "no se puede mirar: la cuenta «nobody» no tiene permiso. Un fichero PHP ahí dentro no se vería.",
         "enlace": "es un enlace y no se sigue: pon la carpeta de verdad en carpetas_subidas, en la sección [web].",
+        "tope": "tiene demasiadas carpetas y no se han mirado todas.",
+        "codigo": "no se mira: parece el código de una aplicación conocida (Moodle o phpBB), no de subidas.",
         "no-existe": "no existe (carpetas_subidas, en la sección [web]).",
     }
-    resultados += [Resultado(AVISO, f"{n['ruta']} {por_que[n['motivo']]}") for n in datos["sin_ver"]]
+    resultados += [Resultado(NOTA if n["motivo"] == "codigo" else AVISO, f"{n['ruta']} {por_que[n['motivo']]}")
+                   for n in datos["sin_ver"]]
+    enlaces = [f["ruta"] for f in datos["ficheros"] if f["que"] == "enlace"]
+    if enlaces:
+        mas = f" y {len(enlaces) - 3} más" if len(enlaces) > 3 else ""
+        resultados.append(Resultado(AVISO, (
+            f"Hay enlaces a otros sitios dentro de las subidas, y no se siguen: {', '.join(enlaces[:3])}{mas}. Si son "
+            "tuyos, pon las carpetas de verdad en carpetas_subidas, en la sección [web]."
+        )))
     for cache in dict.fromkeys(filter(None, (twig(f["ruta"]) for f in datos["ficheros"]))):
         resultados.append(Resultado(AVISO, (
             "Si esa web usa Drupal, guarda ahí PHP de su caché y avisará cada vez que cambie. En la sección [web]: "
