@@ -27,7 +27,7 @@ InaccessiblePaths=-/etc/atalaya/credenciales -/var/lib/atalaya/envio -/var/lib/a
 # clave en ~www-data/.ssh/authorized_keys (puesta desde una webshell) es justo lo que la foto tiene que ver.
 # De /etc/ssh, solo la configuración de sshd (la foto guarda su huella); las claves privadas del servidor, no.
 TemporaryFileSystem=/etc/ssh:ro
-BindReadOnlyPaths=/etc/ssh/sshd_config -/etc/ssh/sshd_config.d
+BindReadOnlyPaths=-/etc/ssh/sshd_config -/etc/ssh/sshd_config.d
 PrivateTmp=yes
 PrivateDevices=yes
 # Sin PrivateNetwork: los puertos (/proc/net) y nftables son los del sistema. Pero sin conectar a nada.
