@@ -105,6 +105,9 @@ Una regla solo recibe los eventos de la pasada en curso, pero el `contexto` le d
   «no hay nadie»; `None` es «no se sabe» (loginctl no ha funcionado): en ese caso, no supongas que no hay nadie.
 - `contexto.arranque`: cuándo arrancó el servidor, o `None`.
 
+- `contexto.usuarios_web`: los usuarios con los que corren los servicios web
+  ([ADR 0023](adr/0023-acceso-por-la-web.md)). Vacío si no hay ninguno.
+
 La regla no guarda estado propio: lo que necesite recordar, lo saca de ahí. Así una regla de cliente puede juntar
 varias cosas (una shell bajo el servidor web y, después, un usuario nuevo) sin escribir nada.
 

@@ -108,6 +108,9 @@ alcance**: ningún programa del propio servidor puede protegerse de root. Lo que
 
 - **Avisar al entrar:** el aviso de una entrada por SSH sale en el mismo ciclo en que se ve, antes de que el
   atacante tenga tiempo de tocar nada.
+- **Verlo antes de que sea root:** quien entra por la web empieza con el usuario del servidor web. Una shell, un programa
+  en una carpeta temporal o un `sudo` fallido suyos se avisan en un par de minutos
+  ([ADR 0023](0023-acceso-por-la-web.md)).
 - **R23. El silencio también avisa:** el parte diario funciona como latido. Si un día no llega, algo pasa.
   Además, sale un correo cuando paran Atalaya o se apaga el servidor, y un servicio de fuera avisa si deja de recibir
   el latido de cada minuto ([ADR 0022](0022-latido.md)).

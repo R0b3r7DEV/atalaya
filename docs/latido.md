@@ -65,8 +65,7 @@ cualquier página.
 - la configuración tiene errores. En ese caso **tampoco sale el correo de parada**: tras cambiarla, lanza siempre
   `sudo atalaya comprobar`.
 
-Vuelve a latir solo en cuanto se arregla. La parte `procesos` pasa una vez por hora: si falla, para no esperar a la
-siguiente, `sudo systemctl start atalaya-procesos`.
+Vuelve a latir solo en cuanto se arregla, en un minuto o dos.
 
 ## Cambios
 

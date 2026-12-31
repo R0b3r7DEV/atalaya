@@ -29,8 +29,8 @@ llegar, es el servicio el que avisa, por su propio canal. Sirve cualquiera que f
 **Solo late si vigila de verdad.** Antes de cada visita comprueba:
 
 - que los temporizadores `recoger`, `sistema`, `procesos` y `analizar` están activos;
-- que la última pasada de cada uno acabó bien y no es vieja: 10 minutos, y 2 horas para `procesos`, que pasa cada
-  hora. Tras arrancar, se les da ese mismo tiempo para la primera;
+- que la última pasada de cada uno acabó bien y no es vieja: 10 minutos. Tras arrancar, se les da ese mismo tiempo para
+  la primera (`procesos` pasaba cada hora y tenía 2 horas, hasta el [ADR 0023](0023-acceso-por-la-web.md));
 - si el correo está configurado, que no lleva más de una hora fallando.
 
 Si algo falla, **se calla**. No manda «ha fallado», porque no todos los servicios lo entienden y callarse vale con
@@ -103,9 +103,8 @@ salida que los demás avisos y un cerrojo, para no pisarse con `atalaya-envio`.
   si el servidor tarda.
 - **Un correo en cada reinicio**, también en los de mantenimiento.
 
-- **Actualizar puede cortar una pasada a medias.** El latido se calla hasta la siguiente: un minuto, o una
-  hora si la cortada es la de `procesos`. Entonces el servicio de fuera da una falsa alarma. Es raro, porque esa pasada
-  es corta.
+- **Actualizar puede cortar una pasada a medias.** El latido se calla hasta la siguiente, un minuto. Con el margen
+  de 5 que se recomienda, el servicio de fuera no llega a avisar.
 
 ## Comprobado antes de decidir
 
