@@ -233,6 +233,14 @@ class Fantasma(unittest.TestCase):
         [despues] = evaluar([usuario_nuevo(0)], recientes=[shell(1)], conectados=())
         self.assertIn("Lo más probable", despues.cuerpo)
 
+    def test_el_fantasma_dice_si_antes_aparecio_un_php_en_las_subidas(self):
+        php = Evento("web.fichero", AHORA - timedelta(minutes=20), "subidas", {
+            "ruta": "/srv/a/uploads/x.php", "que": "php", "cambio": "nuevo", "cuando": "2026-12-28T11:35:00", "cuantos": 1})
+        [aviso] = evaluar([usuario_nuevo(0)], recientes=[php], conectados=())
+        self.assertIn("A las 11:40 se vio un fichero PHP nuevo en las subidas de la web (/srv/a/uploads/x.php): lo más "
+                      "probable es que haya entrado por la web.", aviso.cuerpo)
+        self.assertNotIn("Lo más probable", aviso.cuerpo)
+
     def test_no_hay_fantasma_si_hay_alguien_conectado(self):
         self.assertEqual(evaluar([usuario_nuevo(30)]), [])
 

@@ -53,6 +53,7 @@ class Leido:
     sin_vigilar: bool = False  # si se ha buscado el software que apt no actualiza (ADR 0019)
     conectados: str = "no se mira (sin foto)"  # quién está conectado, como lo vería el analizador (ADR 0020)
     web: str = "no se mira"  # los servicios web que se vigilan por dentro (ADR 0023)
+    subidas: str = "no se miran"  # sus carpetas de subidas y los programas que hay hoy
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -61,7 +62,8 @@ class Leido:
 
 def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=None, hacer_medidas=None,
          dueno: int = 0, hasta: str = "/", permitidas=None, hacer_actualizaciones=None, hacer_servicios=None,
-         hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, hacer_web=None):
+         hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, hacer_web=None,
+         hacer_subidas=None):
     """Lee como el recolector, sin escribir nada. Devuelve (Leido, lote en memoria).
 
     Lanza ErrorConfiguracion si la configuración no vale, igual que el recolector.
@@ -69,7 +71,7 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
     from .analizador import lotes
     from .nucleo import entradas as entradas_
     from .recolector import actualizaciones, ajustes, dpkg, foto, journald, medidas, procesos, seguir, sesiones
-    from .recolector import sin_vigilar, web
+    from .recolector import sin_vigilar, subidas, web
 
     journalctl = journalctl or journald.JOURNALCTL
     hacer_foto = hacer_foto or foto.hacer
@@ -79,6 +81,7 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
     hacer_sin_vigilar = hacer_sin_vigilar or sin_vigilar.hacer
     hacer_sesiones = hacer_sesiones or sesiones.hacer
     hacer_web = hacer_web or web.mirar
+    hacer_subidas = hacer_subidas or subidas.hacer
     indice_dpkg = indice_dpkg or dpkg.sin_guardar  # simular no escribe nada: ni la caché del índice
     leidos = ajustes.leer_todo(carpeta, dueno, hasta, permitidas or entradas_.PERMITIDAS)
     resultado = Leido()
@@ -153,8 +156,31 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
         except (OSError, ValueError, lotes.LoteInvalido) as error:
             resultado.web = "no se sabe"
             resultado.problemas.append(limpiar(f"servicios web: {error}", 300))
+    if leidos.web.subidas:
+        try:
+            de_que = (leidos.web.carpetas_subidas, leidos.web.subidas_ignorar)
+            datos_subidas, problemas = hacer_subidas(*de_que)
+            resultado.problemas.extend(limpiar(problema, 300) for problema in problemas)
+            resultado.subidas = "no se sabe"
+            if datos_subidas is not None:
+                lote.subidas = lotes._subidas({**datos_subidas, "ajustes": subidas.huella_ajustes(*de_que)})
+                resultado.subidas = _de_las_subidas(datos_subidas)
+        except (OSError, ValueError, lotes.LoteInvalido) as error:
+            resultado.problemas.append(limpiar(f"subidas de la web: {error}", 300))
     lote.problemas = list(resultado.problemas)
     return resultado, lote
+
+
+def _de_las_subidas(datos: dict) -> str:
+    """Cuántas carpetas, y qué hay hoy en ellas. No dice que sea nuevo: eso lo sabe el analizador."""
+    if not datos["cuantas_carpetas"]:
+        return "no hay ninguna"
+    cuantos, rutas = datos["cuantos"], [f["ruta"] for f in datos["ficheros"][:3]]
+    if not cuantos:
+        return f"{datos['cuantas_carpetas']}, sin ningún fichero que pueda ejecutar código"
+    return (f"{datos['cuantas_carpetas']}, con {cuantos} "
+            f"{'fichero que puede' if cuantos == 1 else 'ficheros que pueden'} ejecutar código: {', '.join(rutas)}"
+            + (f" y {cuantos - len(rutas)} más" if cuantos > len(rutas) else ""))
 
 
 # --- En el hijo, como atalaya ------------------------------------------------------------------------------------
@@ -313,6 +339,7 @@ def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str,
     lineas.append(f"  servicios con librerías viejas: {'sí' if leido.servicios else 'no'}.")
     lineas.append(f"  software que apt no actualiza: {'sí' if leido.sin_vigilar else 'no'}.")
     lineas.append(f"  dentro de los servicios web: {limpiar(leido.web, 300)}.")
+    lineas.append(f"  carpetas de subidas de la web: {limpiar(leido.subidas, 800)}.")
     lineas.append(f"  quién está conectado: {limpiar(leido.conectados, 100)}.")
     lineas.append("")
     lineas.append(f"Aplica {_veces(len(respuesta['reglas']), 'regla')}:")

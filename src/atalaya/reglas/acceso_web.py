@@ -2,7 +2,8 @@
 
 Quien aprovecha un fallo de la web ejecuta órdenes con su usuario. Se ve en cuatro cosas: una shell dentro del servicio
 web, un programa que corre desde una carpeta temporal o ya borrado, un intento fallido de sudo o su, y una conexión a un
-puerto raro de internet. Las tres primeras son CRITICO: una web sana no las hace. La conexión sola es URGENTE, porque hay
+puerto raro de internet. Y deja un programa en una carpeta de subidas, para volver cuando quiera. Las tres primeras
+y el programa son CRITICO: una web sana no las hace. La conexión sola es URGENTE, porque hay
 aplicaciones que usan sus propios puertos.
 
 Todo lo de un servicio en una pasada sale en un solo aviso. La clave lleva el servicio y las señales, no el número del
@@ -10,6 +11,7 @@ proceso: una shell nueva cada minuto no manda un correo cada minuto.
 """
 
 import fnmatch
+import hashlib
 import os
 import re
 import shlex
@@ -138,10 +140,96 @@ def _conexion(conexiones: "list[Evento]") -> Aviso:
     )
 
 
+# --- Las carpetas de subidas ---------------------------------------------------------------------------------
+
+_RARO = re.compile(r"(?:(/.*)/\(nombre|\(ruta) rar[oa], inodo ([0-9]+)\)(?:/.*)?")
+_TWIG = re.compile(r"(/.+/files/php/twig)/.+")  # la caché de Drupal
+_PARA_IGNORAR = re.compile(r"/[^/*]+/[^/*]+/[A-Za-z0-9._/@+ -]+")  # sin comas, corchetes ni nada que cambie la opción
+MAXIMO_ORDEN = 280  # una línea del cuerpo se corta a 300: una orden a medias es peor que ninguna
+
+
+def twig(ruta: str) -> "str | None":
+    """Lo que hay que poner en subidas_ignorar si «ruta» es de la caché de Drupal. También lo usa «comprobar»."""
+    encontrado = _TWIG.fullmatch(ruta)
+    return f"{encontrado[1]}/*" if encontrado else None
+
+
+def describir_fichero(evento: Evento) -> str:
+    que, cambio = _dato(evento, "que"), _dato(evento, "cambio")
+    nombre = {"htaccess": ".htaccess", "ini": ".user.ini"}.get(que)
+    return f"un {nombre} {cambio}" if nombre else "un fichero PHP nuevo"
+
+
+def _hora_de(evento: Evento) -> str:
+    fecha, _, hora = _dato(evento, "cuando").partition("T")
+    return f"{fecha[8:10]}/{fecha[5:7]} a las {hora[:5]}"
+
+
+def _orden(texto: str) -> "list[str]":
+    return [texto] if len(texto) <= MAXIMO_ORDEN else []
+
+
+def _subidas(eventos: "list[Evento]") -> Aviso:
+    escondidas = [e for e in eventos if _dato(e, "que") == "carpeta"]
+    ficheros = [e for e in eventos if _dato(e, "que") != "carpeta"]
+    huella = hashlib.sha256("\n".join(sorted(f"{_dato(e, 'ruta')} {_dato(e, 'cuando')}" for e in eventos)).encode())
+    clave = f"web.fichero:{huella.hexdigest()[:16]}"
+    if not ficheros:
+        ruta = _dato(escondidas[0], "ruta")
+        return Aviso(
+            tipo="web.fichero", gravedad=Gravedad.URGENTE, clave=clave,
+            titulo="Una carpeta de las subidas de la web ya no se puede mirar" if len(escondidas) == 1 else
+                   f"{len(escondidas)} carpetas de las subidas de la web ya no se pueden mirar",
+            cuerpo="\n".join([
+                *(_dato(e, "ruta") for e in escondidas[:MAXIMO_LINEAS]),
+                "Hasta ahora Atalaya podía entrar en todas. Quitar los permisos a una carpeta es una forma de esconder "
+                "un programa dentro. También puede ser un cambio de tu aplicación.",
+                *_orden(f"- Mira qué hay: sudo ls -la -- {shlex.quote(ruta)}"),
+            ]),
+        )
+    cuantos = max([len(ficheros), *(e.datos["cuantos"] for e in ficheros if type(e.datos.get("cuantos")) is int)])
+    cuantos = max(cuantos - len(escondidas), len(ficheros))
+    ques = {_dato(e, "que") for e in ficheros}
+    if cuantos == 1:
+        que = describir_fichero(ficheros[0])
+    else:
+        que = f"{cuantos} ficheros {'PHP nuevos' if ques == {'php'} else 'que ejecutan código'}"
+    cuerpo = [f"{_dato(e, 'ruta')} ({_hora_de(e)})" for e in ficheros[:MAXIMO_LINEAS]]
+    if cuantos > len(cuerpo):
+        cuerpo.append(f"Y {cuantos - len(cuerpo)} más.")
+    if "php" in ques:
+        cuerpo.append("En una carpeta de subidas van fotos y documentos, no programas. Es lo que deja quien aprovecha un "
+                      "fallo de la web para volver cuando quiera.")
+    if ques - {"php"}:
+        cuerpo.append("Un .htaccess o un .user.ini puede hacer que una foto se ejecute como si fuera un programa.")
+    cuerpo += [f"Ya no se puede mirar en {_dato(e, 'ruta')}: puede haber algo escondido." for e in escondidas[:3]]
+    cuerpo.append("Qué hacer ya:")
+    primero = next((e for e in ficheros if _dato(e, "que") == "php"), ficheros[0])
+    ruta = _dato(primero, "ruta")
+    raro = _RARO.fullmatch(ruta)
+    if raro:
+        donde_ = shlex.quote(raro[1]) if raro[1] else "/var/www /srv"
+        cuerpo += _orden(f"- Mira cuál es: sudo find {donde_} -xdev -inum {raro[2]}")
+    else:
+        cuerpo += _orden(f"- Mira de quién es y de cuándo: sudo stat -- {shlex.quote(ruta)}")
+    cuerpo.append("- No lo abras en el navegador: se ejecutaría.")
+    cuerpo.append("- No lo borres todavía: su fecha y los registros de la web dicen por dónde han entrado.")
+    if not raro and _dato(primero, "que") == "php":
+        cuerpo += _orden(f"- Para que deje de funcionar: sudo chmod 000 -- {shlex.quote(ruta)} (si es un enlace, no: "
+                         "cambiaría el fichero al que apunta)")
+    ignorar = twig(ruta) or (ruta if _PARA_IGNORAR.fullmatch(ruta) else None)
+    if ignorar and not raro:
+        de_quien = "Es la caché de Drupal. Si usas Drupal" if twig(ruta) else "Si lo ha puesto tu aplicación"
+        cuerpo += _orden(f"{de_quien}, para que no avise, en la sección [web]: subidas_ignorar = {ignorar}")
+    return Aviso(tipo="web.fichero", gravedad=Gravedad.CRITICO, clave=clave, cuerpo="\n".join(cuerpo),
+                 titulo=f"Posible intruso por la web: {que} en las subidas")
+
+
 def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> Iterator[Aviso]:
     servicios: "dict[str, list[Evento]]" = {}
     fallos: "dict[str, list[Evento]]" = {}
     conexiones: "dict[str, list[Evento]]" = {}
+    ficheros: "list[Evento]" = []
     # Una aplicación propia puede correr con la cuenta de una persona: si está conectada, el fallo de sudo es suyo.
     sospechosos = contexto.usuarios_web - {str(s.get("usuario")) for s in contexto.conectados or ()}
     for evento in eventos:
@@ -151,6 +239,10 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
             fallos.setdefault(_dato(evento, "usuario"), []).append(evento)
         elif evento.tipo == "web.conexion":
             conexiones.setdefault(_dato(evento, "usuario"), []).append(evento)
+        elif evento.tipo == "web.fichero":
+            ficheros.append(evento)
+    if ficheros:
+        yield _subidas(ficheros)
     contados = set()
     for procesos in servicios.values():
         usuarios = _unicos(_dato(p, "usuario") for p in procesos)

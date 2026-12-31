@@ -353,6 +353,11 @@ def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]
 # --- El lado de root -----------------------------------------------------------------------------------------
 
 
+def huella_ajustes(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]") -> str:
+    """Si cambia qué se mira, lo que aparezca por eso no es nuevo: con esto lo sabe el analizador."""
+    return hashlib.sha256(json.dumps([sorted(extra), sorted(ignorar)]).encode("utf-8")).hexdigest()[:16]
+
+
 def lanzar_hijo(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]") -> "bytes | None":
     return sin_vigilar.lanzar_hijo([*ORDEN, *extra, "--ignorar", *ignorar], TIEMPO_HIJO, MAXIMO_SALIDA)
 

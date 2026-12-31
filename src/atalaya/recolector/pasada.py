@@ -346,9 +346,7 @@ def _subidas(hacer, ajustes_web, previo, momento, resumen) -> "tuple[dict | None
     resumen.problemas.extend(limpiar(problema, 300) for problema in problemas)
     if datos is None:
         return None, ultima, ahora
-    # Si cambia qué se mira, lo que aparezca por eso no es nuevo: el analizador tiene que saberlo.
-    carpetas = json.dumps([sorted(ajustes_web.carpetas_subidas), sorted(ajustes_web.subidas_ignorar)]).encode("utf-8")
-    datos = {**datos, "ajustes": hashlib.sha256(carpetas).hexdigest()[:16]}
+    datos = {**datos, "ajustes": subidas.huella_ajustes(ajustes_web.carpetas_subidas, ajustes_web.subidas_ignorar)}
     huella = hashlib.sha256(json.dumps(datos, sort_keys=True).encode("utf-8")).hexdigest()
     if ultima and ultima["huella"] == huella and 0 <= ahora - ultima["momento"] < CADA_WEB:
         return None, ultima, ahora
