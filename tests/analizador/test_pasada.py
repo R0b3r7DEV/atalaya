@@ -654,6 +654,64 @@ class LasSubidas(ConAnalizador):
             os.close(entrada)
 
 
+class DelLoteAlParteDeLasSubidas(ConAnalizador):
+    """ADR 0023, señal 5: del lote al estado y al parte."""
+
+    def mirar(self, minutos, *nombres):
+        momento = AHORA + timedelta(minutes=minutos)
+        ficheros = [{**LasSubidas.FICHERO, "ruta": f"/srv/a/uploads/{n}", "cambio": int(momento.timestamp())}
+                    for n in nombres]
+        datos = {**LasSubidas.BIEN, "ficheros": ficheros, "cuantos": len(ficheros)}
+        recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
+        entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
+        try:
+            lote.escribir(recogida, entrada, os.getgid(), momento, [], subidas=datos)
+        finally:
+            os.close(recogida)
+            os.close(entrada)
+        self.analizar(momento)
+
+    def avisos(self):
+        return [m["titulo"] for m in self.mensajes() if m["tipo"] == "web.fichero"]
+
+    def test_el_aviso_y_un_solo_aviso(self):
+        self.mirar(0, "a.php")
+        self.assertEqual(self.avisos(), [])
+        self.mirar(15, "a.php", "x.php")
+        self.assertEqual(self.avisos(), ["Posible intruso por la web: un fichero PHP nuevo en las subidas"])
+        self.mirar(30, "a.php", "x.php")
+        self.assertEqual(len(self.avisos()), 1)
+        self.mirar(45, "a.php")
+        self.mirar(50, "a.php", "x.php")  # vuelve a subirlo antes de una hora
+        self.assertEqual(len(self.avisos()), 2)
+
+    def test_si_la_salida_esta_llena_sale_cuando_hay_sitio(self):
+        from unittest import mock
+
+        from atalaya.analizador import salida
+
+        self.mirar(0, "a.php")
+        with mock.patch.object(salida, "MAXIMO_PENDIENTES", 0):
+            self.mirar(15, "a.php", "x.php")
+            self.analizar(AHORA + timedelta(minutes=16))
+        self.assertEqual(self.avisos(), [])
+        self.analizar(AHORA + timedelta(minutes=17))
+        self.assertEqual(len(self.avisos()), 1)
+        self.analizar(AHORA + timedelta(minutes=18))
+        self.assertEqual(len(self.avisos()), 1)
+        self.assertEqual(self.estado()["dias"][AHORA.date().isoformat()]["eventos"]["web.fichero"], 1)
+
+    def test_en_el_parte(self):
+        self.mirar(0, "a.php")
+        self.mirar(15, "a.php", "x.php")
+        self.assertEqual(self.estado()["dias"][AHORA.date().isoformat()]["eventos"]["web.fichero"], 1)
+        self.analizar(AHORA + timedelta(days=1))
+        parte = next(m["cuerpo"] for m in self.mensajes() if m["tipo"] == "atalaya.parte")
+        self.assertIn("Subidas de la web: 1 carpeta vigilada; 2 ficheros que pueden ejecutar código, 1 nuevo ese día. "
+                      "Sin permiso para mirar en: /srv/b.", parte)
+        self.assertNotIn("web.fichero", parte)
+
+
 class DelLoteAlAvisoDeLaWeb(ConAnalizador):
     """ADR 0023: lo que hay dentro del servicio web, del lote al aviso."""
 

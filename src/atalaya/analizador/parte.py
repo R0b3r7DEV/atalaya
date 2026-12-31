@@ -22,6 +22,7 @@ NOMBRES = {
     "fail2ban.baneo": "baneos de fail2ban", "fail2ban.estado": "arranques y paradas de fail2ban",
     "sudo.fallo": "intentos fallidos de sudo o su",
     "web.proceso": "programas raros dentro de la web", "web.conexion": "conexiones raras de la web",
+    "web.fichero": "ficheros raros en las subidas de la web",
     "nftables.paquete": "paquetes apuntados por nftables",
     "recursos.disco": "medidas de los discos", "recursos.carga": "medidas de la carga",
     "sistema.actualizaciones": "comprobaciones de si el servidor está al día",
@@ -49,7 +50,9 @@ def juntar(dias: "list[dict]") -> dict:
             elif clave in ("actualizaciones", "servicios_viejos", "sin_vigilar"):
                 if valor:
                     total[clave] = dict(valor)  # lo último que se supo
-
+            elif clave == "subidas":
+                if valor:
+                    total[clave] = {**valor, "nuevos": _numero(total[clave], "nuevos") + _numero(valor, "nuevos")}
             elif clave == "vigila_desde_hoy":
                 total[clave].extend(v for v in valor if v not in total[clave])
             elif clave == "discos":
@@ -63,6 +66,29 @@ def juntar(dias: "list[dict]") -> dict:
             elif isinstance(valor, list):
                 total[clave].extend(valor)
     return total
+
+
+def _numero(datos: dict, clave: str) -> int:
+    return datos[clave] if type(datos.get(clave)) is int else 0
+
+
+def subidas(datos: dict, cuando: str) -> "str | None":
+    """La línea de las carpetas de subidas (ADR 0023); None si no hay ninguna web."""
+    carpetas, ficheros, nuevos = (_numero(datos, c) for c in ("carpetas", "ficheros", "nuevos"))
+    sin_ver = [str(r) for r in datos["sin_ver"]] if isinstance(datos.get("sin_ver"), list) else []
+    if not carpetas and not sin_ver:
+        return None
+    linea = f"Subidas de la web: {carpetas} {'carpeta vigilada' if carpetas == 1 else 'carpetas vigiladas'}; "
+    if ficheros or nuevos:
+        linea += (f"{ficheros} {'fichero que puede' if ficheros == 1 else 'ficheros que pueden'} ejecutar código, "
+                  f"{nuevos or 'ninguno'} {'nuevo' if nuevos < 2 else 'nuevos'} {cuando}.")
+    else:
+        linea += "ningún fichero que pueda ejecutar código."
+    if datos.get("parcial"):
+        linea += " Son demasiadas y no se ha llegado a mirar todo."
+    if sin_ver:
+        linea += f" Sin permiso para mirar en: {', '.join(sin_ver)}."
+    return linea
 
 
 def _dias(n) -> str:
@@ -163,12 +189,13 @@ def _cuerpo(dia: dict, ultima_foto: "datetime | None", cupo: int, nombre_pais, p
     nuevos = [fotos.NOMBRES_SITIOS[s] for s in dia["vigila_desde_hoy"] if s in fotos.NOMBRES_SITIOS]
     if nuevos:
         lineas.append("Atalaya vigila desde hoy: " + ", ".join(nuevos) + ".")
-    for linea in (al_dia(dia["actualizaciones"], dia["servicios_viejos"]), sin_vigilar(dia["sin_vigilar"])):
+    for linea in (al_dia(dia["actualizaciones"], dia["servicios_viejos"]), sin_vigilar(dia["sin_vigilar"]),
+                  subidas(dia["subidas"], "ese día" if por_dia is None else "esa semana")):
         if linea:
             lineas.append(linea)
     propios = ("ssh.entrada", "ssh.fallo", "fail2ban.baneo", "nftables.paquete", "recursos.disco", "recursos.carga",
                "sistema.actualizaciones", "sistema.servicios_viejos", "sistema.sin_vigilar",
-               "sistema.sin_vigilar_resumen")
+               "sistema.sin_vigilar_resumen", "web.fichero")
     otros = {NOMBRES.get(t, t): n for t, n in dia["eventos"].items() if t not in propios}
     if otros:
         lineas.append("Otros eventos: " + _lista(otros, 10) + ".")

@@ -42,6 +42,8 @@ def _de_quien(evento: Evento) -> "str | None":
         return f"{evento.tipo}:{evento.datos.get('usuario')}"
     if evento.tipo in ("sudo.fallo", "web.conexion", "web.proceso"):
         return f"{evento.tipo}:{evento.datos.get('servicio', evento.datos.get('usuario'))}"
+    if evento.tipo == "web.fichero":
+        return evento.tipo
     return en_masa(str(evento.datos.get("ruta", "")))
 
 
