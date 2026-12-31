@@ -86,6 +86,19 @@ avisa nunca, porque muchos servidores renuevan sus procesos. Una shell sí.
 También hay que añadir un nginx o un Apache que no sea el programa principal de su servicio, por ejemplo si lo lanza un
 guion o supervisor.
 
+## Si actualizas desde una versión anterior
+
+Los intentos de `sudo` y `su` se leen con una entrada, `[entrada.sudo]`, que viene en el `atalaya.conf` del paquete. Si al
+actualizar conservaste el tuyo, te falta, y `comprobar` lo avisa. Ponla en un fichero de `/etc/atalaya/conf.d/`, por
+ejemplo `50-sudo.conf`:
+
+```ini
+[entrada.sudo]
+tipo = journald
+fuente = sudo_journald
+unidad = sudo
+```
+
 ## Avisos falsos
 
 **Una tarea larga que lanza la web** (convertir vídeos, un CGI en Perl). Dile qué programa es normal, y en qué servicio:
