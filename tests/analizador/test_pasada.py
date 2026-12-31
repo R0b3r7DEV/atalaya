@@ -639,6 +639,10 @@ class DelLoteAlAvisoDeLaWeb(ConAnalizador):
         self.analizar(momento)
         return [m["tipo"] for m in self.mensajes()]
 
+    def sin_lote(self, minutos):
+        self.analizar(AHORA + timedelta(minutes=minutos))
+        return [m["tipo"] for m in self.mensajes()]
+
     def test_una_shell_que_sigue_ahi_es_un_solo_aviso(self):
         self.assertEqual(self.mirar(0), [])
         self.assertEqual(self.mirar(1, [7]), ["web.intruso"])
@@ -655,6 +659,30 @@ class DelLoteAlAvisoDeLaWeb(ConAnalizador):
     def test_una_conexion(self):
         self.assertEqual(self.mirar(0, conexiones=[4444]), ["web.conexion"])
 
+    def test_quien_vuelve_antes_de_una_hora_tambien_avisa(self):
+        """El freno calla la segunda shell; si sigue ahí cuando pasa la hora, sale. Aunque no llegue otro lote."""
+        self.assertEqual(self.mirar(0, [7]), ["web.intruso"])
+        self.mirar(10)
+        self.assertEqual(self.mirar(30, [8]), ["web.intruso"])
+        self.assertEqual(self.sin_lote(59), ["web.intruso"])
+        self.assertEqual(self.sin_lote(60), ["web.intruso"] * 2)
+        self.assertEqual(self.sin_lote(61), ["web.intruso"] * 2)
+        self.assertEqual(self.sin_lote(300), ["web.intruso"] * 2)
+        hoy = self.estado()["dias"][AHORA.date().isoformat()]
+        self.assertEqual(hoy["eventos"]["web.proceso"], 2)  # mirarla otra vez no es otro evento
+
+    def test_quien_vuelve_y_se_va_no_avisa_despues(self):
+        self.mirar(0, [7])
+        self.mirar(30, [8])
+        self.mirar(40)
+        self.assertEqual(self.sin_lote(90), ["web.intruso"])
+
+    def test_una_conexion_que_vuelve(self):
+        self.mirar(0, conexiones=[4444])
+        self.mirar(10)
+        self.assertEqual(self.mirar(20, conexiones=[4444]), ["web.conexion"])
+        self.assertEqual(self.sin_lote(61), ["web.conexion"] * 2)
+
     def test_los_usuarios_de_la_web_se_recuerdan_dos_dias(self):
         from atalaya.analizador import pasada
 
@@ -670,8 +698,11 @@ class DelLoteAlAvisoDeLaWeb(ConAnalizador):
         from atalaya.analizador import estado as estados
         from atalaya.analizador import pasada
 
-        for roto in ({"procesos": 3}, {"procesos": [3], "conexiones": [{}]}, {"usuarios": []}):
+        for roto in ({"procesos": 3}, {"procesos": [3], "conexiones": [{}]}, {"usuarios": []},
+                     {"procesos": [{"servicio": 3}], "conexiones": [{}, 3], "callados": [":::", 3, []],
+                      "volver": 0}, {"callados": 3}, {"callados": ["x"], "volver": "x"}):
             estado = {**json.loads(json.dumps(estados.VACIO)), "web": roto}
+            self.assertEqual(pasada._web_callado(estado, AHORA), [])
             uno = lotes.Lote("x", AHORA, web=LaWeb.WEB)
             self.assertEqual([e.tipo for e in pasada._web(uno, estado)], ["web.proceso", "web.conexion"])
 

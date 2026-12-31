@@ -34,6 +34,8 @@ class ConProc(ConCarpeta):
         self.proc = os.path.join(self.carpeta, "proc")
         self.esperas = []
         self.al_esperar = lambda: None
+        self.principales = {}  # servicio -> su proceso principal, según systemd
+        self.preguntas = []
         os.makedirs(self.proc)
 
     def proceso(self, pid, exe, cgroup=FPM, uid=33, padre=100, inicio=5000, nombre="x"):
@@ -55,13 +57,18 @@ class ConProc(ConCarpeta):
     def fpm(self):
         self.proceso(100, "/usr/sbin/php-fpm8.4", uid=0, padre=1, inicio=1000)
         self.proceso(101, "/usr/sbin/php-fpm8.4", inicio=1001)
+        self.principales["php8.4-fpm.service"] = 100
 
     def mirar(self, **opciones):
         def esperar(segundos):
             self.esperas.append(segundos)
             self.al_esperar()
 
-        return web.mirar(Web(**opciones), self.proc, esperar, lambda uid: CUENTAS.get(uid, f"uid{uid}"))
+        def principales(servicios):
+            self.preguntas.append(servicios)
+            return self.principales
+
+        return web.mirar(Web(**opciones), self.proc, esperar, lambda uid: CUENTAS.get(uid, f"uid{uid}"), principales)
 
     def senales(self, **opciones):
         return [(p["programa"], p["senal"]) for p in self.mirar(**opciones)["procesos"]]
@@ -97,6 +104,40 @@ class Servicios(ConProc):
         self.proceso(400, "/usr/bin/python3.13", "0::/system.slice/certbot.service\n", uid=0, padre=1)
         self.proceso(401, "/usr/sbin/nginx", "0::/system.slice/certbot.service\n", uid=0, padre=400)
         self.assertEqual(self.mirar(), web.NADA)
+
+    def test_un_nginx_lanzado_desde_cron_no_hace_web_a_cron(self):
+        """Si no, cualquiera con un crontab podría hacer pasar las copias de root por un intruso."""
+        cron = "0::/system.slice/cron.service\n"
+        self.proceso(50, "/usr/sbin/cron", cron, uid=0, padre=1)
+        self.proceso(600, "/home/deploy/nginx", cron, uid=1000, padre=1)
+        self.proceso(601, "/usr/sbin/nginx", cron, uid=1000, padre=1)
+        self.proceso(700, "/usr/bin/dash", cron, uid=0, padre=50)
+        self.principales["cron.service"] = 50
+        self.assertEqual(self.mirar(), web.NADA)
+
+    def test_un_servicio_sin_proceso_principal(self):
+        """Los de /etc/init.d: systemd no sabe cuál es (0)."""
+        self.proceso(200, "/usr/sbin/nginx", NGINX, uid=0, padre=1)
+        self.principales["nginx.service"] = 0
+        self.assertEqual(self.mirar()["servicios"], ["nginx.service"])
+
+    def test_solo_pregunta_por_los_que_pueden_ser_una_web(self):
+        self.proceso(300, "/usr/sbin/sshd", "0::/system.slice/ssh.service\n", padre=1)
+        self.mirar()
+        self.assertEqual(self.preguntas, [])
+        self.fpm()
+        self.mirar(servicios=("ssh.service",))
+        self.assertEqual(self.preguntas, [["php8.4-fpm.service", "ssh.service"]])
+
+    def test_lo_que_contesta_systemd(self):
+        def ejecutar(argumentos):
+            self.assertEqual(argumentos[-2:], ["--", "nginx.service"])
+            return b"MainPID=812\nId=nginx.service\n"
+
+        self.assertEqual(web.principales(["nginx.service"], ejecutar), {"nginx.service": 812})
+        self.assertEqual(web.principales(["nginx.service"], lambda a: b"MainPID=x\nId=nginx.service\n"), {})
+        with self.assertRaises(OSError):  # si systemd no contesta se dice, y no se calla
+            web.principales(["nginx.service"], lambda a: None)
 
     def test_ni_contenedores_ni_sesiones(self):
         for n, cgroup in enumerate(("0::/system.slice/docker-abc.scope\n", "1:name=systemd:/nginx.service\n",
@@ -206,8 +247,9 @@ class Procesos(ConProc):
         self.proceso(500, "/tmp/a\nb", nombre="a) S 1 (b\n")
         self.proceso(501, "/tmp/192.0.2.7")
         self.proceso(502, "/tmp/" + "a" * 200)
+        self.proceso(503, "/tmp/203.0.113.9.elf")
         self.assertEqual({p["programa"] for p in self.mirar()["procesos"]}, {"(nombre raro)"})
-        self.assertEqual(len(self.mirar()["procesos"]), 3)
+        self.assertEqual(len(self.mirar()["procesos"]), 4)
 
     def test_el_nombre_del_proceso_no_engana_al_padre(self):
         self.proceso(400, "/usr/sbin/nginx", padre=300, nombre="x) S 1 (y")
@@ -224,6 +266,17 @@ class Procesos(ConProc):
         self.assertEqual(len(procesos), 20)
         self.assertEqual({(p["servicio"], p["senal"]) for p in procesos}, {
             ("php8.4-fpm.service", "shell"), ("php8.4-fpm.service", "temporal"), ("nginx.service", "shell")})
+
+    def test_un_programa_repetido_no_tapa_a_otro(self):
+        """Los que están en «ignorar» también gastan sitio: el recolector no conoce esa opción (R19)."""
+        self.fpm()
+        for pid in range(1000, 1025):
+            self.proceso(pid, "/usr/bin/perl")
+        self.proceso(2000, "/usr/bin/dash")
+        self.assertIn(("/usr/bin/dash", "shell"), self.senales())
+        for pid in range(3000, 3040):  # ni muchos distintos de una clase tapan las otras
+            self.proceso(pid, f"/tmp/x{pid}")
+        self.assertIn(("/usr/bin/dash", "shell"), self.senales())
 
     def test_procesos_a_medias(self):
         self.fpm()
@@ -253,6 +306,7 @@ class AplicacionPropia(ConProc):
         super().setUp()
         self.hz = os.sysconf("SC_CLK_TCK")
         self.proceso(700, "/usr/bin/python3.13", APP, uid=1000, padre=1, inicio=1000)
+        self.principales["app.service"] = 700
 
     def test_solo_si_se_configura(self):
         self.proceso(701, "/usr/bin/dash", APP, uid=1000, inicio=1000 + 60 * self.hz)
@@ -269,6 +323,20 @@ class AplicacionPropia(ConProc):
     def test_lo_que_arranca_con_el_servicio_no_cuenta(self):
         self.proceso(701, "/usr/bin/dash", APP, uid=1000, inicio=1000 + 2 * self.hz)  # npm start: sh -c node…
         self.assertEqual(self.senales(servicios=("app.service",)), [])
+
+    def test_una_shell_que_sobrevive_al_reinicio(self):
+        """Con KillMode=process queda dentro, más vieja que la propia aplicación."""
+        self.proceso(600, "/usr/bin/bash", APP, uid=1000, padre=1, inicio=10)
+        self.assertEqual(self.senales(servicios=("app.service",)), [("/usr/bin/bash", "shell")])
+
+    def test_si_arranca_con_un_guion_otra_shell_si_cuenta(self):
+        self.proceso(700, "/usr/bin/bash", APP, uid=0, padre=1, inicio=1000)
+        self.proceso(701, "/usr/bin/node", APP, uid=1000, padre=700, inicio=1010)
+        self.assertEqual(self.senales(servicios=("app.service",)), [])
+        self.proceso(702, "/usr/bin/bash", APP, uid=1000, inicio=1000 + 900 * self.hz)
+        resultado = self.mirar(servicios=("app.service",))
+        self.assertEqual([p["pid"] for p in resultado["procesos"]], [702])
+        self.assertEqual(resultado["usuarios"], ["deploy"])
 
     def test_en_php_fpm_si_cuenta_aunque_se_configure(self):
         self.fpm()

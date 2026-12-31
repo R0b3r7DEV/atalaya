@@ -227,7 +227,7 @@ class Fantasma(unittest.TestCase):
                 "senal": "shell"})
 
         [aviso] = evaluar([usuario_nuevo(0)], recientes=[shell(-40), shell(-30)], conectados=())
-        self.assertIn("A las 11:30 había una shell dentro de nginx.service: es casi seguro que ha entrado por la web.",
+        self.assertIn("A las 11:30 había una shell dentro de nginx.service: lo más probable es que haya entrado por la web.",
                       aviso.cuerpo)
         self.assertNotIn("Lo más probable", aviso.cuerpo)
         [despues] = evaluar([usuario_nuevo(0)], recientes=[shell(1)], conectados=())

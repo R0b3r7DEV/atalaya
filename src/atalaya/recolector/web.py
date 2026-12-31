@@ -1,7 +1,7 @@
 """Qué corre dentro del servicio web y a qué se conecta su usuario (ADR 0023).
 
 Quien entra por un fallo de la web ejecuta órdenes dentro del servicio web, con su usuario. Cada proceso dice en
-/proc/<pid>/cgroup a qué servicio pertenece, y de ahí no se sale sin ser root. Se buscan tres cosas:
+/proc/<pid>/cgroup a qué servicio pertenece, y un proceso no cambia de grupo sin ser root. Se buscan tres cosas:
 
 - una shell, un intérprete o una herramienta de red (señal «shell»);
 - un programa que corre desde una carpeta temporal («temporal») o que ya se ha borrado («borrado»);
@@ -23,7 +23,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
-from atalaya.nucleo.contratos import contiene_ip
+from atalaya.nucleo import systemd
+from atalaya.nucleo.contratos import contiene_ip, unidad_con_ip
 
 from .ajustes import Web
 from .procesos import BORRADO, CARPETAS, PROC, SERVICIO, _leer, sin_ip
@@ -41,6 +42,7 @@ DEL_SISTEMA = CARPETAS + ("/opt/", "/usr/local/")
 
 SERVIDOR = re.compile(r"nginx|apache2|httpd|php-fpm[0-9.]*|caddy|lighttpd|openresty|frankenphp")
 SHELL = re.compile(r"sh|dash|bash|zsh|ksh|busybox|nc|nc\..*|ncat|socat|telnet|(?:python|perl|ruby)[0-9.]*")
+_INTERPRETE = re.compile(r"(?:python|perl|ruby)[0-9.]*")
 _PROGRAMA = re.compile(r"/[A-Za-z0-9._+/-]{1,150}")
 _USUARIO = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\$?")
 _UID = re.compile(r"^Uid:\t\d+\t(\d+)\t", re.M)
@@ -138,20 +140,35 @@ def _senal(proceso: Proceso) -> "str | None":
     return "shell" if SHELL.fullmatch(proceso.nombre) else None
 
 
-def _suyos(procesos: "list[Proceso]", propia: bool) -> "tuple[list[Proceso], list[Proceso]]":
+def principales(servicios: "list[str]", ejecutar: Callable = systemd.ejecutar) -> "dict[str, int]":
+    """El proceso principal de cada servicio, según systemd. 0 si no lo sabe (los de /etc/init.d)."""
+    todas = systemd.propiedades(servicios, ["MainPID"], ejecutar)
+    if todas is None:
+        raise OSError("systemctl no contesta; no se sabe qué servicios son una web")
+    return {s: int(p["MainPID"]) for s, p in todas.items() if p.get("MainPID", "").isdigit()}
+
+
+def _suyos(procesos: "list[Proceso]", principal: "Proceso | None",
+           propia: bool) -> "tuple[list[Proceso], list[Proceso]]":
     """(los del servidor web, los que hay que mirar). Sin los primeros, el servicio no es una web.
 
-    El servidor web cuelga del proceso 1: así, certbot.service no pasa a ser una web por lanzar «nginx -t».
+    Lo decide el proceso principal: así, cron.service no pasa a ser una web porque alguien lance un «nginx» desde su
+    crontab, ni certbot.service por lanzar «nginx -t». Si systemd no sabe cuál es, el que cuelgue del proceso 1.
     """
-    if any(SERVIDOR.fullmatch(p.nombre) and p.padre == 1 for p in procesos):
+    if any(SERVIDOR.fullmatch(p.nombre) for p in ([principal] if principal else procesos)
+           if principal or p.padre == 1):
         # Se miran todos: el nombre lo elige quien lanza el programa, y uno en /tmp puede llamarse «nginx».
         return [p for p in procesos if SERVIDOR.fullmatch(p.nombre)], procesos
     if not propia:
         return [], []
-    primero = min(procesos, key=lambda p: (p.inicio, p.pid))
+    primero = principal or min(procesos, key=lambda p: (p.inicio, p.pid))
     limite = primero.inicio + ARRANQUE * os.sysconf("SC_CLK_TCK")
-    return ([p for p in procesos if p.ruta == primero.ruta],
-            [p for p in procesos if p.ruta != primero.ruta and p.inicio > limite])
+    # Si la aplicación arranca con un guion, su shell es solo esa: otra igual, después, sí cuenta. Un python o un ruby
+    # sí renueva sus procesos (gunicorn, puma), y se disculpan todos los de su ruta.
+    unica = SHELL.fullmatch(primero.nombre) and not _INTERPRETE.fullmatch(primero.nombre)
+    suyos = [p for p in procesos if p.pid == primero.pid or primero.inicio <= p.inicio <= limite
+             or (p.ruta == primero.ruta and not unica)]
+    return suyos, [p for p in procesos if p not in suyos]
 
 
 # --- Conexiones ----------------------------------------------------------------------------------------------
@@ -210,29 +227,39 @@ def _conexiones(proc: str, webs: "Iterable[list[Proceso]]", uids: "set[int]",
 def _programa(proceso: Proceso) -> str:
     if proceso.ruta.startswith("/memfd:"):
         return "/memfd"  # nunca ha estado en el disco
-    return proceso.ruta if _PROGRAMA.fullmatch(proceso.ruta) and not contiene_ip(proceso.ruta) else RARO
+    return proceso.ruta if _PROGRAMA.fullmatch(proceso.ruta) and not unidad_con_ip(proceso.ruta) else RARO
 
 
 def _repartir(raros: "list[tuple[Proceso, str]]") -> "list[tuple[Proceso, str]]":
-    """Hasta MAXIMO, por turnos entre servicios y señales: muchas shells no tapan otra cosa."""
-    grupos: "dict[tuple[str, str], int]" = {}
-    con_turno = []
-    for proceso, senal in sorted(raros, key=lambda r: r[0].pid):
-        turno = grupos[proceso.servicio, senal] = grupos.get((proceso.servicio, senal), 0) + 1
-        con_turno.append((turno, proceso.servicio, senal, proceso))
-    con_turno.sort(key=lambda t: t[:3])
-    return [(proceso, senal) for _, _, senal, proceso in con_turno[:MAXIMO]]
+    """Hasta MAXIMO, por turnos: primero entre programas (25 perl que están en «ignorar» no tapan una shell) y después
+    entre servicios y señales (muchas shells no tapan otra cosa)."""
+    def por_turnos(lista, grupo):
+        cuantos: dict = {}
+        turnos = []
+        for uno in lista:
+            cuantos[grupo(uno)] = cuantos.get(grupo(uno), 0) + 1
+            turnos.append(cuantos[grupo(uno)])
+        return [uno for _, uno in sorted(zip(turnos, lista), key=lambda t: t[0])]  # sorted no cambia los empates
+
+    raros = sorted(raros, key=lambda r: (r[0].servicio, r[1], r[0].pid))
+    raros = por_turnos(raros, lambda r: (r[0].servicio, r[1], r[0].ruta))
+    return por_turnos(raros, lambda r: (r[0].servicio, r[1]))[:MAXIMO]
 
 
 def mirar(web: Web, proc: str = PROC, esperar: "Callable[[float], None]" = time.sleep,
-          nombre: "Callable[[int], str]" = cuenta) -> dict:
+          nombre: "Callable[[int], str]" = cuenta,
+          principales: "Callable[[list[str]], dict[str, int]]" = principales) -> dict:
     """Los servicios web, sus usuarios y lo que no tendría que estar ahí. Si no se puede leer /proc, falla.
 
     Las shells y las conexiones se miran dos veces y solo cuenta lo que sigue: muchas webs lanzan «sh» un instante.
     """
     webs, usuarios, raros = {}, set(), []
-    for servicio, procesos in _por_servicio(proc).items():
-        servidor, otros = _suyos(procesos, servicio in web.servicios)
+    posibles = {servicio: procesos for servicio, procesos in _por_servicio(proc).items()
+                if servicio in web.servicios or any(SERVIDOR.fullmatch(p.nombre) for p in procesos)}
+    pids = principales(sorted(posibles)) if posibles else {}
+    for servicio, procesos in posibles.items():
+        principal = next((p for p in procesos if p.pid == pids.get(servicio)), None)
+        servidor, otros = _suyos(procesos, principal, servicio in web.servicios)
         if servidor:
             webs[servicio] = procesos
             usuarios |= {p.uid for p in servidor if p.uid != 0}

@@ -209,7 +209,7 @@ def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, context
     if en_la_web:  # ADR 0023
         visto = en_la_web[-1]
         cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} había {acceso_web.describir(visto)} dentro de "
-                      f"{acceso_web.donde(visto)}: es casi seguro que ha entrado por la web.")
+                      f"{acceso_web.donde(visto)}: lo más probable es que haya entrado por la web.")
     else:
         cuerpo.append("Lo más probable es que alguien haya entrado por la web o por otro servicio: revisa qué procesos "
                       "corren y qué ha cambiado.")

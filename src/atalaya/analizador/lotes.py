@@ -215,7 +215,7 @@ def _es_usuario(valor: object) -> bool:
 
 def _es_programa(valor: object) -> bool:
     return isinstance(valor, str) and (
-        valor == RARO or (PROGRAMA.fullmatch(valor) is not None and not contiene_ip(valor)))
+        valor == RARO or (PROGRAMA.fullmatch(valor) is not None and not unidad_con_ip(valor)))
 
 
 def _entre(valor: object, minimo: int, maximo: int) -> bool:
