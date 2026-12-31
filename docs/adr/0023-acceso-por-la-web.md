@@ -154,5 +154,22 @@ mirado con los permisos de la unidad `atalaya-procesos` de verdad:
 - Lo que apuntan `sudo` y `su`, como se dice arriba.
 - Recorrer unos 100 procesos cuesta menos de 10 ms.
 
-Falta por comprobar, al hacerlo: un php-fpm y un Apache de verdad, Debian 12 y Ubuntu 24.04, y cuántos avisos falsos da
-una web normal con WordPress.
+## Comprobado al hacerlo (señales 1 a 4)
+
+**En contenedores con systemd**, Debian 12 y 13 y Ubuntu 24.04 y 26.04, con el paquete instalado, nginx con php-fpm y
+Apache con PHP, y una página con un fallo que ejecuta lo que le piden:
+
+- Una shell, también con `setsid`; un programa en `/var/tmp`; uno borrado mientras corre; y una shell inversa: todas dan
+  su aviso en los cuatro. Una orden de un segundo, ninguno.
+- `su` y el `sudo` clásico fallidos salen en los cuatro. El contenedor de Ubuntu 26.04 no llevaba sudo-rs.
+- Un `nginx` falso lanzado desde otro servicio no lo convierte en una web.
+- Había un fallo de antes: desde systemd 257, una entrada del journal sin ninguna línea en la primera pasada fallaba en
+  todas las siguientes ([ADR 0005](0005-recolector.md)).
+
+**Un WordPress** en Debian 13, con los temporizadores en marcha: 15 minutos, unas 4000 visitas, 16 correos de PHP
+lanzados por su cron, y PHP y nginx reinstalados y reiniciados a la mitad. **Ningún aviso de la web.** Después, una shell
+por la web: aviso a los 126 segundos.
+
+**En el laboratorio**, Debian 13 y Ubuntu 26.04, con la batería completa del [ADR 0016](0016-laboratorio-ataca.md), que
+ahora entra también por la web: los avisos de la shell y de `su`, a los 112 o 113 segundos en las dos. El resto de la
+batería, como antes. Cada pasada de `atalaya-procesos` gasta entre 0,06 y 0,33 segundos de CPU.

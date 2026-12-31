@@ -24,7 +24,7 @@ sudo atalaya comprobar
 | El usuario de la web prueba `sudo` o `su` y no le dejan | Crítico |
 | El usuario de la web está conectado a un puerto raro de internet | Urgente |
 
-Se mira cada minuto. El aviso suele llegar en 1 o 2 minutos, más lo que tarde el correo.
+Se mira cada minuto. El aviso suele llegar en unos 2 minutos, más lo que tarde el correo.
 
 El mismo aviso no se repite antes de una hora. Si echas al intruso y vuelve antes, el aviso sale al cumplirse la hora, si
 sigue ahí.
