@@ -30,6 +30,10 @@ def arbol(carpeta: str) -> dict:
     return salida
 
 
+WEB = {"servicios": ["nginx.service"], "usuarios": ["www-data"], "conexiones": [], "procesos": [
+    {"servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": 7, "senal": "shell"}]}
+
+
 class LeerFinal(ConCarpeta):
     def test_las_ultimas_lineas_enteras_y_sin_enlaces(self):
         ruta = self.escribir("log/a.log", "uno\ndos\ntres\ncua")
@@ -58,7 +62,8 @@ class Leer(ConJournalctl):
         leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl,
                              foto, lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,),
                              al_dia(), lambda: [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}],
-                             lambda: (SIN_VIGILAR, []), lambda: dict(SESIONES), lambda: {"/etc/pam.d/sshd": ""})
+                             lambda: (SIN_VIGILAR, []), lambda: dict(SESIONES), lambda: {"/etc/pam.d/sshd": ""},
+                             lambda web: WEB)
         self.assertEqual(pedidas, [{"/etc/pam.d/sshd": ""}])  # la foto, con lo que dejó apt (ADR 0020)
         self.assertEqual((lote.sesiones, leido.conectados), (SESIONES, "1 sesión"))
         self.assertEqual([e[0] for e in leido.entradas], ["kern", "ssh"])  # por orden de nombre
@@ -71,6 +76,7 @@ class Leer(ConJournalctl):
         self.assertEqual((lote.medidas["sin_vigilar"], leido.sin_vigilar), (SIN_VIGILAR, True))
         nginx = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}]
         self.assertEqual((lote.servicios, leido.servicios), (nginx, True))
+        self.assertEqual((lote.web, leido.web), (WEB, "nginx.service"))
         despues = arbol(self.carpeta)
         despues.pop(os.path.join(self.bin, "llamadas.txt"))  # lo apunta el journalctl de mentira
         self.assertEqual(despues, antes)
@@ -84,6 +90,20 @@ class Leer(ConJournalctl):
         self.assertEqual((leido.sin_vigilar, "sin_vigilar" in lote.medidas), (False, False))
         self.assertEqual((lote.sesiones, leido.conectados), (None, "no se mira (sin foto)"))
         self.assertIn(fallo, leido.problemas)
+
+    def test_la_web_que_no_se_mira_o_falla(self):
+        def roto(web):
+            raise OSError("sin /proc")
+
+        base = "[foto]\nactiva = no\n[medidas]\nactiva = no\n"
+        for texto, hacer, dice, problemas in (
+            (base, lambda web: {**WEB, "servicios": []}, "no hay ninguno", 0),
+            (base + "[web]\nactiva = no\n", roto, "no se mira", 0), (base, roto, "no se sabe", 1)):
+            self.escribir("conf/atalaya.conf", texto)
+            leido, _ = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl, None, None, self.yo,
+                              self.carpeta, (self.carpeta,), hacer_web=hacer)
+            with self.subTest(dice=dice):
+                self.assertEqual((leido.web, len(leido.problemas)), (dice, problemas))
 
     def test_lo_que_no_se_puede_leer_es_un_problema(self):
         self.escribir("conf/atalaya.conf", (

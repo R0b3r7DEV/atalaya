@@ -44,6 +44,7 @@ SHELL = re.compile(r"sh|dash|bash|zsh|ksh|busybox|nc|nc\..*|ncat|socat|telnet|(?
 _PROGRAMA = re.compile(r"/[A-Za-z0-9._+/-]{1,150}")
 _USUARIO = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\$?")
 _UID = re.compile(r"^Uid:\t\d+\t(\d+)\t", re.M)
+_CONTENEDOR = re.compile(r"/(?:docker-|docker/|libpod-|cri-containerd-)")
 _ESTABLECIDA, _ESCUCHA = "01", "0A"
 
 
@@ -87,6 +88,17 @@ def _servicio(cgroup: str) -> "str | None":
                 return None
             return next((t for t in reversed(trozos) if SERVICIO.fullmatch(t)), None)
     return None
+
+
+def hay_contenedores(proc: str = PROC) -> bool:
+    """Si hay algún contenedor en marcha: lo que corre dentro no se mira todavía, y «comprobar» lo dice."""
+    for pid in (n for n in os.listdir(proc) if n.isdigit()):
+        try:
+            if _CONTENEDOR.search(_leer(os.path.join(proc, pid, "cgroup"), 64 * 1024)):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _proceso(proc: str, pid: str) -> "Proceso | None":

@@ -14,7 +14,7 @@ from atalaya.envio import consulta
 from atalaya.envio import estado as estado_envio
 from atalaya.envio import latido as latido_envio
 from atalaya.nucleo import hijo
-from atalaya.recolector.ajustes import Entrada
+from atalaya.recolector.ajustes import Entrada, Web
 from tests.ayuda import ConCarpeta
 
 COMO_ROOT = unittest.skipUnless(os.geteuid() == 0, "hace falta root (en la CI, dentro del contenedor)")
@@ -375,6 +375,39 @@ class LeerRespuesta(unittest.TestCase):
         respuesta = c.leer_respuesta(json.dumps({**self.BUENA, "config": ["mal\x1b[31m rojo\notra"]}).encode())
         self.assertNotIn("\x1b", respuesta["config"][0])
         self.assertNotIn("\n", respuesta["config"][0])
+
+
+class Webs(unittest.TestCase):
+    """ADR 0023: qué servicios web se vigilan, y qué se queda fuera."""
+
+    def mirar(self, vistas, contenedores=False, **opciones):
+        return [(r.nivel, r.texto) for r in c.webs(Web(**opciones), lambda web: {"servicios": vistas},
+                                                   lambda: contenedores)]
+
+    def test_las_que_se_vigilan(self):
+        self.assertEqual(self.mirar(["nginx.service", "php8.4-fpm.service"]),
+                         [("bien", "Webs vigiladas: nginx.service, php8.4-fpm.service.")])
+
+    def test_ninguna(self):
+        [(nivel, texto)] = self.mirar([])
+        self.assertEqual(nivel, "nota")
+        self.assertIn("servicios, en la sección [web]", texto)
+
+    def test_una_configurada_que_no_esta(self):
+        resultados = self.mirar(["nginx.service"], servicios=("app.service", "nginx.service"))
+        self.assertEqual([n for n, _ in resultados], ["bien", "aviso"])
+        self.assertIn("app.service", resultados[1][1])
+        self.assertEqual(self.mirar(["web@.service"], servicios=("web@10.0.0.1.service",))[0][0], "bien")
+
+    def test_contenedores(self):
+        self.assertEqual([n for n, _ in self.mirar(["nginx.service"], True)], ["bien", "nota"])
+
+    def test_apagada_o_sin_proc(self):
+        self.assertEqual([n for n, _ in self.mirar(["nginx.service"], True, activa=False)], ["nota"])
+
+        def roto(web):
+            raise OSError("sin /proc")
+        self.assertEqual([r.nivel for r in c.webs(Web(), roto, lambda: False)], ["mal"])
 
 
 class LoDelAnalizador(unittest.TestCase):

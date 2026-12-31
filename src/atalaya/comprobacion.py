@@ -196,6 +196,36 @@ def entradas(lista, ejecutar=_ejecutar) -> "list[Resultado]":
     return resultados
 
 
+def webs(ajustes_web, mirar=None, contenedores=None) -> "list[Resultado]":
+    """Qué servicios web se vigilan por dentro y qué se queda fuera (ADR 0023). No dice si hay algo raro: eso avisa."""
+    from .recolector import web
+    from .recolector.procesos import sin_ip
+
+    if not ajustes_web.activa:
+        return [Resultado(NOTA, "No se mira qué corre dentro del servicio web (activa = no, en la sección [web]).")]
+    try:
+        # Sin esperar entre las dos miradas: aquí solo importa qué servicios hay.
+        vistas = (mirar or (lambda a: web.mirar(a, esperar=lambda segundos: None)))(ajustes_web)["servicios"]
+        hay = (contenedores or web.hay_contenedores)()
+    except OSError as error:
+        return [Resultado(MAL, limpiar(f"No se puede mirar qué corre dentro del servicio web: {error}", 300))]
+    if vistas:
+        resultados = [Resultado(BIEN, "Webs vigiladas: " + ", ".join(vistas) + ".")]
+    else:
+        resultados = [Resultado(NOTA, (
+            "No se ve ningún servidor web en marcha. Si tienes una aplicación propia (Node, Python…), ponla en "
+            "servicios, en la sección [web]."
+        ))]
+    for servicio in ajustes_web.servicios:
+        if sin_ip(servicio) is not None and sin_ip(servicio) not in vistas:
+            resultados.append(Resultado(AVISO, (
+                f"{servicio}, de la sección [web], no está en marcha o no se llama así (systemctl list-units)."
+            )))
+    if hay:
+        resultados.append(Resultado(NOTA, "Hay contenedores en marcha: lo que corre dentro no se vigila todavía."))
+    return resultados
+
+
 def _fichero(nombre: str, ruta: str) -> Resultado:
     try:
         fd = abrir_sin_enlaces(ruta)  # como el recolector: capas 2 y 3 de R12
@@ -552,10 +582,11 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     hoy = hoy or date.today()
     resultados = usuario() + pueden_leer() + carpetas(datos) + protecciones()
     try:
-        lista = ajustes.leer(carpeta)
+        leidos = ajustes.leer_todo(carpeta)
+        lista = leidos.entradas
+        resultados += entradas(lista) + webs(leidos.web)
     except (ErrorConfiguracion, OSError, FicheroInseguro):
         lista = []  # los errores, con todo detalle, salen de la comprobación como atalaya
-    resultados += entradas(lista)
     try:
         cuenta = pwd.getpwnam(USUARIO)
     except KeyError:

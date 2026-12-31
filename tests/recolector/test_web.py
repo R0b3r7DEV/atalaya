@@ -124,6 +124,20 @@ class Servicios(ConProc):
             self.mirar()
 
 
+class Contenedores(ConProc):
+    def test_si_hay_alguno_en_marcha(self):
+        self.fpm()
+        self.assertFalse(web.hay_contenedores(self.proc))
+        for cgroup in ("0::/system.slice/docker-abc.scope\n", "0::/docker/abc\n",
+                       "0::/machine.slice/libpod-abc.scope/container\n", "0::/system.slice/w.service/libpod-payload-a\n",
+                       "0::/kubepods.slice/cri-containerd-abc.scope\n"):
+            self.proceso(900, "/usr/bin/x", cgroup)
+            with self.subTest(cgroup=cgroup):
+                self.assertTrue(web.hay_contenedores(self.proc))
+        self.proceso(900, "/usr/bin/dockerd", "0::/system.slice/docker.service\n")
+        self.assertFalse(web.hay_contenedores(self.proc))
+
+
 class Procesos(ConProc):
     def test_una_shell(self):
         self.fpm()
