@@ -65,6 +65,14 @@ class Subidas(unittest.TestCase):
         self.assertIn("subidas_ignorar = /var/www/d/sites/default/files/php/twig/*", aviso.cuerpo)
         self.assertIn("Drupal", aviso.cuerpo)
 
+    def test_una_ruta_hecha_para_que_se_ignore_de_mas(self):
+        """El nombre de las carpetas lo elige el atacante, y la línea que se sugiere acaba en la configuración."""
+        for ruta in ("/srv/a/uploads/x, /srv/*/sites/a/files/php/twig/x.php", "/srv/a/*/sites/a/files/php/twig/x.php",
+                     "/srv/a/[a-z]/sites/a/files/php/twig/x.php", f"{SUBIDAS}/files/php/twig/x.php"):
+            with self.subTest(ruta=ruta):
+                self.assertIsNone(acceso_web.twig(ruta))
+                self.assertNotIn("/*\n", evaluar(fichero(ruta))[0].cuerpo + "\n")
+
     def test_una_carpeta_escondida(self):
         [aviso] = evaluar(fichero(f"{SUBIDAS}/x", "carpeta", "sin-permiso"))
         self.assertEqual((aviso.gravedad, aviso.tipo), (Gravedad.URGENTE, "web.fichero"))

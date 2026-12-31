@@ -257,7 +257,7 @@ def subidas(ajustes_web, hacer=None) -> "list[Resultado]":
     resultados += [Resultado(AVISO, f"{n['ruta']} {por_que[n['motivo']]}") for n in datos["sin_ver"]]
     for cache in dict.fromkeys(filter(None, (twig(f["ruta"]) for f in datos["ficheros"]))):
         resultados.append(Resultado(AVISO, (
-            "Drupal guarda ahí PHP de su caché, y avisará cada vez que cambie. En la sección [web]: "
+            "Si esa web usa Drupal, guarda ahí PHP de su caché y avisará cada vez que cambie. En la sección [web]: "
             f"subidas_ignorar = {cache}"
         )))
     return resultados

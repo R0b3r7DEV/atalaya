@@ -143,15 +143,17 @@ def _conexion(conexiones: "list[Evento]") -> Aviso:
 # --- Las carpetas de subidas ---------------------------------------------------------------------------------
 
 _RARO = re.compile(r"(?:(/.*)/\(nombre|\(ruta) rar[oa], inodo ([0-9]+)\)(?:/.*)?")
-_TWIG = re.compile(r"(/.+/files/php/twig)/.+")  # la caché de Drupal
-_PARA_IGNORAR = re.compile(r"/[^/*]+/[^/*]+/[A-Za-z0-9._/@+ -]+")  # sin comas, corchetes ni nada que cambie la opción
+# Lo que se sugiere poner en subidas_ignorar. Las carpetas las puede haber creado el atacante: sin comas, *, corchetes ni
+# nada que haga que la línea ignore otra cosa.
+_PARA_IGNORAR = re.compile(r"(?:/[A-Za-z0-9._@+-][A-Za-z0-9._@+ -]*){3,}")
+_TWIG = re.compile(r"(/.+/sites/[^/]+/files/php/twig)/.+")  # la caché de Drupal
 MAXIMO_ORDEN = 280  # una línea del cuerpo se corta a 300: una orden a medias es peor que ninguna
 
 
 def twig(ruta: str) -> "str | None":
     """Lo que hay que poner en subidas_ignorar si «ruta» es de la caché de Drupal. También lo usa «comprobar»."""
     encontrado = _TWIG.fullmatch(ruta)
-    return f"{encontrado[1]}/*" if encontrado else None
+    return f"{encontrado[1]}/*" if encontrado and _PARA_IGNORAR.fullmatch(encontrado[1]) else None
 
 
 def describir_fichero(evento: Evento) -> str:
@@ -219,7 +221,7 @@ def _subidas(eventos: "list[Evento]") -> Aviso:
                          "cambiaría el fichero al que apunta)")
     ignorar = twig(ruta) or (ruta if _PARA_IGNORAR.fullmatch(ruta) else None)
     if ignorar and not raro:
-        de_quien = "Es la caché de Drupal. Si usas Drupal" if twig(ruta) else "Si lo ha puesto tu aplicación"
+        de_quien = "Parece la caché de Drupal. Solo si esa web usa Drupal" if twig(ruta) else "Si lo ha puesto tu aplicación"
         cuerpo += _orden(f"{de_quien}, para que no avise, en la sección [web]: subidas_ignorar = {ignorar}")
     return Aviso(tipo="web.fichero", gravedad=Gravedad.CRITICO, clave=clave, cuerpo="\n".join(cuerpo),
                  titulo=f"Posible intruso por la web: {que} en las subidas")

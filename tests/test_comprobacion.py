@@ -439,7 +439,7 @@ class Subidas(unittest.TestCase):
 
     def test_drupal(self):
         twig = {"ruta": "/srv/d/sites/default/files/php/twig/a/b.php", "que": "php", "huella": "", "cambio": 1}
-        self.assertIn(("aviso", "Drupal guarda ahí PHP de su caché, y avisará cada vez que cambie. En la sección [web]: "
+        self.assertIn(("aviso", "Si esa web usa Drupal, guarda ahí PHP de su caché y avisará cada vez que cambie. En la sección [web]: "
                        "subidas_ignorar = /srv/d/sites/default/files/php/twig/*"),
                       self.mirar(ficheros=[twig, twig], cuantos=2))
 
