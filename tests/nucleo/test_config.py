@@ -2,7 +2,7 @@ import os
 import unittest
 
 from atalaya.nucleo import config, esquema, hijo
-from atalaya.nucleo.config import Duracion, Entero, ErrorConfiguracion, Lista, Ruta, Texto
+from atalaya.nucleo.config import CarpetaWeb, Duracion, Entero, ErrorConfiguracion, Lista, Ruta, Texto
 from tests.ayuda import ConCarpeta
 
 PUERTOS = (25, 53, 80, 110, 143, 443, 465, 587, 853, 993, 995, 1433, 3306, 5432, 6379, 11211, 27017)
@@ -31,6 +31,20 @@ class Tipos(unittest.TestCase):
         self.assertEqual(Ruta().convertir("/var/log/auth.log"), "/var/log/auth.log")
         self.assertEqual(Ruta().convertir("/homeless/x"), "/homeless/x")
         self.assertEqual(Ruta().convertir("//var//log/auth.log"), "/var/log/auth.log")
+
+    def test_r12_carpetas_de_subidas(self):
+        for vale, queda in (("/home/ana/web/fotos", "/home/ana/web/fotos"), ("/srv/tienda/", "/srv/tienda"),
+                            ("//srv//mis fotos", "/srv/mis fotos"), ("/opt/app/subidas", "/opt/app/subidas")):
+            with self.subTest(vale=vale):
+                self.assertEqual(CarpetaWeb().convertir(vale), queda)
+        for malo, por_que in (
+            ("/", "entera"), ("/srv", "entera"), ("/srv/", "entera"), ("fotos", "absoluta"), ("/srv/../etc", "«..»"),
+            ("/srv/*/fotos", "[*]"), ("/srv/fo\tos", "válida"), ("/srv/" + "a" * 200, "200"),
+            ("/etc/apache2", "R12"), ("/root/web", "R12"), ("/proc/1/cwd", "R12"), ("/run/user/1000", "R12"),
+            ("/home/ana", "personal"), ("/home/ana/.ssh/x", "ocult"), ("/etc/shadow", "R12"),
+        ):
+            with self.subTest(malo=malo[:30]), self.assertRaisesRegex(ValueError, por_que):
+                CarpetaWeb().convertir(malo)
 
     def test_texto_sin_caracteres_de_control(self):
         with self.assertRaises(ValueError):
@@ -113,15 +127,21 @@ class Capas(ConCarpeta):
                 self.cargar()
 
     def test_web(self):
-        self.assertEqual(self.cargar()["web"], {"activa": True, "servicios": (), "puertos_normales": PUERTOS})
+        subidas = {"subidas": True, "subidas_cada": 900, "carpetas_subidas": (), "subidas_ignorar": ()}
+        self.assertEqual(self.cargar()["web"],
+                         {"activa": True, "servicios": (), "puertos_normales": PUERTOS, **subidas})
         self.escribir("atalaya.conf", "[web]\nservicios = app.service, node@1.service\npuertos_normales = 443, 8443\n")
         self.assertEqual(self.cargar()["web"], {
             "activa": True, "servicios": ("app.service", "node@1.service"), "puertos_normales": (443, 8443),
+            **subidas,
         })
 
     def test_web_con_valores_que_no_valen(self):
         for raro in ("servicios = ../x", "servicios = app", "servicios = a/b.service", "puertos_normales = 0",
                      "puertos_normales = 65536", "puertos_normales = abc", "activa = quizá", "ignorar = a:b",
+                     "subidas = quizá", "subidas_cada = 1m", "subidas_cada = 2d", "carpetas_subidas = /srv/a, /etc",
+                     "subidas_ignorar = cache/*", "subidas_ignorar = *", "subidas_ignorar = /*", "subidas_ignorar = /srv/*",
+                     "carpetas_subidas = " + ", ".join(f"/srv/a{n}" for n in range(21)),
                      "servicios = " + ", ".join(f"a{n}.service" for n in range(21)),
                      "puertos_normales = " + ", ".join(str(n) for n in range(1, 102))):
             self.escribir("atalaya.conf", f"[web]\n{raro}\n")

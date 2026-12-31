@@ -29,11 +29,15 @@ class Medidas:
 
 @dataclass(frozen=True)
 class Web:
-    """Qué se vigila dentro del servicio web (ADR 0023)."""
+    """Qué se vigila de la web (ADR 0023): dentro de su servicio y en sus carpetas de subidas."""
 
     activa: bool = True
     servicios: "tuple[str, ...]" = ()
     puertos_normales: "frozenset[int]" = frozenset(entradas.PUERTOS_NORMALES)
+    subidas: bool = True
+    subidas_cada: int = 900
+    carpetas_subidas: "tuple[str, ...]" = ()
+    subidas_ignorar: "tuple[str, ...]" = ()
 
 
 @dataclass(frozen=True)
@@ -82,5 +86,7 @@ def leer_todo(
         lista, Foto(foto["activa"], foto["cada"], tuple(foto["ignorar_tablas"])),
         Medidas(medidas["activa"], medidas["cada"], medidas["actualizaciones"], medidas["actualizaciones_cada"],
                 medidas["sin_vigilar"], medidas["sin_vigilar_cada"]),
-        Web(web["activa"], tuple(web["servicios"]), frozenset(web["puertos_normales"])),
+        Web(web["activa"], tuple(web["servicios"]), frozenset(web["puertos_normales"]),
+            web["activa"] and web["subidas"], web["subidas_cada"], tuple(web["carpetas_subidas"]),
+            tuple(web["subidas_ignorar"])),
     )

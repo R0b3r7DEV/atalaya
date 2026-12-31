@@ -17,7 +17,7 @@ from atalaya.nucleo.texto import cortar_linea, limpiar
 
 from . import estado as estados
 from . import foto as fotos
-from . import freno, lotes, parte, recientes, salida
+from . import freno, lotes, parte, recientes, salida, subidas
 
 CARPETA_CONFIG = "/etc/atalaya"
 CARPETA_DATOS = "/var/lib/atalaya"
@@ -206,10 +206,12 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
             eventos.extend(_sesiones(lote, estado))
         if lote.web is not None:
             eventos.extend(_web(lote, estado))
+        if lote.subidas is not None:
+            eventos.extend(subidas.comparar(lote.subidas, estado, lote.momento.astimezone(ahora.tzinfo)))
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
-    vuelven = _web_callado(estado, ahora)  # no se cuentan ni se recuerdan otra vez: solo los ven las reglas
+    vuelven = [*_web_callado(estado, ahora), *subidas.vuelven(estado)]  # no se cuentan ni se recuerdan otra vez: solo los ven las reglas
     previos = recientes.cargar(estado, ahora)
     para_reglas = dataclasses.replace(contexto, recientes=previos, conectados=_conectados(estado),
                                       arranque=_arranque(estado, ahora), usuarios_web=_usuarios_web(estado, ahora))
@@ -235,6 +237,8 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
             sin_salir.append(aviso)
             control.sin_sitio()
     _apuntar_callados(estado, [*eventos, *vuelven], sin_salir, ahora, general["repetir_tras"])
+    if any(aviso.tipo == "web.fichero" for aviso in sin_salir):
+        subidas.callar(estado, [e for e in [*eventos, *vuelven] if e.tipo == "web.fichero"])
     resumen.parte = _parte(estado, general, ahora, servidor, dejar, contexto.nombre_pais)
     resumen.semanal = _semanal(estado, general, ahora, servidor, dejar, contexto.nombre_pais)
     for problema in resumen.problemas:

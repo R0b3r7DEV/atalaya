@@ -100,7 +100,7 @@ Una regla solo recibe los eventos de la pasada en curso, pero el `contexto` le d
 ([ADR 0020](adr/0020-cadena-de-ataque.md)):
 
 - `contexto.recientes`: los eventos de la última hora de las pasadas anteriores (entradas por SSH, cambios de la foto,
-  sesiones, apt, fail2ban), de más viejo a más nuevo y ya validados por el contrato. Como mucho, 1000.
+  sesiones, apt, fail2ban, lo que pasa en la web), de más viejo a más nuevo y ya validados por el contrato. Como mucho, 1000.
 - `contexto.conectados`: las sesiones abiertas (usuario, servicio, clase y desde cuándo), sin IP. Una tupla vacía es
   «no hay nadie»; `None` es «no se sabe» (loginctl no ha funcionado): en ese caso, no supongas que no hay nadie.
 - `contexto.arranque`: cuándo arrancó el servidor, o `None`.

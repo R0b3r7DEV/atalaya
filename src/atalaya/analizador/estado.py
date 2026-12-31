@@ -47,6 +47,7 @@ VACIO = {
     "apt_ultima": 0,            # la última vez que trabajó apt, según dpkg.log
     # Lo último que llegó de la web (ADR 0023): servicios, procesos, conexiones y usuarios -> cuándo se vieron.
     "web": {},
+    "subidas": {},              # los programas que había en las carpetas de subidas (analizador/subidas.py)
     "arranque": 0,              # cuándo arrancó el servidor; 0 si no se sabe
 }
 DIA = {
@@ -59,6 +60,7 @@ DIA = {
     "actualizaciones": {},  # lo último que se supo de si el servidor está al día (ADR 0018)
     "servicios_viejos": {},  # y de los servicios con librerías viejas
     "sin_vigilar": {},  # la última búsqueda del día: cuantas y una lista corta (ADR 0019); {} si no se buscó
+    "subidas": {},  # lo último de las carpetas de subidas y cuántos ficheros nuevos hubo ese día (ADR 0023)
     # Por entrada de la configuración: lotes, bytes y eventos. Para que «atalaya comprobar» diga cuál no da nada.
     "entrada_lotes": {}, "entrada_bytes": {}, "entrada_eventos": {},
 }

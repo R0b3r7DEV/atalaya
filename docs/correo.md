@@ -64,7 +64,7 @@ No hay que reiniciar nada. El primer correo de verdad puede traer un resumen de 
 - **Al momento**, lo grave. Si hay varios avisos a la vez, van juntos en un correo, primero los más graves.
 - **Una vez al día**, el parte. **Una vez a la semana**, el informe.
 
-Nunca llevan una IP, ni enlaces para pinchar: los dominios salen como `ejemplo[.]com`. Si un correo «de Atalaya» te pide entrar en una página, no es de Atalaya.
+Nunca llevan una IP, ni enlaces para pinchar: los dominios salen como `ejemplo[.]com` (si copias una orden, quita los corchetes). Si un correo «de Atalaya» te pide entrar en una página, no es de Atalaya.
 
 Tu proveedor de correo sí ve el contenido: qué ha pasado, a qué hora, desde qué país y con qué cuenta.
 

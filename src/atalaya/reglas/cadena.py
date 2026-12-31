@@ -206,10 +206,16 @@ def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, context
         f"No había nadie conectado, nadie ha entrado por SSH en los {minutos} minutos anteriores y no es cosa de apt.",
     ]
     en_la_web = [e for e in todos if e.tipo == "web.proceso" and e.momento <= evento.momento]
+    en_las_subidas = [e for e in todos if e.tipo == "web.fichero" and e.momento <= evento.momento
+                      and _dato(e, "que") not in ("carpeta", "enlace")]
     if en_la_web:  # ADR 0023
         visto = en_la_web[-1]
         cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} había {acceso_web.describir(visto)} dentro de "
                       f"{acceso_web.donde(visto)}: lo más probable es que haya entrado por la web.")
+    elif en_las_subidas:
+        visto = en_las_subidas[-1]
+        cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} se vio {acceso_web.describir_fichero(visto)} en las "
+                      f"subidas de la web ({_dato(visto, 'ruta')}): lo más probable es que haya entrado por la web.")
     else:
         cuerpo.append("Lo más probable es que alguien haya entrado por la web o por otro servicio: revisa qué procesos "
                       "corren y qué ha cambiado.")

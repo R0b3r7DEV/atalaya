@@ -35,6 +35,7 @@ NOMBRES = {
     "sistema.sin_vigilar": "software que apt no actualiza",
     "web.intruso": "intruso en la web",
     "web.conexion": "conexión rara de la web",
+    "web.fichero": "fichero raro en las subidas",
     "fail2ban.parado": "fail2ban parado",
     "recursos.disco": "disco casi lleno",
     "recursos.carga": "CPU al límite",
@@ -62,7 +63,7 @@ def _nombre(tipo: str) -> str:
 
 
 # Terminaciones que no son dominios de internet: un «ssh.service» se tiene que poder copiar tal cual.
-_NO_SON_DOMINIOS = {"service", "timer", "socket", "conf", "cfg", "ini", "local", "php", "html", "js", "json", "yml", "yaml",
+_NO_SON_DOMINIOS = {"service", "timer", "socket", "conf", "cfg", "ini", "local", "php", "phtml", "phar", "htaccess", "html", "js", "json", "yml", "yaml",
                     "xml", "sql", "log", "txt", "list", "rules", "key", "pem", "crt", "deb", "bak", "old", "tmp"}
 
 
@@ -79,7 +80,11 @@ def _sin_enlaces(texto: str) -> str:
 def _cuerpo(bloques: Iterable[str]) -> str:
     # La atribución la pone el envío: la del mensaje no se usa.
     texto = "\n".join(b.replace(paises.ATRIBUCION, "") for b in bloques).rstrip()
-    return _sin_enlaces(texto) + f"\n\n{paises.ATRIBUCION}\n"
+    texto = _sin_enlaces(texto)
+    if re.search(r"^.*sudo .*\[\.\]", texto, re.MULTILINE):
+        texto += "\n\nLos puntos que salen como [.] son para que nada se convierta en un enlace: al copiar una orden, " \
+                 "quítales los corchetes."
+    return texto + f"\n\n{paises.ATRIBUCION}\n"
 
 
 def _titulo(mensaje: Mensaje) -> str:

@@ -434,7 +434,8 @@ class EnLaPasada(ConCarpeta):
         return pasada.pasada(os.getgid(), os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo,
                              self.carpeta, (os.path.join(self.carpeta, "log"),), hacer_foto=hacer or self.hacer,
                              hacer_medidas=None, hacer_sesiones=None,
-                             indice_dpkg=None, dpkg_trabajando=None)
+                             indice_dpkg=None, dpkg_trabajando=None,
+                             hacer_subidas=None)
 
     def test_la_primera_foto_va_en_un_lote(self):
         resumen = self.pasar()

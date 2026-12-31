@@ -23,6 +23,8 @@ Cada minuto mira si alguien ha entrado por la web: una shell o un programa raro
 dentro del servicio web, un sudo o un su fallidos de su usuario, o una conexión
 suya a un puerto raro. nginx, Apache, php\-fpm y Caddy se reconocen solos; una
 aplicación propia se añade en la sección [web]. No mira dentro de los contenedores.
+Cada 15 minutos busca, como nobody, programas nuevos (.php y parecidos) en las
+carpetas de subidas de /var/www y /srv: ahí van fotos y documentos.
 Avisa por correo de lo urgente, y manda un parte diario y un
 informe semanal. Ninguna IP sale del servidor.
 Avisa también si alguien la para o si se apaga el servidor, y puede latir: visitar

@@ -226,6 +226,53 @@ def webs(ajustes_web, mirar=None, contenedores=None) -> "list[Resultado]":
     return resultados
 
 
+def subidas(ajustes_web, hacer=None) -> "list[Resultado]":
+    """Qué carpetas de subidas se vigilan y qué no se puede ver (ADR 0023)."""
+    from .recolector import subidas as busqueda
+    from .reglas.acceso_web import twig
+
+    if not ajustes_web.activa:
+        return []
+    if not ajustes_web.subidas:
+        return [Resultado(NOTA, "No se miran las carpetas de subidas de la web (subidas = no, en la sección [web]).")]
+    datos, problemas = (hacer or busqueda.hacer)(ajustes_web.carpetas_subidas, ajustes_web.subidas_ignorar)
+    if datos is None:
+        return [Resultado(MAL, limpiar(p, 300)) for p in problemas]
+    carpetas, cuantas = datos["carpetas"][:5], datos["cuantas_carpetas"]
+    if cuantas:
+        mas = f" y {cuantas - len(carpetas)} más" if cuantas > len(carpetas) else ""
+        resultados = [Resultado(BIEN, f"Carpetas de subidas vigiladas: {', '.join(carpetas)}{mas}.")]
+    else:
+        resultados = [Resultado(NOTA, (
+            "No se ve ninguna carpeta de subidas en /var/www ni en /srv. Si tu web las guarda en otro sitio, ponla en "
+            "carpetas_subidas, en la sección [web]."
+        ))]
+    if datos["parcial"]:
+        resultados.append(Resultado(AVISO, "Hay demasiadas carpetas de subidas y no se ha llegado a mirar todo."))
+    por_que = {
+        "permiso": "no se puede mirar: la cuenta «nobody» no tiene permiso. Un fichero PHP ahí dentro no se vería.",
+        "enlace": "es un enlace y no se sigue: pon la carpeta de verdad en carpetas_subidas, en la sección [web].",
+        "tope": "tiene demasiadas carpetas y no se han mirado todas.",
+        "codigo": "no se mira: parece el código de una aplicación conocida (Moodle o phpBB), no de subidas.",
+        "no-existe": "no existe (carpetas_subidas, en la sección [web]).",
+    }
+    resultados += [Resultado(NOTA if n["motivo"] == "codigo" else AVISO, f"{n['ruta']} {por_que[n['motivo']]}")
+                   for n in datos["sin_ver"]]
+    enlaces = [f["ruta"] for f in datos["ficheros"] if f["que"] == "enlace"]
+    if enlaces:
+        mas = f" y {datos['cuantos_enlaces'] - 3} más" if datos["cuantos_enlaces"] > 3 else ""
+        resultados.append(Resultado(AVISO, (
+            f"Hay enlaces a otros sitios dentro de las subidas, y no se siguen: {', '.join(enlaces[:3])}{mas}. Si son "
+            "tuyos, pon las carpetas de verdad en carpetas_subidas, en la sección [web]."
+        )))
+    for cache in dict.fromkeys(filter(None, (twig(f["ruta"]) for f in datos["ficheros"]))):
+        resultados.append(Resultado(AVISO, (
+            "Si esa web usa Drupal, guarda ahí PHP de su caché y avisará cada vez que cambie. En la sección [web]: "
+            f"subidas_ignorar = {cache}"
+        )))
+    return resultados
+
+
 def _fichero(nombre: str, ruta: str) -> Resultado:
     try:
         fd = abrir_sin_enlaces(ruta)  # como el recolector: capas 2 y 3 de R12
@@ -584,7 +631,7 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     try:
         leidos = ajustes.leer_todo(carpeta)
         lista = leidos.entradas
-        resultados += entradas(lista) + webs(leidos.web)
+        resultados += entradas(lista) + webs(leidos.web) + subidas(leidos.web)
     except (ErrorConfiguracion, OSError, FicheroInseguro):
         lista = []  # los errores, con todo detalle, salen de la comprobación como atalaya
     try:

@@ -34,6 +34,10 @@ WEB = {"servicios": ["nginx.service"], "usuarios": ["www-data"], "conexiones": [
     {"servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": 7, "senal": "shell"}]}
 
 
+SUBIDAS = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "cuantos_enlaces": 0, "parcial": False, "sin_ver": [],
+           "ficheros": [{"ruta": "/srv/a/uploads/x.php", "que": "php", "huella": "", "cambio": 1}]}
+
+
 class LeerFinal(ConCarpeta):
     def test_las_ultimas_lineas_enteras_y_sin_enlaces(self):
         ruta = self.escribir("log/a.log", "uno\ndos\ntres\ncua")
@@ -63,7 +67,7 @@ class Leer(ConJournalctl):
                              foto, lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,),
                              al_dia(), lambda: [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}],
                              lambda: (SIN_VIGILAR, []), lambda: dict(SESIONES), lambda: {"/etc/pam.d/sshd": ""},
-                             lambda web: WEB)
+                             lambda web: WEB, lambda extra, ignorar: (SUBIDAS, []))
         self.assertEqual(pedidas, [{"/etc/pam.d/sshd": ""}])  # la foto, con lo que dejó apt (ADR 0020)
         self.assertEqual((lote.sesiones, leido.conectados), (SESIONES, "1 sesión"))
         self.assertEqual([e[0] for e in leido.entradas], ["kern", "ssh"])  # por orden de nombre
@@ -77,6 +81,8 @@ class Leer(ConJournalctl):
         nginx = [{"unidad": "nginx.service", "ficheros": ["libc.so.6"]}]
         self.assertEqual((lote.servicios, leido.servicios), (nginx, True))
         self.assertEqual((lote.web, leido.web), (WEB, "nginx.service"))
+        self.assertEqual({c: v for c, v in lote.subidas.items() if c != "ajustes"}, SUBIDAS)
+        self.assertEqual(leido.subidas, "1, con 1 fichero que puede ejecutar código: /srv/a/uploads/x.php")
         despues = arbol(self.carpeta)
         despues.pop(os.path.join(self.bin, "llamadas.txt"))  # lo apunta el journalctl de mentira
         self.assertEqual(despues, antes)
@@ -86,7 +92,8 @@ class Leer(ConJournalctl):
         fallo = "software sin vigilar: la búsqueda como nobody no ha funcionado"
         leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl, None,
                              lambda: dict(MEDIDAS), self.yo, self.carpeta, (self.carpeta,), al_dia(), lambda: [],
-                             lambda: (None, [fallo]))
+                             lambda: (None, [fallo]), hacer_subidas=lambda *_: (None, ["subidas"]))
+        self.assertEqual((leido.subidas, lote.subidas), ("no se sabe", None))
         self.assertEqual((leido.sin_vigilar, "sin_vigilar" in lote.medidas), (False, False))
         self.assertEqual((lote.sesiones, leido.conectados), (None, "no se mira (sin foto)"))
         self.assertIn(fallo, leido.problemas)
@@ -101,7 +108,7 @@ class Leer(ConJournalctl):
             (base + "[web]\nactiva = no\n", roto, "no se mira", 0), (base, roto, "no se sabe", 1)):
             self.escribir("conf/atalaya.conf", texto)
             leido, _ = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl, None, None, self.yo,
-                              self.carpeta, (self.carpeta,), hacer_web=hacer)
+                              self.carpeta, (self.carpeta,), hacer_web=hacer, hacer_subidas=lambda *_: (SUBIDAS, []))
             with self.subTest(dice=dice):
                 self.assertEqual((leido.web, len(leido.problemas)), (dice, problemas))
 
@@ -111,7 +118,7 @@ class Leer(ConJournalctl):
             "[foto]\nactiva = no\n[medidas]\nactiva = no\n"
         ))
         leido, lote = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl, None, None,
-                             self.yo, self.carpeta, (self.carpeta,))
+                             self.yo, self.carpeta, (self.carpeta,), hacer_subidas=lambda *_: (SUBIDAS, []))
         self.assertEqual(len(leido.problemas), 1)
         self.assertEqual(lote.problemas, leido.problemas)  # el analizador avisa de ellos, como en una pasada
         self.assertIsNone(lote.foto)

@@ -31,6 +31,7 @@ class Pasada(ConCarpeta):
         return pasada.pasada(
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=None, hacer_medidas=None,
+            hacer_subidas=None
         )
 
     def añadir(self, texto: str) -> None:
@@ -135,6 +136,7 @@ class ConMedidas(Pasada):
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=None, hacer_medidas=hacer,
             hacer_actualizaciones=actualizaciones, hacer_sin_vigilar=sin_vigilar,
+            hacer_subidas=None
         )
 
     def test_sin_vigilar_una_vez_al_dia(self):
@@ -251,6 +253,7 @@ class Procesos(Pasada):
             hacer_medidas=lambda: {"carga": [0, 0, 0], "nucleos": 1, "discos": []}, parte="procesos",
             hacer_actualizaciones=al_dia(), hacer_servicios=lambda: viejos,
             hacer_sin_vigilar=lambda: self.fail("la parte procesos no busca software sin vigilar"), hacer_web=None,
+            hacer_subidas=None
         )
         self.assertTrue(resumen.servicios)
         self.assertFalse(resumen.foto or resumen.medidas)
@@ -267,6 +270,7 @@ class Procesos(Pasada):
                     (os.path.join(self.carpeta, "log"),), hacer_foto=None, hacer_medidas=None, parte=parte,
                     hacer_servicios=lambda: self.fail("no tenía que mirar los procesos"),
                     hacer_web=lambda web: self.fail("no tenía que mirar la web"),
+                    hacer_subidas=None
                 )
                 self.assertFalse(resumen.servicios)
 
@@ -297,7 +301,8 @@ class LaWeb(Pasada):
         resumen = pasada.pasada(
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA + timedelta(minutes=minutos), self.yo,
             self.carpeta, (os.path.join(self.carpeta, "log"),), parte="procesos", hacer_servicios=hacer_servicios,
-            hacer_web=hacer_web)
+            hacer_web=hacer_web,
+            hacer_subidas=None)
         if resumen.lote is None:
             return resumen, None
         with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
@@ -353,6 +358,108 @@ class LaWeb(Pasada):
                 self.assertIn("roto", self.mirar(1)[0].problemas[0])
 
 
+SUBIDAS = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 0, "cuantos_enlaces": 0, "parcial": False, "sin_ver": [],
+           "ficheros": []}
+
+
+class LasSubidas(Pasada):
+    """ADR 0023, señal 5: la parte sistema mira las carpetas de subidas cada 15 minutos."""
+
+    def setUp(self):
+        super().setUp()
+        self.vistas = []
+
+    def mirar(self, minutos, subidas=(SUBIDAS, []), parte="sistema", sin_vigilar=None):
+        def hacer(extra, ignorar):
+            self.vistas.append((minutos, extra, ignorar) if ignorar else (minutos, extra))
+            if isinstance(subidas, Exception):
+                raise subidas
+            return subidas
+
+        resumen = pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA + timedelta(minutes=minutos), self.yo,
+            self.carpeta, (os.path.join(self.carpeta, "log"),), hacer_foto=None, parte=parte,
+            hacer_medidas=(lambda: {"carga": [0, 0, 0], "nucleos": 1, "discos": []}) if sin_vigilar else None,
+            hacer_actualizaciones=None, hacer_sin_vigilar=sin_vigilar, hacer_servicios=None, hacer_web=None,
+            hacer_subidas=hacer)
+        if resumen.lote is None:
+            return resumen, None
+        with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
+            return resumen, json.load(fichero)
+
+    def cuando(self):
+        return [vista[0] for vista in self.vistas]
+
+    def test_cada_quince_minutos_y_solo_si_cambia(self):
+        resumen, manifiesto = self.mirar(0)
+        self.assertTrue(resumen.subidas)
+        self.assertRegex(manifiesto["subidas"].pop("ajustes"), "^[0-9a-f]{16}$")
+        self.assertEqual(manifiesto["subidas"], SUBIDAS)
+        self.assertIsNone(self.mirar(14)[1])
+        self.assertIsNone(self.mirar(15)[1])
+        con_algo = {**SUBIDAS, "cuantos": 1, "ficheros": [
+            {"ruta": "/srv/a/uploads/x.php", "que": "php", "huella": "", "cambio": 1}]}
+        self.assertIsNone(self.mirar(16, (con_algo, []))[1])
+        self.assertEqual(self.mirar(30, (con_algo, []))[1]["subidas"]["cuantos"], 1)
+        self.assertEqual(self.cuando(), [0, 15, 30])
+
+    def test_una_vez_al_dia_aunque_no_cambie(self):
+        self.mirar(0)
+        self.assertIsNone(self.mirar(24 * 60 - 1)[1])
+        self.assertIn("subidas", self.mirar(24 * 60 + 14)[1])
+
+    def test_el_reloj_hacia_atras(self):
+        self.mirar(600)
+        self.mirar(0)
+        self.assertEqual(self.cuando(), [600, 0])
+
+    def test_si_falla_se_dice_y_se_sigue_a_los_quince_minutos(self):
+        for minutos, malo, dice in ((0, (None, ["no ha funcionado"]), "no ha funcionado"),
+                                    (15, OSError("roto"), "subidas de la web: roto")):
+            resumen, manifiesto = self.mirar(minutos, malo)
+            self.assertEqual((resumen.problemas, "subidas" in manifiesto), ([dice], False))
+        self.assertIsNone(self.mirar(16)[1])
+        self.assertIn("subidas", self.mirar(30)[1])
+
+    def test_no_a_la_vez_que_el_software_sin_vigilar(self):
+        buscar = lambda: ({"cosas": [], "cuantas": 0}, [])  # noqa: E731
+        self.assertNotIn("subidas", self.mirar(0, sin_vigilar=buscar)[1])
+        self.assertIn("subidas", self.mirar(1, sin_vigilar=buscar)[1])
+
+    def test_en_que_partes(self):
+        for parte in ("registros", "procesos"):
+            self.mirar(0, parte=parte)
+        self.assertEqual(self.vistas, [])
+        self.mirar(0, parte="todo")
+        self.assertEqual(self.cuando(), [0])
+
+    def test_opciones(self):
+        self.configurar("[web]\ncarpetas_subidas = /srv/b/c\nsubidas_cada = 1h\n")
+        otra = self.mirar(0)[1]["subidas"]["ajustes"]
+        self.mirar(59)
+        self.assertEqual(self.vistas, [(0, ("/srv/b/c",))])
+        self.configurar("")
+        self.assertNotEqual(self.mirar(60)[1]["subidas"]["ajustes"], otra)  # aunque lo que hay sea lo mismo
+        self.configurar("[web]\nsubidas_ignorar = /srv/x/*\n")
+        self.assertIn("subidas", self.mirar(120)[1])  # quitar o poner una ruta también cambia los ajustes
+        self.assertEqual(self.vistas.pop(), (120, (), ("/srv/x/*",)))
+        for texto in ("[web]\nsubidas = no\n", "[web]\nactiva = no\n"):
+            self.configurar(texto)
+            self.mirar(600)
+        self.assertEqual(self.cuando(), [0, 60])
+
+    def test_estado_roto(self):
+        self.mirar(0)
+        fichero = os.path.join(self.datos, "recogida", "estado-sistema.json")
+        with open(fichero, encoding="utf-8") as abierto:
+            bueno = json.load(abierto)
+        for clave, malo in (("subidas", 3), ("subidas", {"huella": "x", "momento": 1}), ("subidas_buscado", -1)):
+            with open(fichero, "w", encoding="utf-8") as abierto:
+                json.dump({**bueno, clave: malo}, abierto)
+            with self.subTest(clave=clave, malo=malo):
+                self.assertIn("roto", self.mirar(1)[0].problemas[0])
+
+
 class Partes(Pasada):
     def pasar_parte(self, parte, momento=AHORA):
         medida = {"carga": [0.1, 0.2, 0.3], "nucleos": 2, "discos": []}
@@ -361,6 +468,7 @@ class Partes(Pasada):
             (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: b"foto\n",
             hacer_medidas=lambda: dict(medida), parte=parte, hacer_actualizaciones=al_dia(),
             hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, dpkg_trabajando=None,
+            hacer_subidas=None
         )
 
     def test_registros_y_sistema_por_separado_y_con_su_estado(self):
@@ -395,6 +503,7 @@ class Sesiones(Pasada):
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: foto, hacer_medidas=None, parte=parte,
             hacer_sesiones=hacer, indice_dpkg=None, dpkg_trabajando=None,
+            hacer_subidas=None
         )
 
     def manifiesto(self, resumen) -> dict:
@@ -450,6 +559,7 @@ class EsperaDpkg(Pasada):
             self.grupo, os.path.join(self.carpeta, "conf"), self.datos, momento, self.yo, self.carpeta,
             (os.path.join(self.carpeta, "log"),), hacer_foto=hacer, hacer_medidas=None, parte="sistema",
             hacer_sesiones=None, indice_dpkg=indice, dpkg_trabajando=lambda: trabajando,
+            hacer_subidas=None
         )
 
     def test_la_foto_espera_a_dpkg_como_mucho_media_hora(self):

@@ -106,9 +106,8 @@ laboratorio de pruebas.
       conectado, y la foto mira cron, systemd, lo que se ejecuta al entrar y las puertas traseras
       ([ADR 0020](adr/0020-cadena-de-ataque.md)).
 - [x] Detectar que alguien ha entrado por la web: una shell o un programa raro dentro del servicio web, `sudo` o `su`
-      fallidos y conexiones a puertos raros ([ADR 0023](adr/0023-acceso-por-la-web.md), señales 1 a 4;
-      [guía](web.md)).
-- [ ] Un `.php` nuevo en una carpeta de subidas (ADR 0023, señal 5).
+      fallidos, conexiones a puertos raros y programas en las carpetas de subidas
+      ([ADR 0023](adr/0023-acceso-por-la-web.md); [guía](web.md)).
 - [ ] Lo mismo dentro de los contenedores de Docker, con su ADR.
 - [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).
 - [ ] H-1: una fuente para los registros del servidor web (nginx y Apache), con su ADR.

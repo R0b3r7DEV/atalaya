@@ -410,6 +410,53 @@ class Webs(unittest.TestCase):
         self.assertEqual([r.nivel for r in c.webs(Web(), roto, lambda: False)], ["mal"])
 
 
+class Subidas(unittest.TestCase):
+    """ADR 0023, señal 5: qué carpetas de subidas se miran."""
+
+    BASE = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "ficheros": [], "cuantos": 0, "cuantos_enlaces": 0,
+            "parcial": False, "sin_ver": []}
+
+    def mirar(self, opciones=None, **cambios):
+        return [(r.nivel, r.texto) for r in c.subidas(Web(**(opciones or {})),
+                                                      lambda extra, ignorar: ({**self.BASE, **cambios}, []))]
+
+    def test_las_que_se_vigilan(self):
+        self.assertEqual(self.mirar(), [("bien", "Carpetas de subidas vigiladas: /srv/a/uploads.")])
+        muchas = [f"/srv/{n}/uploads" for n in range(9)]
+        self.assertIn("/srv/4/uploads y 4 más.", self.mirar(carpetas=muchas, cuantas_carpetas=9)[0][1])
+
+    def test_ninguna(self):
+        [(nivel, texto)] = self.mirar(carpetas=[], cuantas_carpetas=0)
+        self.assertEqual(nivel, "nota")
+        self.assertIn("carpetas_subidas", texto)
+
+    def test_lo_que_no_se_ve(self):
+        notas = [{"ruta": "/srv/b", "motivo": m} for m in ("permiso", "enlace", "no-existe")]
+        resultados = self.mirar(sin_ver=notas, parcial=True)
+        self.assertEqual([n for n, _ in resultados], ["bien", "aviso", "aviso", "aviso", "aviso"])
+        for (_, texto), dice in zip(resultados[1:], ("no se ha llegado", "permiso", "enlace", "no existe")):
+            self.assertIn(dice, texto)
+
+    def test_enlaces_y_aplicaciones_conocidas(self):
+        enlaces = [{"ruta": f"/srv/a/uploads/{n}", "que": "enlace", "huella": "", "cambio": 1} for n in range(5)]
+        [_, codigo, enlace] = self.mirar(ficheros=enlaces, cuantos_enlaces=9,
+                                         sin_ver=[{"ruta": "/srv/m/files", "motivo": "codigo"}])
+        self.assertEqual((codigo[0], enlace[0]), ("nota", "aviso"))
+        self.assertIn("/srv/m/files no se mira", codigo[1])
+        self.assertIn("/srv/a/uploads/2 y 6 más.", enlace[1])
+
+    def test_drupal(self):
+        twig = {"ruta": "/srv/d/sites/default/files/php/twig/a/b.php", "que": "php", "huella": "", "cambio": 1}
+        self.assertIn(("aviso", "Si esa web usa Drupal, guarda ahí PHP de su caché y avisará cada vez que cambie. En la sección [web]: "
+                       "subidas_ignorar = /srv/d/sites/default/files/php/twig/*"),
+                      self.mirar(ficheros=[twig, twig], cuantos=2))
+
+    def test_apagada_o_rota(self):
+        self.assertEqual([n for n, _ in self.mirar({"subidas": False})], ["nota"])
+        self.assertEqual(self.mirar({"activa": False, "subidas": False}), [])  # ya lo dice webs()
+        self.assertEqual([r.nivel for r in c.subidas(Web(), lambda *_: (None, ["mal"]))], ["mal"])
+
+
 class LoDelAnalizador(unittest.TestCase):
     def test_parte_viejo_y_base_de_paises(self):
         respuesta = dict(LeerRespuesta.BUENA, parte="2026-12-20", paises=90, entradas={})

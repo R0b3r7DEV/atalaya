@@ -99,6 +99,12 @@ class Redactar(unittest.TestCase):
         self.assertTrue(solo.asunto.endswith(": 1 mensaje"))
         self.assertIn("había 1 mensaje de hace", solo.cuerpo)
 
+    def test_una_orden_con_un_dominio_en_la_ruta_se_explica(self):
+        for cuerpo, sale in (("- Mira: sudo stat -- /var/www/ejemplo.com/uploads/x.phtml", True), ("- Mira: sudo stat -- /srv/a/x.php", False), ("ejemplo.com", False)):
+            texto = redactar._cuerpo([cuerpo])
+            self.assertEqual("quítales los corchetes" in texto, sale)
+            self.assertNotIn("x[.]ph", texto)
+
     def test_todos_los_tipos_tienen_nombre(self):
         raiz = os.path.dirname(atalaya.__file__)
         tipos = set()

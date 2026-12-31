@@ -21,7 +21,9 @@ from atalaya.nucleo import entradas
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, comprobar_carpetas, escribir_atomico
 from atalaya.nucleo.texto import limpiar
 
-from . import actualizaciones, ajustes, dpkg, foto, journald, lote, medidas, procesos, seguir, sesiones, sin_vigilar
+from . import (
+    actualizaciones, ajustes, dpkg, foto, journald, lote, medidas, procesos, seguir, sesiones, sin_vigilar, subidas,
+)
 from . import web as web_
 
 CARPETA_CONFIG = "/etc/atalaya"
@@ -33,7 +35,7 @@ ESTADO = "estado.json"
 # parte -> su fichero de estado. «procesos» va aparte, en su unidad, por el permiso que necesita (ADR 0018).
 ESPERA_DPKG = 1800  # la foto espera a dpkg como mucho media hora (ADR 0020)
 CADA_SERVICIOS = 3600  # las librerías viejas, que es lo caro: cada hora (ADR 0018)
-CADA_WEB = 86400  # la web se manda cuando cambia, y una vez al día aunque no cambie (ADR 0023)
+CADA_WEB = 86400  # la web y sus subidas se mandan cuando cambia, y una vez al día aunque no cambie (ADR 0023)
 PARTES = {"todo": ESTADO, "registros": ESTADO, "sistema": "estado-sistema.json", "procesos": "estado-procesos.json"}
 
 
@@ -47,6 +49,7 @@ class Resumen:
     actualizaciones: bool = False  # y si el servidor está al día (ADR 0018)
     servicios: bool = False  # los servicios con librerías viejas (ADR 0018)
     web: bool = False  # lo que hay dentro del servicio web (ADR 0023)
+    subidas: bool = False  # los programas de las carpetas de subidas (ADR 0023)
     sin_vigilar: bool = False  # el software que apt no actualiza (ADR 0019)
     sesiones: bool = False  # quién está conectado, cuándo trabajó apt y el arranque (ADR 0020)
     problemas: list = field(default_factory=list)
@@ -85,6 +88,8 @@ class Estado:
     foto_esperando: "int | None" = None  # desde cuándo la foto espera a que dpkg acabe (ADR 0020)
     servicios: "int | None" = None    # cuándo se miraron las librerías viejas (ADR 0018)
     web: "dict | None" = None         # huella y momento de lo último de la web que se mandó (ADR 0023)
+    subidas: "dict | None" = None     # y lo mismo de las carpetas de subidas
+    subidas_buscado: "int | None" = None  # cuándo se miraron
 
 
 def _momento_valido(valor: object) -> bool:
@@ -125,8 +130,11 @@ def _leer_estado(recogida_fd: int, fichero: str = ESTADO) -> "tuple[Estado, list
         servicios, web = crudo.get("servicios"), crudo.get("web")
         if not _momento_valido(servicios) or (web is not None and not _foto_valida(web)):
             raise ValueError("estado")
+        subidas_, subidas_buscado = crudo.get("subidas"), crudo.get("subidas_buscado")
+        if not _momento_valido(subidas_buscado) or (subidas_ is not None and not _foto_valida(subidas_)):
+            raise ValueError("estado")
         return Estado(dict(entradas_), ultima, medido, actualizado, buscado, huella_sesiones, esperando, servicios,
-                      web), []
+                      web, subidas_, subidas_buscado), []
     except (TypeError, KeyError, ValueError, RecursionError, AttributeError):
         return Estado(), [
             "el estado del recolector estaba roto; se empieza de cero (desde el final de cada entrada)"
@@ -151,6 +159,10 @@ def _guardar_estado(recogida: str, estado: Estado, fichero: str = ESTADO) -> Non
         datos["servicios"] = estado.servicios
     if estado.web is not None:
         datos["web"] = estado.web
+    if estado.subidas is not None:
+        datos["subidas"] = estado.subidas
+    if estado.subidas_buscado is not None:
+        datos["subidas_buscado"] = estado.subidas_buscado
     escribir_atomico(os.path.join(recogida, fichero), (json.dumps(datos, indent=1) + "\n").encode("utf-8"), 0o600)
 
 
@@ -173,11 +185,12 @@ def pasada(
     indice_dpkg=dpkg.indice,
     dpkg_trabajando=dpkg.trabajando,
     hacer_web=web_.mirar,
+    hacer_subidas=subidas.hacer,
 ) -> Resumen:
     """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras.
 
-    parte: «registros» (solo las entradas), «sistema» (solo la foto y las medidas), «todo» (las dos) o «procesos»
-    (los servicios con librerías viejas y lo que corre dentro del servicio web, en su propia unidad).
+    parte: «registros» (solo las entradas), «sistema» (la foto, las medidas y las subidas), «todo» (las dos) o
+    «procesos» (los servicios con librerías viejas y lo que corre dentro del servicio web, en su propia unidad).
     """
     if parte not in PARTES:
         raise ValueError(f"parte desconocida: {parte!r}")
@@ -199,6 +212,8 @@ def pasada(
         hacer_servicios = None
     if parte != "procesos" or not leidos.web.activa:
         hacer_web = None
+    if parte in ("registros", "procesos") or not leidos.web.subidas:
+        hacer_subidas = None
     if hacer_foto is None:  # quién está conectado y lo de dpkg solo sirven junto a la foto (ADR 0020)
         hacer_sesiones = indice_dpkg = dpkg_trabajando = None
     recogida = os.path.join(datos, "recogida")
@@ -209,7 +224,7 @@ def pasada(
         try:
             return _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
                            hacer_medidas, parte, hacer_actualizaciones, hacer_servicios, hacer_sin_vigilar,
-                           hacer_sesiones, indice_dpkg, dpkg_trabajando, hacer_web)
+                           hacer_sesiones, indice_dpkg, dpkg_trabajando, hacer_web, hacer_subidas)
         finally:
             os.close(compartida_fd)
     finally:
@@ -219,7 +234,7 @@ def pasada(
 def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
             hacer_medidas=None, parte="todo", hacer_actualizaciones=None, hacer_servicios=None,
             hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, dpkg_trabajando=None,
-            hacer_web=None) -> Resumen:
+            hacer_web=None, hacer_subidas=None) -> Resumen:
     resumen = Resumen()
     if lote.pendientes(compartida_fd) >= lote.MAXIMO_PENDIENTES:
         resumen.atrasado = True  # no se avanza: los registros esperan en su sitio (ADR 0005)
@@ -264,12 +279,16 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
     datos_sesiones, huella_sesiones = _sesiones(hacer_sesiones, previo.sesiones, datos_foto is not None, resumen)
     servicios, servicios_mirados = _servicios(hacer_servicios, previo.servicios, momento, resumen)
     datos_web, ultima_web = _web(hacer_web, leidos.web, previo.web, momento, resumen)
-    if partes or resumen.problemas or any(d is not None for d in (datos_foto, datos_medidas, servicios,
-                                                                    datos_sesiones, datos_web)):
+    if buscado != previo.buscado:
+        hacer_subidas = None  # las dos búsquedas seguidas pueden acercarse al tiempo de la unidad: en la siguiente
+    datos_subidas, ultima_subidas, subidas_buscado = _subidas(hacer_subidas, leidos.web, previo, momento, resumen)
+    if partes or resumen.problemas or any(d is not None for d in (datos_foto, datos_medidas, servicios, datos_sesiones,
+                                                                    datos_web, datos_subidas)):
         resumen.lote = lote.escribir(
             recogida_fd, compartida_fd, grupo, momento, partes, resumen.problemas, datos_foto, datos_medidas,
-            servicios, datos_sesiones, datos_web,
+            servicios, datos_sesiones, datos_web, datos_subidas,
         )
+        resumen.subidas = datos_subidas is not None
         resumen.web = datos_web is not None
         resumen.sesiones = datos_sesiones is not None
         resumen.servicios = servicios is not None
@@ -281,7 +300,7 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
     for nuevo_cursor, cursor in cursores:
         os.replace(nuevo_cursor, cursor)
     _guardar_estado(recogida, Estado(nuevo, ultima, medido, actualizado, buscado, huella_sesiones, esperando,
-                                     servicios_mirados, ultima_web), fichero)
+                                     servicios_mirados, ultima_web, ultima_subidas, subidas_buscado), fichero)
     return resumen
 
 
@@ -312,6 +331,26 @@ def _web(hacer, ajustes_web, ultima, momento, resumen) -> "tuple[dict | None, di
     if ultima and ultima["huella"] == huella and 0 <= ahora - ultima["momento"] < CADA_WEB:
         return None, ultima
     return datos, {"huella": huella, "momento": ahora}
+
+
+def _subidas(hacer, ajustes_web, previo, momento, resumen) -> "tuple[dict | None, dict | None, int | None]":
+    """Los programas de las carpetas de subidas (ADR 0023), si toca mirar (cada «subidas_cada») y han cambiado, o si
+    hace un día que no se mandan. Devuelve también la huella de lo último mandado y cuándo se miró."""
+    ahora, ultima, buscado = int(momento.timestamp()), previo.subidas, previo.subidas_buscado
+    if hacer is None or (buscado is not None and 0 <= ahora - buscado < ajustes_web.subidas_cada):
+        return None, ultima, buscado
+    try:
+        datos, problemas = hacer(ajustes_web.carpetas_subidas, ajustes_web.subidas_ignorar)
+    except (OSError, ValueError) as error:
+        datos, problemas = None, [f"subidas de la web: {error}"]
+    resumen.problemas.extend(limpiar(problema, 300) for problema in problemas)
+    if datos is None:
+        return None, ultima, ahora
+    datos = {**datos, "ajustes": subidas.huella_ajustes(ajustes_web.carpetas_subidas, ajustes_web.subidas_ignorar)}
+    huella = hashlib.sha256(json.dumps(datos, sort_keys=True).encode("utf-8")).hexdigest()
+    if ultima and ultima["huella"] == huella and 0 <= ahora - ultima["momento"] < CADA_WEB:
+        return None, ultima, ahora
+    return datos, {"huella": huella, "momento": ahora}, ahora
 
 
 def _actualizaciones(hacer, ajustes_medidas, actualizado, momento, datos_medidas, resumen) -> "int | None":
