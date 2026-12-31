@@ -12,6 +12,9 @@
 # - descuidado: lab-debian ataca a lab-ubuntu (ufw, un usuario «victima» con contraseña débil). Escaneo, fuerza
 #   bruta, la contraseña adivinada, una clave plantada, una puerta trasera y un minero, todo sin ser root.
 #
+# - en los dos, además, una web con un fallo que deja ejecutar órdenes (ADR 0023): es un servicio de prueba que solo
+#   escucha en la propia máquina y se quita al acabar. Por ella, una shell que se queda y probar a ser root con «su».
+#
 # Atalaya no se toca: se espera a sus temporizadores, como en un servidor de verdad, y se mide cuánto tarda cada
 # aviso. Para cada ataque se apunta su técnica de MITRE ATT&CK, lo que tiene que dar Atalaya y lo que ha dado:
 #   BIEN   lo esperado (un aviso, o lo que tiene que contar el parte diario).
@@ -49,6 +52,7 @@ ESPERA_MINERO=1200 # la regla mira la carga media de 15 minutos
 REPETIR=3600       # repetir_tras: antes, el freno callaría los avisos repetidos de la batería anterior
 RUN=$((RANDOM % 9000 + 1000))
 PUERTO=$((RANDOM % 9000 + 30000))
+PUERTO_WEB=$((RANDOM % 9000 + 40000))
 DESHACER=()        # funciones que deshacen cada escenario; se lanzan siempre al acabar
 PRELOAD=""         # «sí» si /etc/ld.so.preload lo ha creado la batería
 
@@ -136,6 +140,56 @@ ningun_aviso() { # ningun_aviso escenario id técnica ataque IP desde evidencia:
   fi
 }
 
+# --- Una web con un fallo (ADR 0023) ------------------------------------------------------------------------------
+
+abrir_web() { # abrir_web IP: un servicio de prueba, como www-data, que ejecuta lo que le piden. Solo en 127.0.0.1
+  como_root "$1" "$RUN" "$PUERTO_WEB" <<'GUION'
+set -e
+d="/usr/local/lib/atalaya-prueba-$1"
+install -d -m 755 "$d"
+cat >"$d/web.py" <<'WEB'
+import http.server, subprocess, sys, urllib.parse
+class Web(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        orden = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("c", ["true"])[0]
+        subprocess.run(["sh", "-c", orden], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.send_response(200); self.end_headers()
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), Web).serve_forever()
+WEB
+# El programa se llama como el de un servidor web de verdad: es como Atalaya sabe que el servicio es una web.
+install -m 755 "$(readlink -f /usr/bin/python3)" "$d/php-fpm"
+systemd-run --quiet --collect --unit="atalaya-prueba-web-$1" -p User=www-data -p RuntimeMaxSec=1h \
+  "$d/php-fpm" "$d/web.py" "$2"
+GUION
+}
+
+cerrar_web() { # cerrar_web IP: se puede lanzar dos veces sin romper nada
+  como_root "$1" "$RUN" <<'GUION'
+systemctl stop "atalaya-prueba-web-$1.service" 2>/dev/null
+rm -f "/usr/local/lib/atalaya-prueba-$1/web.py" "/usr/local/lib/atalaya-prueba-$1/php-fpm"
+[ ! -d "/usr/local/lib/atalaya-prueba-$1" ] || rmdir "/usr/local/lib/atalaya-prueba-$1"
+true
+GUION
+}
+
+por_la_web() { # por_la_web IP orden: la orden, ejecutada por la web
+  en "$1" "curl -s -o /dev/null -m 10 --retry 5 --retry-connrefused -G --data-urlencode $(printf '%q' "c=$2") http://127.0.0.1:$PUERTO_WEB/"
+}
+
+web_atacada() { # web_atacada escenario IP id_shell id_su
+  local t0
+  abrir_web "$2"
+  # Una shell que se queda (T1505.003): aviso crítico.
+  t0=$(ahora_en "$2")
+  por_la_web "$2" 'setsid sh -c "sleep 900; true" >/dev/null 2>&1 &'
+  aviso "$1" "$3" T1505.003 "Una shell por un fallo de la web" "$2" "$t0" critico "Posible intruso por la web: una shell"
+  # Probar a ser root (T1110.001): aviso crítico.
+  t0=$(ahora_en "$2")
+  por_la_web "$2" 'echo mala | su root -c id'
+  aviso "$1" "$4" T1110.001 "El usuario de la web prueba su" "$2" "$t0" critico "www-data ha probado su"
+  cerrar_web "$2"
+}
+
 limpiar() {
   local funcion
   set +e
@@ -172,6 +226,7 @@ ultima_vez() { # ultima_vez escenario: que no se repita antes de repetir_tras
 # --- endurecido: lab-ubuntu ataca a lab-debian --------------------------------------------------------------------
 
 deshacer_endurecido() { # todo lo de la batería en lab-debian; se puede lanzar dos veces sin romper nada
+  cerrar_web "$DEBIAN"
   como_root "$DEBIAN" "$RUN" "${PRELOAD:-no}" <<'GUION'
 systemctl start fail2ban
 fail2ban-client unban --all >/dev/null 2>&1
@@ -250,6 +305,9 @@ GUION
   fi
   como_root "$obj" <<<'fail2ban-client unban --all >/dev/null'
 
+  # D9 y D10. Entrar por la web (ADR 0023). Antes que lo demás: después, el atacante ya es root.
+  web_atacada $e "$obj" D9 D10
+
   # D4. Parar fail2ban (T1562.001): aviso urgente. Se vuelve a arrancar después del aviso.
   t0=$(ahora_en "$obj")
   como_root "$obj" <<<'systemctl stop fail2ban'
@@ -297,6 +355,7 @@ con_clave() { # con_clave IP_ATACANTE IP_OBJETIVO orden: una orden como victima,
 }
 
 deshacer_descuidado() { # todo lo de la batería en lab-ubuntu y en lab-debian
+  cerrar_web "$UBUNTU"
   como_root "$UBUNTU" "$RUN" <<'GUION'
 pkill -u victima
 fail2ban-client unban --all >/dev/null 2>&1
@@ -382,6 +441,9 @@ echo "no acierta"'
   t0=$(ahora_en "$obj")
   con_clave "$atq" "$obj" "setsid nohup python3 -m http.server $PUERTO --bind 0.0.0.0 >/dev/null 2>&1 </dev/null &"
   aviso $e U5 T1571 "Puerta trasera en tcp $PUERTO" "$obj" "$t0" urgente "Puerto nuevo a la escucha: tcp $PUERTO"
+
+  # U7 y U8. Entrar por la web (ADR 0023).
+  web_atacada $e "$obj" U7 U8
 
   # U6. Un minero (T1496): 10 procesos que gastan CPU; aviso urgente cuando la media de 15 minutos pasa del umbral.
   t0=$(ahora_en "$obj")
