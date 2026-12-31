@@ -358,7 +358,7 @@ class LaWeb(Pasada):
                 self.assertIn("roto", self.mirar(1)[0].problemas[0])
 
 
-SUBIDAS = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 0, "parcial": False, "sin_ver": [],
+SUBIDAS = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 0, "cuantos_enlaces": 0, "parcial": False, "sin_ver": [],
            "ficheros": []}
 
 

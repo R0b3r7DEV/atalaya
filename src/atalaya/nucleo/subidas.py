@@ -56,14 +56,15 @@ def valido(crudo: object) -> bool:
     """La forma exacta de lo que devuelve buscar()."""
     return (
         isinstance(crudo, dict)
-        and set(crudo) == {"carpetas", "cuantas_carpetas", "ficheros", "cuantos", "parcial", "sin_ver"}
+        and set(crudo) == {"carpetas", "cuantas_carpetas", "ficheros", "cuantos", "cuantos_enlaces", "parcial", "sin_ver"}
         and all(isinstance(crudo[c], list) for c in ("carpetas", "ficheros", "sin_ver"))
         and len(crudo["carpetas"]) <= MAXIMO_NOMBRADAS and all(map(ruta_valida, crudo["carpetas"]))
         and _entero(crudo["cuantas_carpetas"], len(crudo["carpetas"]), 1_000_000)
         and all(map(_fichero_valido, crudo["ficheros"]))
-        and sum(f["que"] == "enlace" for f in crudo["ficheros"]) <= MAXIMO_ENLACES
+        and sum(f["que"] == "enlace" for f in crudo["ficheros"]) <= min(MAXIMO_ENLACES,
+                                                                       _numero(crudo["cuantos_enlaces"]))
         and sum(f["que"] != "enlace" for f in crudo["ficheros"]) <= min(MAXIMO_FICHEROS, _numero(crudo["cuantos"]))
-        and _entero(crudo["cuantos"], 0, 1_000_000_000)
+        and all(_entero(crudo[c], 0, 1_000_000_000) for c in ("cuantos", "cuantos_enlaces"))
         and type(crudo["parcial"]) is bool
         and len(crudo["sin_ver"]) <= MAXIMO_SIN_VER and all(map(_sin_ver_valido, crudo["sin_ver"]))
     )

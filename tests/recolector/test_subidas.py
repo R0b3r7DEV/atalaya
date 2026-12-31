@@ -73,14 +73,14 @@ class Base(ConCarpeta):
 
 class Que(Base):
     def test_sin_nada(self):
-        self.assertEqual(self.buscar(), {"carpetas": [], "cuantas_carpetas": 0, "ficheros": [], "cuantos": 0,
+        self.assertEqual(self.buscar(), {"carpetas": [], "cuantas_carpetas": 0, "ficheros": [], "cuantos": 0, "cuantos_enlaces": 0,
                                          "parcial": False, "sin_ver": []})
 
     def test_un_php(self):
         ruta = self.crear(f"{SUBIDAS}/2026/12/foto.php")
         self.assertEqual(self.buscar(), {
-            "carpetas": [f"/{SUBIDAS}"], "cuantas_carpetas": 1, "cuantos": 1, "parcial": False, "sin_ver": [],
-            "ficheros": [{"ruta": f"/{SUBIDAS}/2026/12/foto.php", "que": "php", "huella": "",
+            "carpetas": [f"/{SUBIDAS}"], "cuantas_carpetas": 1, "cuantos": 1, "cuantos_enlaces": 0,
+            "parcial": False, "sin_ver": [], "ficheros": [{"ruta": f"/{SUBIDAS}/2026/12/foto.php", "que": "php", "huella": "",
                           "cambio": int(os.stat(ruta).st_ctime)}],
         })
 
@@ -263,8 +263,8 @@ class NombresRaros(Base):
             os.symlink("/etc", f"{carpeta}/{n}")
         with mock.patch.object(subidas, "MAXIMO_ENLACES", 5):
             leido = self.buscar()
-        self.assertEqual((leido["ficheros"][0]["que"], len(leido["ficheros"]), leido["cuantos"], leido["parcial"]),
-                         ("php", 6, 1, False))
+        self.assertEqual((leido["ficheros"][0]["que"], len(leido["ficheros"]), leido["cuantos"], leido["cuantos_enlaces"],
+                          leido["parcial"]), ("php", 6, 1, 30, False))
 
     def test_subidas_que_son_un_enlace(self):
         self.crear("srv/datos/x.php")
@@ -391,7 +391,7 @@ class Topes(Base):
         self.assertFalse(leido["parcial"])
 
 
-BIEN = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "parcial": False, "sin_ver": [],
+BIEN = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "cuantos_enlaces": 0, "parcial": False, "sin_ver": [],
         "ficheros": [{"ruta": "/srv/a/uploads/x.php", "que": "php", "huella": "", "cambio": 1700000000}]}
 
 
@@ -410,6 +410,7 @@ class Hacer(unittest.TestCase):
     def test_lo_que_no_vale_no_pasa(self):
         fichero = BIEN["ficheros"][0]
         for malo in (None, [], {}, {**BIEN, "otra": 1}, {**BIEN, "cuantos": 0}, {**BIEN, "cuantos": True},
+                     {**BIEN, "cuantos_enlaces": -1}, {**BIEN, "ficheros": [{**fichero, "que": "enlace"}]},
                      {**BIEN, "parcial": 1}, {**BIEN, "ficheros": [fichero] * 1001, "cuantos": 1001},
                      {**BIEN, "carpetas": ["/a"] * 501, "cuantas_carpetas": 501}, {**BIEN, "carpetas": ["relativa"]},
                      {**BIEN, "sin_ver": [{"ruta": "/a", "motivo": "otro"}]},

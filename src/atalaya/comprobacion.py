@@ -260,7 +260,7 @@ def subidas(ajustes_web, hacer=None) -> "list[Resultado]":
                    for n in datos["sin_ver"]]
     enlaces = [f["ruta"] for f in datos["ficheros"] if f["que"] == "enlace"]
     if enlaces:
-        mas = f" y {len(enlaces) - 3} más" if len(enlaces) > 3 else ""
+        mas = f" y {datos['cuantos_enlaces'] - 3} más" if datos["cuantos_enlaces"] > 3 else ""
         resultados.append(Resultado(AVISO, (
             f"Hay enlaces a otros sitios dentro de las subidas, y no se siguen: {', '.join(enlaces[:3])}{mas}. Si son "
             "tuyos, pon las carpetas de verdad en carpetas_subidas, en la sección [web]."

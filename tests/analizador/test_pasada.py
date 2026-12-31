@@ -624,7 +624,7 @@ class LasSubidas(ConAnalizador):
     """ADR 0023, señal 5: lo que se encuentra en las subidas se valida entero."""
 
     FICHERO = {"ruta": "/srv/a/uploads/x.php", "que": "php", "huella": "", "cambio": 1}
-    BIEN = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "parcial": False,
+    BIEN = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "cuantos_enlaces": 0, "parcial": False,
             "sin_ver": [{"ruta": "/srv/b", "motivo": "permiso"}], "ficheros": [FICHERO], "ajustes": "0" * 16}
 
     def test_lo_que_vale(self):

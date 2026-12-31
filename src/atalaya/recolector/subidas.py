@@ -215,6 +215,7 @@ class _Busqueda:
         self.dentro = False  # ya se está mirando dentro de las carpetas de subidas
         self.parcial = False
         self.cuantos = 0
+        self.cuantos_enlaces = 0
         self.sin_ver: "list[dict]" = []
         self.por_motivo: "Counter[tuple[str, bool]]" = Counter()
         self.mejores: "list[tuple[int, str, str, str]]" = []  # montículo: los de cambio más reciente
@@ -424,6 +425,7 @@ class _Busqueda:
         if cual is None:
             return
         self.cuantos += interesa
+        self.cuantos_enlaces += not interesa
         nuevo = (_cambio(datos), _decir((*partes, entrada.name), entrada.inode()), *cual)
         if len(lista) < maximo:
             heapq.heappush(lista, nuevo)
@@ -487,7 +489,8 @@ def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]
         caben.append(nombre)
     return {
         "carpetas": caben, "cuantas_carpetas": len(nombres), "ficheros": ficheros,
-        "cuantos": busqueda.cuantos, "parcial": busqueda.parcial, "sin_ver": busqueda.sin_ver,
+        "cuantos": busqueda.cuantos, "cuantos_enlaces": busqueda.cuantos_enlaces, "parcial": busqueda.parcial,
+        "sin_ver": busqueda.sin_ver,
     }
 
 

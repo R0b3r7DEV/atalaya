@@ -29,7 +29,7 @@ def _guardado(estado: dict) -> "dict | None":
     antes = estado["subidas"]
     bien = (
         isinstance(antes, dict) and isinstance(antes.get("vistos"), dict) and type(antes.get("momento")) is int
-        and isinstance(antes.get("ajustes"), str) and type(antes.get("incompleta")) is bool
+        and isinstance(antes.get("ajustes"), str) and all(type(antes.get(c)) is bool for c in ("incompleta", "enlaces_incompletos"))
         and isinstance(antes.get("carpetas"), list) and all(isinstance(c, str) for c in antes["carpetas"])
         and isinstance(antes.get("notas"), list)
         and all(isinstance(n, list) and len(n) == 2 and all(isinstance(x, str) for x in n) for n in antes["notas"])
@@ -81,9 +81,10 @@ def comparar(nuevo: dict, estado: dict, momento: datetime) -> "list[Evento]":
         if nuevo["parcial"] or nuevo["cuantas_carpetas"] > len(carpetas):
             carpetas = list(dict.fromkeys([*carpetas, *antes["carpetas"]]))[:MAXIMO_CARPETAS]
     topes.update({ruta: ahora for ruta, motivo in notas if motivo == "tope"})
-    contados = sum(f["que"] != "enlace" for f in nuevo["ficheros"])
+    enlaces = sum(f["que"] == "enlace" for f in nuevo["ficheros"])
     estado["subidas"] = {"vistos": vistos, "momento": ahora, "ajustes": nuevo["ajustes"], "carpetas": carpetas,
-                         "incompleta": contados < nuevo["cuantos"], "notas": notas, "topes": topes}
+                         "incompleta": len(nuevo["ficheros"]) - enlaces < nuevo["cuantos"],
+                         "enlaces_incompletos": enlaces < nuevo["cuantos_enlaces"], "notas": notas, "topes": topes}
     if antes is not None and isinstance(antes.get("callados"), list):
         estado["subidas"]["callados"] = antes["callados"]
     _apuntar_dia(nuevo, [r for r, motivo in notas if motivo == "permiso"], len(ficheros), estado, momento)
@@ -96,16 +97,15 @@ def comparar(nuevo: dict, estado: dict, momento: datetime) -> "list[Evento]":
 def _no_es_nuevo(fichero: dict, antes: dict, ajustes: str) -> bool:
     """Si algo que no se conocía pudo estar ahí sin que se viera."""
     ruta, es_viejo = fichero["ruta"], fichero["cambio"] < antes["momento"]
-    if fichero["que"] == "enlace":
-        return es_viejo  # su fecha es la suya: crearlo o moverlo la cambia. Solo se mandan los más nuevos
     # Alguien le ha dado permiso a Atalaya. Con «chmod -R» todo cambia de fecha, así que la fecha no dice nada.
     if any(motivo == "permiso" and _bajo(ruta, nota) for nota, motivo in antes["notas"]):
         return True
     vigilada = any(_bajo(ruta, carpeta) for carpeta in antes["carpetas"])
     if ajustes != antes["ajustes"]:
         return es_viejo or not vigilada
+    no_cabian = antes["enlaces_incompletos" if fichero["que"] == "enlace" else "incompleta"]
     a_medias = any(motivo == "tope" and _bajo(ruta, nota) for nota, motivo in antes["notas"])
-    return es_viejo and (antes["incompleta"] or a_medias)
+    return es_viejo and (no_cabian or a_medias)
 
 
 def _ha_dejado_de_verse(ruta: str, motivo: str, antes: dict, topes: dict) -> bool:

@@ -27,6 +27,7 @@ class Base(unittest.TestCase):
             lista.append({"ruta": f"{CARPETA}/{nombre}", "que": que, "huella": huella, "cambio": cambio})
         nombres = [f["ruta"] for f in lista if f["que"] != "enlace"]
         crudo = {"carpetas": [CARPETA], "cuantas_carpetas": 1, "ficheros": lista, "cuantos": len(nombres),
+                 "cuantos_enlaces": len(lista) - len(nombres),
                  "parcial": False, "ajustes": "0" * 16, **cambios,
                  "sin_ver": [{"ruta": r, "motivo": m} for r, m in sin_ver]}
         eventos = subidas.comparar(crudo, self.estado, AHORA + timedelta(minutes=minutos))
@@ -174,9 +175,14 @@ class DejaDeVerse(Base):
     def test_un_enlace_dentro_de_las_subidas(self):
         self.mirar(0, ("viejo", 0, "enlace", "a" * 16))
         self.assertEqual(self.mirar(15, ("viejo", 0, "enlace", "a" * 16), ("h", 10, "enlace", "b" * 16),
-                                    ("no-cabia", -50, "enlace", "c" * 16)), [("h", "nuevo")])
+                                    ("movido", -50, "enlace", "c" * 16)), [("h", "nuevo"), ("movido", "nuevo")])
         self.assertEqual(self.mirar(30, ("viejo", 20, "enlace", "d" * 16), ("h", 10, "enlace", "b" * 16)),
                          [("viejo", "cambiado")])
+
+    def test_un_enlace_que_antes_no_cabia_en_la_lista(self):
+        self.mirar(0, ("viejo", 0, "enlace", "a" * 16), cuantos_enlaces=300)
+        self.assertEqual(self.mirar(15, ("no-cabia", -50, "enlace", "c" * 16), ("h", 10, "enlace", "b" * 16),
+                                    ("viejo.php", -50)), [("viejo.php", "nuevo"), ("h", "nuevo")])
 
     def test_los_enlaces_no_tapan_un_php(self):
         self.mirar(0)

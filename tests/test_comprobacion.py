@@ -413,8 +413,8 @@ class Webs(unittest.TestCase):
 class Subidas(unittest.TestCase):
     """ADR 0023, señal 5: qué carpetas de subidas se miran."""
 
-    BASE = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "ficheros": [], "cuantos": 0, "parcial": False,
-            "sin_ver": []}
+    BASE = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "ficheros": [], "cuantos": 0, "cuantos_enlaces": 0,
+            "parcial": False, "sin_ver": []}
 
     def mirar(self, opciones=None, **cambios):
         return [(r.nivel, r.texto) for r in c.subidas(Web(**(opciones or {})),
@@ -436,6 +436,14 @@ class Subidas(unittest.TestCase):
         self.assertEqual([n for n, _ in resultados], ["bien", "aviso", "aviso", "aviso", "aviso"])
         for (_, texto), dice in zip(resultados[1:], ("no se ha llegado", "permiso", "enlace", "no existe")):
             self.assertIn(dice, texto)
+
+    def test_enlaces_y_aplicaciones_conocidas(self):
+        enlaces = [{"ruta": f"/srv/a/uploads/{n}", "que": "enlace", "huella": "", "cambio": 1} for n in range(5)]
+        [_, codigo, enlace] = self.mirar(ficheros=enlaces, cuantos_enlaces=9,
+                                         sin_ver=[{"ruta": "/srv/m/files", "motivo": "codigo"}])
+        self.assertEqual((codigo[0], enlace[0]), ("nota", "aviso"))
+        self.assertIn("/srv/m/files no se mira", codigo[1])
+        self.assertIn("/srv/a/uploads/2 y 6 más.", enlace[1])
 
     def test_drupal(self):
         twig = {"ruta": "/srv/d/sites/default/files/php/twig/a/b.php", "que": "php", "huella": "", "cambio": 1}

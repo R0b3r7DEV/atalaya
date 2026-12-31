@@ -34,7 +34,7 @@ WEB = {"servicios": ["nginx.service"], "usuarios": ["www-data"], "conexiones": [
     {"servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": 7, "senal": "shell"}]}
 
 
-SUBIDAS = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "parcial": False, "sin_ver": [],
+SUBIDAS = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "cuantos_enlaces": 0, "parcial": False, "sin_ver": [],
            "ficheros": [{"ruta": "/srv/a/uploads/x.php", "que": "php", "huella": "", "cambio": 1}]}
 
 
