@@ -47,6 +47,7 @@ sudo atalaya simular
 ```
 
 Para que los avisos salgan del servidor hace falta una cuenta de correo cualquiera: [cómo ponerla](docs/correo.md).
+Y para enterarte de que Atalaya se ha parado o el servidor se ha caído: [el latido](docs/latido.md).
 
 `comprobar` dice si está bien instalada. `simular` dice qué haría con lo de las últimas 24 horas: qué lee, qué reglas
 aplica y qué avisos dejaría. Ninguna de las dos cambia nada.

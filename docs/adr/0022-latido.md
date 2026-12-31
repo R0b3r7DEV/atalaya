@@ -64,8 +64,9 @@ salida que los demás avisos y un cerrojo, para no pisarse con `atalaya-envio`.
 - **Al actualizar el paquete no manda nada:** systemd dice que es un reinicio de la unidad, no una parada. Al
   desinstalarlo, sí.
 - **Tiene 20 segundos.** Si el correo no responde, el servidor se apaga igual.
-- Entre medias solo hay un `sleep` (unos 200 KB de memoria). Tiene que haber un proceso vivo: sin él, systemd no
-  entrega la clave al parar. Si lo matan, systemd lo vuelve a arrancar.
+- **El correo lo manda el propio proceso de la guardia**, cuando systemd le pide que acabe (`SIGTERM`). Entre medias es
+  un `sh` que espera (de 0,6 a 1,9 MB de memoria). Si lo matan, systemd lo vuelve a arrancar.
+- **Guarda la clave con la que arrancó.** Si se cambia, `comprobar` lo avisa y `probar-correo` hace que coja la nueva.
 - **No pide que haya red para arrancar.** Hacerlo podría retrasar dos minutos el arranque de un servidor sin salida.
 
 ## Por qué
@@ -81,6 +82,8 @@ salida que los demás avisos y un cerrojo, para no pisarse con `atalaya-envio`.
 - **Un servidor propio que pregunte.** Hay que tener otro servidor y mantenerlo. Quien lo tenga puede poner ahí
   Healthchecks.
 - **Que alguien de fuera entre a mirar** por SSH o por un puerto. Abre una puerta nueva en cada servidor.
+- **Mandar el correo con `ExecStop=`.** Era la idea inicial. Con el aislamiento puesto, systemd ya no deja ver la clave
+  a esa orden, y aflojar el aislamiento para eso no compensa.
 - **Encadenar el latido al analizador.** El analizador puede ir bien sin que le llegue nada del recolector.
 - **Que el latido lleve los motivos o los avisos.** Los daría a otra empresa sin necesidad. Para eso está el correo.
 - **Un usuario más, solo para el latido.** La dirección vale menos que la clave del correo, y cada unidad solo recibe
@@ -97,6 +100,8 @@ salida que los demás avisos y un cerrojo, para no pisarse con `atalaya-envio`.
   si el servidor tarda.
 - **Un correo en cada reinicio**, también en los de mantenimiento.
 
+- **Actualizar puede cortar una pasada a medias.** El latido se calla ese minuto y vuelve solo.
+
 ## Comprobado antes de decidir
 
 En el laboratorio, Debian 13 (systemd 257) y Ubuntu 26.04 (systemd 259), con unidades de prueba que no mandaban nada:
@@ -107,4 +112,29 @@ En el laboratorio, Debian 13 (systemd 257) y Ubuntu 26.04 (systemd 259), con uni
 - Sin proceso vivo no había clave al parar; con `sleep`, sí. Tras matarlo, vuelve solo.
 - `atalaya-envio` puede leer de systemd cuándo acabó cada pasada y si fue bien.
 
-Falta por comprobar, al hacerlo: el correo de verdad al apagar, Debian 12 y Ubuntu 24.04, y un servicio externo real.
+## Comprobado en el laboratorio
+
+Con el paquete instalado y un servidor de correo y otro HTTPS de prueba. Debian 13 y Ubuntu 26.04, en máquinas
+virtuales:
+
+| Qué se ha hecho | Qué ha pasado |
+| --- | --- |
+| `stop`, `disable --now` y `mask --now` de un temporizador; parar solo la guardia; pararlos todos | Un correo cada vez |
+| Actualizar, reinstalar y `restart` de un temporizador | Ninguno |
+| Reiniciar | «Se está reiniciando». Al volver, la guardia y el latido están en marcha |
+| Apagar (Ubuntu) | «Se está apagando», con los avisos que esperaban |
+| Reiniciar con el correo colgado (Debian) | 20 segundos, y sigue |
+| `apt remove` (Debian) | El correo de parada |
+| Matar la guardia con `kill -9` | Vuelve sola |
+| Cambiar la clave del correo | `comprobar` lo dice, `probar-correo` lo arregla y el siguiente correo sale con la nueva |
+| Latir | Una visita por minuto, sin cabeceras que digan qué servidor es |
+| Parar un temporizador, hacer fallar el recolector, un aviso 61 minutos sin salir | Se calla, y vuelve solo al arreglarlo |
+
+Debian 12 (systemd 252) y Ubuntu 24.04 (systemd 255), en contenedores con systemd: el correo de prueba, el latido, el
+correo de parada y el de reinicio.
+
+Ha servido para corregir cuatro cosas. `ExecStop=` no podía leer la clave. Actualizar el paquete paraba la guardia y
+daba un aviso falso. Y dos que ya estaban antes: el recolector no arrancaba en un servidor sin sudo o sin SSH, y en
+Debian 12 daba error si SSH no había escrito nunca nada.
+
+Falta por comprobar un servicio externo real.
