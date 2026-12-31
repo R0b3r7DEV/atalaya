@@ -1,6 +1,6 @@
 # 0023. Detectar que alguien ha entrado por la web
 
-Fecha: 2026-12-31 · Estado: propuesta
+Fecha: 2026-12-31 · Estado: aceptada
 
 Quien entra por un plugin vulnerable o por una subida de ficheros no deja ninguna entrada por SSH. Consigue ejecutar
 órdenes con el usuario de la web, casi siempre `www-data`. Lo normal es que abra una shell, deje un fichero `.php` para
