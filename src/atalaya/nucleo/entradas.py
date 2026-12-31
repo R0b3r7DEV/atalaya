@@ -7,7 +7,7 @@ Están aparte de esquema.py porque el recolector las necesita y no puede importa
 import re
 from typing import Mapping
 
-from .config import OBLIGATORIA, Booleano, Duracion, Elegir, Entero, Esquema, Lista, Opcion, Ruta, Texto
+from .config import OBLIGATORIA, Booleano, CarpetaWeb, Duracion, Elegir, Entero, Esquema, Lista, Opcion, Ruta, Texto
 
 NOMBRE = r"[a-z][a-z0-9_]{0,39}"
 PERMITIDAS = ("/var/log",)  # capa 1 de R12 (ADR 0005); ampliarla para un cliente, con su propio ADR
@@ -60,7 +60,7 @@ MEDIDAS: Mapping[str, Opcion] = {
 PUERTOS_NORMALES = (25, 53, 80, 110, 143, 443, 465, 587, 853, 993, 995, 1433, 3306, 5432, 6379, 11211, 27017)
 
 WEB: Mapping[str, Opcion] = {
-    "activa": Opcion(Booleano(), "sí", "Si es «no», no se mira qué corre dentro del servicio web (ADR 0023)."),
+    "activa": Opcion(Booleano(), "sí", "Si es «no», no se mira nada de la web: ni lo que corre dentro ni las subidas (ADR 0023)."),
     "servicios": Opcion(
         Lista(Texto(108, r"[A-Za-z0-9@._:\\-]{1,100}\.service", "app.service"), 20), "",
         "Servicios de una aplicación web propia (Node, Python…). nginx, Apache, php-fpm y Caddy se reconocen solos.",
@@ -68,6 +68,14 @@ WEB: Mapping[str, Opcion] = {
     "puertos_normales": Opcion(
         Lista(Entero(1, 65535), 100), ", ".join(str(puerto) for puerto in PUERTOS_NORMALES),
         "Puertos de internet a los que la web se conecta con normalidad; a cualquier otro, avisa.",
+    ),
+    "subidas": Opcion(
+        Booleano(), "sí", "Si es «no», no se buscan ficheros PHP en las carpetas de subidas de la web (ADR 0023)."
+    ),
+    "subidas_cada": Opcion(Duracion(300, 86400), "15m", "Cada cuánto se miran las carpetas de subidas."),
+    "carpetas_subidas": Opcion(
+        Lista(CarpetaWeb(), 20), "",
+        "Más carpetas de subidas. Las que se llaman uploads, upload, files o media en /var/www y /srv se miran solas.",
     ),
 }
 COMUN: Mapping[str, Opcion] = {

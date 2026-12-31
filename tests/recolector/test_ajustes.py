@@ -19,7 +19,16 @@ class Web(ConCarpeta):
 
     def test_configurada(self):
         self.assertEqual(self.leer("[web]\nactiva = no\nservicios = app.service\npuertos_normales = 443, 443, 8443\n"),
-                         ajustes.Web(False, ("app.service",), frozenset({443, 8443})))
+                         ajustes.Web(False, ("app.service",), frozenset({443, 8443}), subidas=False))
+
+    def test_subidas(self):
+        leida = self.leer("[web]\nsubidas = no\nsubidas_cada = 1h\ncarpetas_subidas = /home/ana/web/fotos, /srv/a b\n")
+        self.assertEqual((leida.subidas, leida.subidas_cada, leida.carpetas_subidas),
+                         (False, 3600, ("/home/ana/web/fotos", "/srv/a b")))
+        self.assertEqual((self.leer().subidas, self.leer().subidas_cada, self.leer().carpetas_subidas), (True, 900, ()))
+
+    def test_sin_mirar_la_web_tampoco_las_subidas(self):
+        self.assertFalse(self.leer("[web]\nactiva = no\n").subidas)
 
     def test_lista_de_puertos_vacia(self):
         self.assertEqual(self.leer("[web]\npuertos_normales =\n").puertos_normales, frozenset())

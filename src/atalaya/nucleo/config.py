@@ -155,6 +155,42 @@ class Ruta(Tipo):
         return normal
 
 
+@dataclass(frozen=True)
+class CarpetaWeb(Tipo):
+    """Carpeta donde una web guarda lo que le suben (ADR 0023).
+
+    Es lo único de la configuración que puede estar en /home: hay webs en /home/ana/web. No la abre root, sino un
+    proceso como nobody, que solo ve lo que ya puede ver cualquiera, y de ahí solo salen nombres (R12).
+    """
+
+    descripcion = "ruta absoluta de una carpeta"
+
+    def convertir(self, texto: str) -> str:
+        if not texto.startswith("/"):
+            raise ValueError("tiene que ser una ruta absoluta (empezar por /)")
+        if any(ord(c) < 32 or ord(c) == 127 for c in texto):
+            raise ValueError("no es una ruta válida")
+        if len(texto) > 200:
+            raise ValueError("pasa de 200 caracteres")
+        if "*" in texto:
+            raise ValueError("no puede llevar *: pon cada carpeta por su ruta")
+        partes = [p for p in texto.split("/") if p]
+        if ".." in partes or "." in partes:
+            raise ValueError("no puede llevar «.» ni «..»")
+        if len(partes) < 2:
+            raise ValueError("no puede ser el disco ni una carpeta principal entera")
+        normal = "/" + "/".join(partes)
+        prohibida = next((c for c in ("/etc", "/run", *RUTAS_PROHIBIDAS) if c != "/home"
+                          and (normal == c or normal.startswith(c + "/"))), None)
+        if prohibida:
+            raise ValueError(f"no se puede vigilar nada en {prohibida} (R12)")
+        if partes[0] == "home" and len(partes) < 3:
+            raise ValueError("no puede ser una carpeta personal entera: pon la de la web (/home/ana/web)")
+        if partes[0] == "home" and any(p.startswith(".") for p in partes):
+            raise ValueError("no puede estar en una carpeta oculta de /home (R12)")
+        return normal
+
+
 def permitida_en(ruta: str, permitidas: "tuple[str, ...]") -> bool:
     """Capa 1 de R12: «ruta» (absoluta y normalizada) está dentro de una de las carpetas permitidas."""
     return any(ruta.startswith(carpeta.rstrip("/") + "/") for carpeta in permitidas)
