@@ -55,14 +55,30 @@ MEDIDAS: Mapping[str, Opcion] = {
         Duracion(3600, 7 * 86400), "1d", "Cada cuánto se mira el software que apt no actualiza."
     ),
 }
+
+# Puertos a los que una web sana se conecta: correo, DNS, web y bases de datos conocidas (ADR 0023).
+PUERTOS_NORMALES = (25, 53, 80, 110, 143, 443, 465, 587, 853, 993, 995, 1433, 3306, 5432, 6379, 11211, 27017)
+
+WEB: Mapping[str, Opcion] = {
+    "activa": Opcion(Booleano(), "sí", "Si es «no», no se mira qué corre dentro del servicio web (ADR 0023)."),
+    "servicios": Opcion(
+        Lista(Texto(108, r"[A-Za-z0-9@._:\\-]{1,100}\.service", "app.service"), 20), "",
+        "Servicios de una aplicación web propia (Node, Python…). nginx, Apache, php-fpm y Caddy se reconocen solos.",
+    ),
+    "puertos_normales": Opcion(
+        Lista(Entero(1, 65535), 100), ", ".join(str(puerto) for puerto in PUERTOS_NORMALES),
+        "Puertos de internet a los que la web se conecta con normalidad; a cualquier otro, avisa.",
+    ),
+}
 COMUN: Mapping[str, Opcion] = {
     "tipo": Opcion(Elegir(("fichero", "journald")), OBLIGATORIA, "De dónde se leen las líneas."),
     "fuente": Opcion(Texto(40, NOMBRE), OBLIGATORIA, "Módulo de fuentes que interpreta las líneas."),
 }
 JOURNALD: Mapping[str, Opcion] = {
     "unidad": Opcion(
-        Texto(100, r"[A-Za-z0-9@._-]+\.service|kernel"), OBLIGATORIA,
-        "Unidad de systemd, p. ej. ssh.service, o «kernel» para los mensajes del núcleo (nftables, ADR 0010).",
+        Texto(100, r"[A-Za-z0-9@._-]+\.service|kernel|sudo"), OBLIGATORIA,
+        "Unidad de systemd, p. ej. ssh.service; «kernel» para los mensajes del núcleo (nftables, ADR 0010), o «sudo» "
+        "para lo que apuntan sudo y su (ADR 0023).",
     )
 }
 
@@ -83,7 +99,7 @@ def propias(tipo: "str | None", permitidas: "tuple[str, ...]" = PERMITIDAS) -> M
 
 
 def esquema_recolector(permitidas: "tuple[str, ...]" = PERMITIDAS) -> Esquema:
-    """Lo que valida el recolector: la foto y las entradas, y de estas solo sus claves (las demás se quitan antes,
+    """Lo que valida el recolector: la foto, las medidas, la web y las entradas, y de estas solo sus claves (las demás se quitan antes,
     ADR 0005)."""
     def variables(seccion: str, crudo: Mapping[str, str]) -> "Mapping[str, Opcion] | None":
         prefijo, _, nombre = seccion.partition(".")
@@ -91,4 +107,4 @@ def esquema_recolector(permitidas: "tuple[str, ...]" = PERMITIDAS) -> Esquema:
             return None
         return propias(crudo.get("tipo"), permitidas)
 
-    return Esquema({"foto": FOTO, "medidas": MEDIDAS}, variables)
+    return Esquema({"foto": FOTO, "medidas": MEDIDAS, "web": WEB}, variables)

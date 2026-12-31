@@ -5,6 +5,8 @@ from atalaya.nucleo import config, esquema, hijo
 from atalaya.nucleo.config import Duracion, Entero, ErrorConfiguracion, Lista, Ruta, Texto
 from tests.ayuda import ConCarpeta
 
+PUERTOS = (25, 53, 80, 110, 143, 443, 465, 587, 853, 993, 995, 1433, 3306, 5432, 6379, 11211, 27017)
+
 
 class Tipos(unittest.TestCase):
     def test_duracion(self):
@@ -109,6 +111,32 @@ class Capas(ConCarpeta):
             self.escribir("atalaya.conf", f"[medidas]\n{raro}\n")
             with self.subTest(raro=raro), self.assertRaises(ErrorConfiguracion):
                 self.cargar()
+
+    def test_web(self):
+        self.assertEqual(self.cargar()["web"], {"activa": True, "servicios": (), "puertos_normales": PUERTOS})
+        self.escribir("atalaya.conf", "[web]\nservicios = app.service, node@1.service\npuertos_normales = 443, 8443\n")
+        self.assertEqual(self.cargar()["web"], {
+            "activa": True, "servicios": ("app.service", "node@1.service"), "puertos_normales": (443, 8443),
+        })
+
+    def test_web_con_valores_que_no_valen(self):
+        for raro in ("servicios = ../x", "servicios = app", "servicios = a/b.service", "puertos_normales = 0",
+                     "puertos_normales = 65536", "puertos_normales = abc", "activa = quizá", "ignorar = a:b",
+                     "servicios = " + ", ".join(f"a{n}.service" for n in range(21)),
+                     "puertos_normales = " + ", ".join(str(n) for n in range(1, 102))):
+            self.escribir("atalaya.conf", f"[web]\n{raro}\n")
+            with self.subTest(raro=raro[:40]), self.assertRaisesRegex(ErrorConfiguracion, "atalaya.conf:2"):
+                self.cargar()
+
+    def test_el_envio_no_mira_la_web(self):
+        self.escribir("atalaya.conf", "[web]\notra = 1\n")
+        capas = esquema.solo_envio(config.leer_capas(config.ficheros_de(self.carpeta), self.yo, self.carpeta))
+        final = config.validar(capas, esquema.crear_envio(self.carpeta + "/modulos", self.yo, self.carpeta))
+        self.assertNotIn("web", final.secciones)
+
+    def test_entrada_de_sudo(self):
+        self.escribir("atalaya.conf", "[entrada.sudo]\ntipo = journald\nfuente = ssh_journald\nunidad = sudo\n")
+        self.assertEqual(self.cargar()["entrada.sudo"]["unidad"], "sudo")
 
     def test_r12_desde_la_configuracion(self):
         self.escribir("atalaya.conf", "[entrada.x]\ntipo = fichero\nfuente = ssh_authlog\nruta = /root/.bash_history\n")

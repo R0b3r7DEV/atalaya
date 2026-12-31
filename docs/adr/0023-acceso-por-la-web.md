@@ -29,7 +29,7 @@ Se hace en dos partes, cada una con su PR: primero de la 1 a la 4, y después la
 
 Un servicio de systemd cuyo programa principal es `nginx`, `apache2`, `httpd`, `php-fpm` (cualquier versión), `caddy`,
 `lighttpd`, `openresty` o `frankenphp`. Se reconoce solo, también el PHP de Plesk. Una aplicación propia (Node, Python…)
-se añade con `servicios`. **Los usuarios de la web** son los de esos procesos, sin contar root.
+se añade con `servicios`, en la sección `[web]`. **Los usuarios de la web** son los de esos procesos, sin contar root.
 
 ### 1 y 2. Lo que corre dentro del servicio
 
@@ -94,8 +94,12 @@ Qué hacer ya:
 Varias señales a la vez salen en un solo aviso. El mismo proceso no se repite. Lo que se ve queda una hora en los
 eventos recientes, y si después hay un cambio para quedarse, el «fantasma» dice que antes hubo un intruso en la web.
 
-**Opciones**, en `[regla.acceso_web]`: `servicios` (los que se añaden), `ignorar` (`servicio:programa`, para quien
-convierta vídeos o use CGI), `puertos_normales` y `carpetas_subidas`.
+**Opciones**, en dos secciones:
+
+- **`[web]`**, lo que necesita el recolector: `activa`, `servicios` (los que se añaden), `puertos_normales` y
+  `carpetas_subidas` (esta, con la señal 5). No van en la regla porque el recolector corre como root y nunca lee las
+  secciones de los módulos (R19, [ADR 0005](0005-recolector.md)).
+- **`[regla.acceso_web]`**: `ignorar` (`servicio:programa`, para quien convierta vídeos o use CGI).
 
 ## Por qué
 

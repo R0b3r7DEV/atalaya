@@ -2,6 +2,8 @@
 
   [atalaya]                 opciones generales
   [foto]                    la foto del sistema que hace el recolector (ADR 0006)
+  [medidas]                 la carga, los discos y si el servidor está al día (ADR 0011, 0018 y 0019)
+  [web]                     qué servicios web se vigilan por dentro (ADR 0023)
   [entrada.<nombre>]        qué lee el recolector (tipo fichero o journald) y con qué fuente se interpreta
   [regla.<nombre>]          activa = sí/no y las opciones de esa regla
   [salida.<nombre>]         activa = sí/no y las opciones de esa salida
@@ -14,7 +16,7 @@ from typing import Mapping
 
 from . import entradas, modulos
 from .config import Booleano, Capas, Esquema, Opcion, SeccionInvalida
-from .entradas import FOTO, GENERAL, MEDIDAS, NOMBRE
+from .entradas import FOTO, GENERAL, MEDIDAS, NOMBRE, WEB
 
 ACTIVA = {"activa": Opcion(Booleano(), "sí", "Si es «no», la regla o la salida no se usa.")}
 
@@ -50,7 +52,7 @@ def crear(carpeta_modulos: str = modulos.CARPETA_EXTERNOS, dueno: int = 0, hasta
             return _juntar(seccion, ACTIVA, buscar("salidas", nombre).opciones)
         return None
 
-    return Esquema({"atalaya": GENERAL, "foto": FOTO, "medidas": MEDIDAS}, variables)
+    return Esquema({"atalaya": GENERAL, "foto": FOTO, "medidas": MEDIDAS, "web": WEB}, variables)
 
 
 def solo_envio(capas: Capas) -> Capas:
