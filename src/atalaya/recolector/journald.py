@@ -12,7 +12,9 @@
 - R6: lo que pasa del límite se cuenta y se descarta, pero journalctl termina y el cursor avanza: no se atasca.
 """
 
+import json
 import os
+import re
 import selectors
 import subprocess
 import time
@@ -29,6 +31,7 @@ FILTRO_NUCLEO = "_TRANSPORT=kernel"  # fijo: lo que escribe un programa en /dev/
 # Dos valores del mismo campo: journalctl da los registros que tienen uno u otro.
 FILTROS = {NUCLEO: (FILTRO_NUCLEO,), "sudo": ("_COMM=sudo", "_COMM=su")}
 TIEMPO_MAXIMO = 60
+_FORMA_CURSOR = re.compile(r"[a-z0-9][a-z0-9=;]{0,299}")
 ENTORNO = {
     "PATH": "/usr/bin:/bin",
     "LANG": "C.UTF-8",
@@ -63,6 +66,12 @@ def leer_nuevo(
     """
     nuevo = cursor + ".nuevo"
     previo = _cursor(cursor)
+    try:
+        os.unlink(nuevo)
+    except FileNotFoundError:
+        pass
+    if previo is None and inicio is not None:
+        return _sin_cursor(unidad, nuevo, inicio, maximo, journalctl)
     argumentos = [
         journalctl, "--no-pager", "--quiet", "--output=json", f"--output-fields={CAMPOS}",
         *FILTROS.get(unidad, (f"--unit={unidad}",)), f"--cursor-file={nuevo}",
@@ -71,24 +80,35 @@ def leer_nuevo(
     if previo is not None:
         escribir_atomico(nuevo, previo, 0o600)
     else:
-        try:
-            os.unlink(nuevo)
-        except FileNotFoundError:
-            pass
-        if inicio is None:
-            argumentos.append("--lines=1")
-            notas.append("primera vez")
-        else:
-            argumentos.append(f"--since=@{int(inicio)}")
-            notas.append("sin cursor")
+        argumentos.append("--lines=1")
+        notas.append("primera vez")
     datos, descartados, error = _ejecutar(argumentos, maximo)
     if error:
         return Leido(b"", notas, error)
-    if "primera vez" in notas:
+    if previo is None:
         datos = b""  # solo servía para dejar el cursor al final
     if descartados:
         notas.append(f"descartados {descartados} bytes")
     return Leido(datos, notas)
+
+
+def _sin_cursor(unidad: str, nuevo: str, inicio: int, maximo: int, journalctl: str) -> Leido:
+    """Desde la primera pasada, cuando no hay cursor: en la primera no había nada (nadie había usado sudo) o se ha
+    perdido. journalctl no admite --since con --cursor-file (systemd 257), así que el cursor sale de la última línea."""
+    leido = leer_desde(unidad, inicio, maximo, journalctl)
+    if leido.error:
+        return Leido(b"", ["sin cursor"], leido.error)
+    if not leido.datos:
+        return Leido(b"", leido.notas)  # sin nota: un lote vacío cada minuto no sirve de nada
+    try:
+        cursor = json.loads(leido.datos.splitlines()[-1])["__CURSOR"]
+        if not isinstance(cursor, str) or not _FORMA_CURSOR.fullmatch(cursor):
+            raise ValueError("cursor")
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return Leido(b"", ["sin cursor"], "la última línea no trae un cursor que valga")
+    escribir_atomico(nuevo, cursor.encode("ascii") + b"\n", 0o600)
+    # Lo que no cabía no se pierde: el cursor es el de la última línea que sí.
+    return Leido(leido.datos, ["sin cursor", *(["cortado"] if leido.notas else [])])
 
 
 def leer_desde(unidad: str, desde: int, maximo: int, journalctl: str = JOURNALCTL) -> Leido:
