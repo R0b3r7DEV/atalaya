@@ -1,6 +1,6 @@
 # 0022. El latido visto desde fuera y el aviso de apagado
 
-Fecha: 2026-12-30 · Estado: propuesta
+Fecha: 2026-12-30 · Estado: aceptada
 
 Con el correo ([ADR 0021](0021-correo.md)), Atalaya avisa de lo que ve. Pero si alguien la apaga, si se rompe o si el
 servidor se cae, no llega nada, y **no recibir nada parece que todo va bien**. El parte diario ya hace de latido (R23
