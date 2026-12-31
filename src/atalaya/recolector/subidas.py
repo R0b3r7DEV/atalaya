@@ -21,8 +21,7 @@ import time
 from collections import deque
 from typing import Callable
 
-from atalaya.nucleo.contratos import unidad_con_ip
-from atalaya.nucleo.texto import limpiar
+from atalaya.nucleo.subidas import MAXIMO_FICHEROS, MAXIMO_NOMBRADAS, MAXIMO_SIN_VER, se_puede_decir, valido
 from atalaya.recolector import sin_vigilar
 
 RAICES = ("/var/www", "/srv")
@@ -35,22 +34,14 @@ HONDURA = 40           # hasta dónde se baja dentro de una
 MAXIMO_CARPETAS = 20000
 TIEMPO = 60
 TIEMPO_HIJO = 90
-MAXIMO_FICHEROS = 1000
 MAXIMO_BYTES = 400 * 1024  # lo que pesan los ficheros en el lote (su tope es 1 MB)
 MAXIMO_SALIDA = 512 * 1024
-MAXIMO_NOMBRADAS = 50
-MAXIMO_SIN_VER = 10
-MAXIMO_RUTA = 200
 MAXIMO_INDEX = 1024
 MAXIMO_HTACCESS = 64 * 1024
 ORDEN = [sys.executable, "-I", "-m", "atalaya.recolector.subidas"]
-QUE = frozenset({"php", "htaccess", "ini"})
-MOTIVOS = frozenset({"permiso", "enlace", "no-existe"})
 FALLO = "subidas de la web: la búsqueda como nobody no ha funcionado"
 
 PHP = re.compile(r"\.(?:php[0-9]*|phtml|pht|phar)$", re.IGNORECASE)
-HUELLA = re.compile(r"(?:[0-9a-f]{16})?")
-RUTA = re.compile(r"/[^\x00-\x1f\x7f]*|\(ruta rara, inodo [0-9]{1,20}\)")
 # Lo que puede llevar un .htaccess sin que nada nuevo se ejecute. Lista cerrada: cualquier otra línea lo hace contar.
 INOFENSIVA = re.compile(
     rb"(?:#.*"
@@ -149,17 +140,13 @@ def _cambio(datos: os.stat_result) -> int:
 # --- Nombres -------------------------------------------------------------------------------------------------
 
 
-def _se_puede_decir(ruta: str) -> bool:
-    return len(ruta) <= MAXIMO_RUTA and limpiar(ruta, MAXIMO_RUTA) == ruta and not unidad_con_ip(ruta)
-
-
 def _decir(partes: "tuple[str, ...]", inodo: int) -> str:
     """La ruta, o algo que la sustituya sin confundirla con otra: por el inodo se puede encontrar (find -inum)."""
     ruta = "/" + "/".join(partes)
-    if _se_puede_decir(ruta):
+    if se_puede_decir(ruta):
         return ruta
     sin_nombre = "/" + "/".join((*partes[:-1], f"(nombre raro, inodo {inodo})"))
-    return sin_nombre if _se_puede_decir(sin_nombre) else f"(ruta rara, inodo {inodo})"
+    return sin_nombre if se_puede_decir(sin_nombre) else f"(ruta rara, inodo {inodo})"
 
 
 # --- Buscar --------------------------------------------------------------------------------------------------
@@ -364,43 +351,6 @@ def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]
 
 def lanzar_hijo(extra: "tuple[str, ...]") -> "bytes | None":
     return sin_vigilar.lanzar_hijo([*ORDEN, *extra], TIEMPO_HIJO, MAXIMO_SALIDA)
-
-
-def ruta_valida(ruta: object) -> bool:
-    return isinstance(ruta, str) and RUTA.fullmatch(ruta) is not None and _se_puede_decir(ruta)
-
-
-def _entero(valor: object, minimo: int, maximo: int) -> bool:
-    return type(valor) is int and minimo <= valor <= maximo
-
-
-def _fichero_valido(fichero: object) -> bool:
-    return (
-        isinstance(fichero, dict) and set(fichero) == {"ruta", "que", "huella", "cambio"}
-        and ruta_valida(fichero["ruta"]) and isinstance(fichero["que"], str) and fichero["que"] in QUE
-        and isinstance(fichero["huella"], str) and HUELLA.fullmatch(fichero["huella"]) is not None
-        and _entero(fichero["cambio"], 0, 2 ** 40)
-    )
-
-
-def _sin_ver_valido(nota: object) -> bool:
-    return (isinstance(nota, dict) and set(nota) == {"ruta", "motivo"} and ruta_valida(nota["ruta"])
-            and isinstance(nota["motivo"], str) and nota["motivo"] in MOTIVOS)
-
-
-def valido(crudo: object) -> bool:
-    """La forma exacta de lo que devuelve buscar(). También la comprueba el analizador."""
-    return (
-        isinstance(crudo, dict)
-        and set(crudo) == {"carpetas", "cuantas_carpetas", "ficheros", "cuantos", "parcial", "sin_ver"}
-        and all(isinstance(crudo[c], list) for c in ("carpetas", "ficheros", "sin_ver"))
-        and len(crudo["carpetas"]) <= MAXIMO_NOMBRADAS and all(map(ruta_valida, crudo["carpetas"]))
-        and _entero(crudo["cuantas_carpetas"], len(crudo["carpetas"]), 1_000_000)
-        and len(crudo["ficheros"]) <= MAXIMO_FICHEROS and all(map(_fichero_valido, crudo["ficheros"]))
-        and _entero(crudo["cuantos"], len(crudo["ficheros"]), 1_000_000_000)
-        and type(crudo["parcial"]) is bool
-        and len(crudo["sin_ver"]) <= MAXIMO_SIN_VER and all(map(_sin_ver_valido, crudo["sin_ver"]))
-    )
 
 
 def hacer(extra: "tuple[str, ...]", lanzar=lanzar_hijo) -> "tuple[dict | None, list[str]]":

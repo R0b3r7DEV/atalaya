@@ -12,6 +12,7 @@ import stat
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from atalaya.nucleo import subidas
 from atalaya.nucleo.contratos import contiene_ip, unidad_con_ip
 
 NOMBRE_LOTE = re.compile(r"lote-\d{8}T\d{6}-[0-9a-f]{16}")
@@ -41,6 +42,7 @@ class Lote:
     servicios: "list | None" = None  # validados: los que siguen con librerías viejas (ADR 0018)
     sesiones: "dict | None" = None  # validadas: quién está conectado, apt y el arranque (ADR 0020)
     web: "dict | None" = None  # validado: los servicios web y lo que no tendría que estar dentro (ADR 0023)
+    subidas: "dict | None" = None  # validado: los programas de las carpetas de subidas (ADR 0023)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -248,6 +250,16 @@ def _web(crudo: object) -> dict:
             "procesos": [dict(p) for p in crudo["procesos"]], "conexiones": [dict(c) for c in crudo["conexiones"]]}
 
 
+def _subidas(crudo: object) -> dict:
+    """Los programas de las carpetas de subidas (ADR 0023), con su forma exacta."""
+    ajustes = crudo.get("ajustes") if isinstance(crudo, dict) else None
+    if not isinstance(ajustes, str) or not re.fullmatch(r"[0-9a-f]{16}", ajustes) or not subidas.valido(
+        {clave: valor for clave, valor in crudo.items() if clave != "ajustes"}
+    ):
+        raise LoteInvalido("lote.json: subidas no válidas")
+    return dict(crudo)
+
+
 def _medidas(crudo: object) -> dict:
     """Las medidas del lote, con su forma exacta. Lo que no la tenga invalida el lote entero (como la foto)."""
     base = {"carga", "nucleos", "discos"}
@@ -339,6 +351,8 @@ def leer(entrada_fd: int, nombre: str, dueno: int = 0) -> Lote:
             lote.sesiones = _sesiones(manifiesto["sesiones"])
         if "web" in manifiesto:
             lote.web = _web(manifiesto["web"])
+        if "subidas" in manifiesto:
+            lote.subidas = _subidas(manifiesto["subidas"])
         return lote
     finally:
         os.close(carpeta)

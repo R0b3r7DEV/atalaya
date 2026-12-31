@@ -12,7 +12,8 @@ ExecStart=/usr/bin/python3 -I -m atalaya recoger --parte sistema
 # Leer /etc/shadow para su huella; leer las claves como su dueño (setuid/setgid en un hijo); nft list ruleset
 # (CAP_NET_ADMIN, por netlink); el grupo atalaya en los lotes. apt-get -s y apt-config, una vez cada hora, van como
 # nobody (setuid/setgid) para saber si el servidor está al día (ADR 0018). Una vez al día, también como nobody, la
-# búsqueda del software que apt no actualiza en /opt, /usr/local, /var/www y /srv (ADR 0019).
+# búsqueda del software que apt no actualiza en /opt, /usr/local, /var/www y /srv (ADR 0019). Y cada 15 minutos, igual,
+# la de ficheros PHP en las carpetas de subidas de las webs (ADR 0023).
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_NET_ADMIN CAP_CHOWN
 AmbientCapabilities=
 NoNewPrivileges=yes

@@ -63,6 +63,7 @@ def escribir(
     servicios: "list | None" = None,
     sesiones: "dict | None" = None,
     web: "dict | None" = None,
+    subidas: "dict | None" = None,
 ) -> str:
     """Monta el lote en la carpeta propia y lo mueve a la compartida. Devuelve su nombre.
 
@@ -72,6 +73,7 @@ def escribir(
     servicios: los que siguen con librerías viejas (ADR 0018).
     sesiones: quién está conectado, cuándo trabajó apt y el arranque (ADR 0020).
     web: los servicios web y lo que no tendría que estar dentro (ADR 0023).
+    subidas: los programas que hay en las carpetas de subidas de la web (ADR 0023).
     """
     nombre = f"lote-{momento.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(8)}"
     temporal = "." + nombre
@@ -100,6 +102,8 @@ def escribir(
             manifiesto["sesiones"] = sesiones
         if web is not None:
             manifiesto["web"] = web
+        if subidas is not None:
+            manifiesto["subidas"] = subidas
         texto = json.dumps(manifiesto, ensure_ascii=False, sort_keys=True, indent=1) + "\n"
         _escribir(carpeta, "lote.json", texto.encode("utf-8"), grupo)
         os.fchown(carpeta, -1, grupo)

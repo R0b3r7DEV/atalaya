@@ -620,6 +620,40 @@ class LaWeb(unittest.TestCase):
                 lotes._web(malo)
 
 
+class LasSubidas(ConAnalizador):
+    """ADR 0023, señal 5: lo que se encuentra en las subidas se valida entero."""
+
+    FICHERO = {"ruta": "/srv/a/uploads/x.php", "que": "php", "huella": "", "cambio": 1}
+    BIEN = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "parcial": False,
+            "sin_ver": [{"ruta": "/srv/b", "motivo": "permiso"}], "ficheros": [FICHERO], "ajustes": "0" * 16}
+
+    def test_lo_que_vale(self):
+        self.assertEqual(lotes._subidas(self.BIEN), self.BIEN)
+
+    def test_lo_que_no_tiene_su_forma(self):
+        for malo in ([], {}, {**self.BIEN, "ajustes": "x"}, {**self.BIEN, "ajustes": 1}, {**self.BIEN, "otra": 1},
+                     {c: v for c, v in self.BIEN.items() if c != "ajustes"}, {**self.BIEN, "cuantos": 0},
+                     {**self.BIEN, "ficheros": [{**self.FICHERO, "ruta": "/srv/192.0.2.7/x.php"}]}):
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._subidas(malo)
+
+    def test_el_lote_mas_grande_cabe(self):
+        from atalaya.recolector import subidas as busqueda
+
+        busca = busqueda._Busqueda("/", lambda: 0)
+        busca.cuantos = 1000
+        busca.mejores = [(n, "/srv/" + "\U0001f600" * 180 + str(n), "php", "") for n in range(1000)]
+        datos = {**self.BIEN, "ficheros": busca.lista(), "cuantos": 1000}
+        recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
+        entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
+        try:
+            nombre = lote.escribir(recogida, entrada, os.getgid(), AHORA, [], subidas=datos)
+            self.assertEqual(lotes.leer(entrada, nombre, self.yo).subidas, datos)
+        finally:
+            os.close(recogida)
+            os.close(entrada)
+
+
 class DelLoteAlAvisoDeLaWeb(ConAnalizador):
     """ADR 0023: lo que hay dentro del servicio web, del lote al aviso."""
 
