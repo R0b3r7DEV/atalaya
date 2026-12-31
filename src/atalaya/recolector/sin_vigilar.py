@@ -346,8 +346,9 @@ def buscar(raiz: str = "/") -> "tuple[list[dict], list[str]]":
 # --- Como root ----------------------------------------------------------------------------------------------
 
 
-def lanzar_hijo(orden: "list[str] | None" = None) -> "bytes | None":
-    """Lanza la búsqueda como nobody, sin entorno y desde /. Su salida, o None si falla, tarda o habla de más."""
+def lanzar_hijo(orden: "list[str] | None" = None, tiempo: float = TIEMPO, maximo: int = MAXIMO_SALIDA) -> "bytes | None":
+    """Lanza una búsqueda como nobody, sin entorno y desde /. Su salida, o None si falla, tarda o habla de más.
+    También la usa subidas.py (ADR 0023)."""
     from atalaya.recolector import actualizaciones
 
     orden = orden or ORDEN
@@ -357,12 +358,12 @@ def lanzar_hijo(orden: "list[str] | None" = None) -> "bytes | None":
         cambio = {"user": uid, "group": gid, "extra_groups": []}
     try:
         hecho = subprocess.run(  # noqa: S603 - orden fija, sin intérprete de órdenes
-            orden, stdin=subprocess.DEVNULL, capture_output=True, env=actualizaciones.ENTORNO, timeout=TIEMPO,
+            orden, stdin=subprocess.DEVNULL, capture_output=True, env=actualizaciones.ENTORNO, timeout=tiempo,
             check=False, cwd="/", **cambio,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    if hecho.returncode != 0 or len(hecho.stdout) > MAXIMO_SALIDA:
+    if hecho.returncode != 0 or len(hecho.stdout) > maximo:
         return None
     return hecho.stdout
 

@@ -1,0 +1,299 @@
+"""La búsqueda de programas en las carpetas de subidas (ADR 0023, señal 5)."""
+
+import json
+import os
+import sys
+import time
+import unittest
+from unittest import mock
+
+from atalaya.recolector import subidas
+from tests.ayuda import ConCarpeta
+
+SUBIDAS = "var/www/blog/wp-content/uploads"
+HTACCESS_DRUPAL = """# Deny all requests from Apache 2.4+.
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Deny from all
+</IfModule>
+Options -Indexes -ExecCGI -Includes -MultiViews
+SetHandler Drupal_Security_Do_Not_Remove_See_SA_2006_006
+<Files *>
+  SetHandler Drupal_Security_Do_Not_Remove_See_SA_2013_003
+</Files>
+<IfModule mod_php.c>
+  php_flag engine off
+</IfModule>
+"""
+
+
+class Base(ConCarpeta):
+    def crear(self, relativa, texto="<?php system($_GET['c']);", modo=0o644):
+        return self.escribir(relativa, texto, modo)
+
+    def buscar(self, *extra, **otros):
+        return subidas.buscar(self.carpeta, extra, **otros)
+
+    def rutas(self, *extra):
+        return sorted(f["ruta"] for f in self.buscar(*extra)["ficheros"])
+
+
+class Que(Base):
+    def test_sin_nada(self):
+        self.assertEqual(self.buscar(), {"carpetas": [], "cuantas_carpetas": 0, "ficheros": [], "cuantos": 0,
+                                         "parcial": False, "sin_ver": []})
+
+    def test_un_php(self):
+        ruta = self.crear(f"{SUBIDAS}/2026/12/foto.php")
+        self.assertEqual(self.buscar(), {
+            "carpetas": [f"/{SUBIDAS}"], "cuantas_carpetas": 1, "cuantos": 1, "parcial": False, "sin_ver": [],
+            "ficheros": [{"ruta": f"/{SUBIDAS}/2026/12/foto.php", "que": "php", "huella": "",
+                          "cambio": int(os.stat(ruta).st_ctime)}],
+        })
+
+    def test_extensiones(self):
+        cuentan = ("a.php", "a.PHP", "a.php5", "a.php8", "a.phtml", "a.pht", "a.phar", ".php", ".user.ini", ".User.INI")
+        no = ("a.jpg", "a.php.jpg", "a.phps", "a.txt", "php", "aphp", "user.ini", "a.html")
+        for nombre in cuentan + no:
+            self.crear(f"{SUBIDAS}/{nombre.lower() == nombre and 'm' or 'M'}/{nombre}")
+        self.assertEqual(sorted(os.path.basename(r) for r in self.rutas()), sorted(cuentan))
+
+    def test_que_carpetas(self):
+        si = ("srv/tienda/pub/media", "var/www/d/sites/default/files", "var/www/p/upload", "var/www/Uploads",
+              "var/www/blog/wp-content/plugins/x/uploads", "srv/a/core/upload")
+        no = ("var/www/nube/apps/files", "var/www/d/core/modules/media", "var/www/blog/wp-content/plugins/x/files",
+              "var/www/blog/wp-content/themes/t/media", "var/www/a/node_modules/x/uploads", "var/www/a/vendor/x/uploads",
+              "var/www/a/.git/uploads", "var/www/a/b/c/d/e/f/uploads", "var/www/blog/fotos", "opt/a/uploads")
+        for carpeta in si + no:
+            self.crear(f"{carpeta}/x.php")
+        self.assertEqual(self.rutas(), sorted(f"/{c}/x.php" for c in si))
+        self.assertEqual(self.buscar()["cuantas_carpetas"], len(si))
+
+    def test_dentro_de_las_subidas_se_mira_todo(self):
+        for donde in ("vendor", "plugins/files", ".oculta", "a/b/c/d/e/f/g/h"):
+            self.crear(f"{SUBIDAS}/{donde}/x.php")
+        self.assertEqual(len(self.rutas()), 4)
+        self.assertEqual(self.buscar()["cuantas_carpetas"], 1)
+
+    def test_carpetas_de_la_configuracion(self):
+        self.crear("home/ana/web/fotos/x.php")
+        self.crear(f"{SUBIDAS}/2026/x.php")
+        extra = ("/home/ana/web/fotos", f"/{SUBIDAS}/2026", "/srv/no-existe")
+        leido = self.buscar(*extra)
+        self.assertEqual(sorted(f["ruta"] for f in leido["ficheros"]),
+                         ["/home/ana/web/fotos/x.php", f"/{SUBIDAS}/2026/x.php"])  # el de dentro, una sola vez
+        self.assertEqual(leido["sin_ver"], [{"ruta": "/srv/no-existe", "motivo": "no-existe"}])
+        self.assertFalse(leido["parcial"])
+
+
+class Inocentes(Base):
+    def test_index_sin_codigo(self):
+        for texto in ("", "\n", "<?php", "<?php\n// Silence is golden.\n", "<?php\n# nada\n/* ni\naquí ?> */\n?>\n",
+                      "<?PHP // x ?>\n"):
+            with self.subTest(texto=texto):
+                self.crear(f"{SUBIDAS}/index.php", texto)
+                self.assertEqual(self.rutas(), [])
+
+    def test_index_con_algo(self):
+        for texto in ("<?php system(1);", "<?php // x ?><?php system(1);", "<?php\n// x\nsystem(1);", "<?= `id` ?>",
+                      "<?php /* sin cerrar", "<?php // x\rsystem(1);", "<?php #[A] fn() => 1;", "hola", "<?phpx",
+                      "<?php\n//" + "a" * 2000):
+            with self.subTest(texto=texto[:30]):
+                self.crear(f"{SUBIDAS}/index.php", texto)
+                self.assertEqual(len(self.rutas()), 1)
+
+    def test_otro_nombre_vacio_cuenta(self):
+        self.crear(f"{SUBIDAS}/a.php", "")
+        self.assertEqual(len(self.rutas()), 1)
+
+    def test_htaccess_que_solo_protege(self):
+        for texto in ("deny from all", "Options -Indexes\ndeny from all\n", HTACCESS_DRUPAL, "", "# nada\r\n\r\n",
+                      "Order deny,allow\nDeny from all\nSatisfy All\nRequire all denied",
+                      '<FilesMatch "\\.(php|phtml)$">\n  Require all denied\n</FilesMatch>'):
+            with self.subTest(texto=texto[:30]):
+                self.crear(f"{SUBIDAS}/.htaccess", texto)
+                self.assertEqual(self.rutas(), [])
+
+    def test_htaccess_que_cambia_lo_que_se_ejecuta(self):
+        for texto in ("AddType application/x-httpd-php .jpg", "deny from all\nAddHandler php-script .png",
+                      "Options +ExecCGI", "Options -Indexes +ExecCGI", "Options All", "SetHandler application/x-httpd-php",
+                      "SetHa\\\nndler x", "# x \\\nAddType a .b", "php_flag engine on", "php_value auto_prepend_file x.jpg",
+                      "RewriteRule .* - [H=application/x-httpd-php]", "<If true>", "#" + "a" * 70000,
+                      "Deny from all\\\n"):
+            with self.subTest(texto=texto[:30]):
+                self.crear(f"{SUBIDAS}/.htaccess", texto)
+                leido = self.buscar()["ficheros"]
+                self.assertEqual([f["que"] for f in leido], ["htaccess"])
+                self.assertRegex(leido[0]["huella"], r"^[0-9a-f]{16}$")
+
+    def test_un_fichero_hecho_para_que_tarde(self):
+        lleno = 60000
+        for texto in (" " * lleno + "x", "options" + " " * lleno + "x", "options " + "-a " * (lleno // 3) + "+",
+                      "<files " + "a" * lleno, "php_flag" + " " * lleno + "x", "deny" + " " * lleno):
+            self.crear(f"{SUBIDAS}/.htaccess", texto)
+            antes = time.process_time()
+            self.buscar()
+            with self.subTest(texto=texto[:12]):
+                self.assertLess(time.process_time() - antes, 0.5)
+
+    def test_la_huella_cambia_con_el_contenido(self):
+        self.crear(f"{SUBIDAS}/.user.ini", "auto_prepend_file=a.jpg")
+        antes = self.buscar()["ficheros"][0]
+        self.crear(f"{SUBIDAS}/.user.ini", "auto_prepend_file=b.jpg")
+        self.assertEqual(antes["que"], "ini")
+        self.assertNotEqual(self.buscar()["ficheros"][0]["huella"], antes["huella"])
+
+
+class NombresRaros(Base):
+    def test_ninguno_se_escapa_ni_se_confunde(self):
+        carpeta = os.fsencode(os.path.dirname(self.crear(f"{SUBIDAS}/normal.php")))
+        raros = [b"\xff.php", b"a\nb.php", "a\u202eb.php".encode(), b"192.0.2.7.php", b"192.0.2.8.php", b"a  b.php",
+                 b"a" * 251 + b".php"]
+        for nombre in raros:
+            with open(os.path.join(carpeta, nombre), "w", encoding="utf-8") as fichero:
+                fichero.write("<?php 1;")
+        rutas = self.rutas()
+        self.assertEqual((len(rutas), len(set(rutas))), (8, 8))
+        for ruta in rutas[:7]:
+            self.assertRegex(ruta, rf"^/{SUBIDAS}/\(nombre raro, inodo \d+\)$")
+        self.assertNotIn("192.0.2", json.dumps(self.buscar()))
+
+    def test_carpeta_con_una_ip(self):
+        self.crear(f"{SUBIDAS}/192.0.2.7/x.php")
+        self.crear("srv/192.0.2.9/uploads/x.php")
+        leido = self.buscar()
+        self.assertNotIn("192.0.2", json.dumps(leido))
+        for fichero in leido["ficheros"]:
+            self.assertRegex(fichero["ruta"], r"^\(ruta rara, inodo \d+\)$")
+        self.assertEqual(leido["cuantas_carpetas"], 2)
+
+    def test_enlaces_tuberias_y_carpetas_con_nombre_de_php(self):
+        self.crear("etc/secreto/x.php")
+        carpeta = os.path.join(self.carpeta, SUBIDAS)
+        os.makedirs(carpeta + "/carpeta.php")
+        os.symlink("foto.jpg", carpeta + "/enlace.php")
+        os.symlink(self.carpeta + "/etc/secreto", carpeta + "/fuera")
+        os.symlink("/dev/zero", carpeta + "/index.php")
+        os.symlink("/dev/zero", carpeta + "/.htaccess")
+        os.mkfifo(carpeta + "/.user.ini")
+        os.mkfifo(carpeta + "/tuberia.php")
+        self.assertEqual([os.path.basename(r) for r in self.rutas()], [".htaccess", "enlace.php", "index.php"])
+
+    def test_subidas_que_son_un_enlace(self):
+        self.crear("srv/datos/x.php")
+        os.makedirs(os.path.join(self.carpeta, "var/www/blog"))
+        os.symlink("/srv/datos", os.path.join(self.carpeta, "var/www/blog/uploads"))
+        leido = self.buscar()
+        self.assertEqual((leido["ficheros"], leido["sin_ver"], leido["parcial"]),
+                         ([], [{"ruta": "/var/www/blog/uploads", "motivo": "enlace"}], False))
+
+
+class Topes(Base):
+    def test_muchos_ficheros_y_el_nuevo_sale(self):
+        for n in range(60):
+            self.crear(f"{SUBIDAS}/{n}.php", "")
+        with mock.patch.object(subidas, "MAXIMO_FICHEROS", 20), \
+                mock.patch.object(subidas, "_cambio", lambda datos: 2000 if datos.st_size else 1000):
+            self.crear(f"{SUBIDAS}/nuevo.php")
+            leido = self.buscar()
+        self.assertEqual((len(leido["ficheros"]), leido["cuantos"], leido["parcial"]), (20, 61, True))
+        self.assertEqual(leido["ficheros"][0]["ruta"], f"/{SUBIDAS}/nuevo.php")
+
+    def test_cabe_aunque_los_nombres_pesen(self):
+        for n in range(30):
+            self.crear(f"{SUBIDAS}/{'😀' * 50}{n}.php")
+        with mock.patch.object(subidas, "MAXIMO_BYTES", 4000):
+            leido = self.buscar()
+        self.assertLess(len(json.dumps(leido["ficheros"], ensure_ascii=False).encode()), 6000)
+        self.assertEqual((leido["cuantos"], leido["parcial"]), (30, True))
+
+    def test_una_carpeta_enorme_no_tapa_a_las_demas(self):
+        for n in range(50):
+            os.makedirs(os.path.join(self.carpeta, "var/www/a/uploads", str(n)))
+        self.crear("var/www/z/uploads/2026/x.php")
+        with mock.patch.object(subidas, "MAXIMO_CARPETAS", 20):
+            leido = self.buscar()
+        self.assertEqual([f["ruta"] for f in leido["ficheros"]], ["/var/www/z/uploads/2026/x.php"])
+        self.assertTrue(leido["parcial"])
+
+    def test_mucho_codigo_no_deja_sin_mirar_las_subidas(self):
+        for n in range(50):
+            os.makedirs(os.path.join(self.carpeta, "var/www/a", str(n)))
+        self.crear("var/www/a/uploads/2026/x.php")
+        with mock.patch.object(subidas, "MAXIMO_CARPETAS", 30):
+            leido = self.buscar()
+        self.assertEqual((len(leido["ficheros"]), leido["parcial"]), (1, True))
+
+    def test_tiempo(self):
+        self.crear(f"{SUBIDAS}/a/x.php")
+        horas = iter(range(0, 100000, 30))
+        self.assertTrue(self.buscar(reloj=lambda: next(horas))["parcial"])
+
+    def test_demasiado_hondo(self):
+        self.crear(f"{SUBIDAS}/{'a/' * 60}x.php")
+        self.assertTrue(self.buscar()["parcial"])
+
+    @unittest.skipUnless(os.geteuid() == 0, "hay que ser root para dejar de serlo")
+    def test_como_nobody_lo_que_no_puede_ver(self):
+        self.crear(f"{SUBIDAS}/privada/x.php")
+        self.crear(f"{SUBIDAS}/a.php")
+        self.crear(f"{SUBIDAS}/.htaccess", "deny from all", 0o600)
+        os.chmod(os.path.join(self.carpeta, SUBIDAS, "privada"), 0o700)
+        lee, escribe = os.pipe()
+        hijo = os.fork()
+        if hijo == 0:
+            os.setgroups([])
+            os.setgid(65534)
+            os.setuid(65534)
+            os.write(escribe, json.dumps(self.buscar()).encode())
+            os._exit(0)
+        os.waitpid(hijo, 0)
+        leido = json.loads(os.read(lee, 65536))
+        os.close(lee)
+        os.close(escribe)
+        self.assertEqual(sorted(f["ruta"] for f in leido["ficheros"]), [f"/{SUBIDAS}/.htaccess", f"/{SUBIDAS}/a.php"])
+        self.assertEqual(leido["sin_ver"], [{"ruta": f"/{SUBIDAS}/privada", "motivo": "permiso"}])
+        self.assertTrue(leido["parcial"])
+
+
+BIEN = {"carpetas": ["/srv/a/uploads"], "cuantas_carpetas": 1, "cuantos": 1, "parcial": False, "sin_ver": [],
+        "ficheros": [{"ruta": "/srv/a/uploads/x.php", "que": "php", "huella": "", "cambio": 1700000000}]}
+
+
+class Hacer(unittest.TestCase):
+    def hacer(self, crudo):
+        return subidas.hacer((), lambda extra: crudo if crudo is None else json.dumps(crudo).encode())
+
+    def test_bien(self):
+        self.assertEqual(self.hacer(BIEN), (BIEN, []))
+
+    def test_le_llegan_las_carpetas(self):
+        vistas = []
+        subidas.hacer(("/srv/a b",), lambda extra: vistas.append(extra))
+        self.assertEqual(vistas, [("/srv/a b",)])
+
+    def test_lo_que_no_vale_no_pasa(self):
+        fichero = BIEN["ficheros"][0]
+        for malo in (None, [], {}, {**BIEN, "otra": 1}, {**BIEN, "cuantos": 0}, {**BIEN, "cuantos": True},
+                     {**BIEN, "parcial": 1}, {**BIEN, "ficheros": [fichero] * 1001, "cuantos": 1001},
+                     {**BIEN, "carpetas": ["/a"] * 51, "cuantas_carpetas": 51}, {**BIEN, "carpetas": ["relativa"]},
+                     {**BIEN, "sin_ver": [{"ruta": "/a", "motivo": "otro"}]},
+                     *({**BIEN, "ficheros": [{**fichero, **cambio}]} for cambio in (
+                         {"ruta": "/srv/192.0.2.7/x.php"}, {"ruta": "/srv/a\nb.php"}, {"ruta": "/" + "a" * 200},
+                         {"ruta": 1}, {"que": "exe"}, {"que": []}, {"huella": "zz"}, {"cambio": -1}, {"cambio": "1"},
+                         {"otra": 1}))):
+            with self.subTest(malo=str(malo)[:60]):
+                datos, problemas = self.hacer(malo)
+                self.assertIsNone(datos)
+                self.assertEqual(problemas, [subidas.FALLO])
+
+    def test_el_proceso_de_verdad(self):
+        with mock.patch.object(subidas, "ORDEN", [sys.executable, "-c", "import sys; print(sys.argv[1:])"]):
+            self.assertEqual(subidas.lanzar_hijo(("/srv/a b", "/srv/c")), b"['/srv/a b', '/srv/c']\n")
+        with mock.patch.object(subidas, "ORDEN", [sys.executable, "-c", "print('a' * 2000000)"]):
+            self.assertIsNone(subidas.lanzar_hijo(()))
+        with mock.patch.object(subidas, "ORDEN", [sys.executable, "-c", "import time; time.sleep(9)"]), \
+                mock.patch.object(subidas, "TIEMPO_HIJO", 0.2):
+            self.assertIsNone(subidas.lanzar_hijo(()))
