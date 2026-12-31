@@ -71,8 +71,9 @@ son un enlace) y los ficheros que cambian qué se ejecuta, nuevos o cambiados: `
 - Lo hace un proceso aparte como `nobody`, igual que en el [ADR 0019](0019-software-sin-vigilar.md): root nunca abre
   nada en una carpeta donde escribe la web.
 - La primera vez es el punto de partida: lo que ya hubiera va al parte, no como aviso.
-- Los `index.php` vacíos o con solo un comentario, que ponen muchos plugins, no cuentan. Para saberlo se leen, como
-  mucho, 1 KB.
+- Los `index.php` que no hacen nada, que ponen muchos plugins para que no se liste la carpeta, no cuentan: vacíos, con
+  solo comentarios, o que solo dicen «no existe» (404) o acaban. Son formas exactas; para saberlo se lee, como mucho,
+  1 KB.
 - **`files` y `media` no cuentan dentro del código** (`plugins`, `themes`, `wp-includes`, `wp-admin`, `core`, `apps`,
   `modules`, `src`, `tests`): Nextcloud, Drupal y Elementor tienen programas en carpetas con esos nombres, y cada
   actualización daría un aviso falso. `uploads` y `upload` cuentan siempre: muchos fallos de plugins suben ahí.

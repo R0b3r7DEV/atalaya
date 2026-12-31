@@ -27,6 +27,25 @@ SetHandler Drupal_Security_Do_Not_Remove_See_SA_2006_006
   php_flag engine off
 </IfModule>
 """
+INDEX_WPFORMS = """<?php
+header( $_SERVER['SERVER_PROTOCOL'] . ' 404 Not Found' );
+header( 'Status: 404 Not Found' );
+"""
+HTACCESS_WPFORMS = """
+# BEGIN WPForms
+<Files *>
+  SetHandler none
+  SetHandler default-handler
+  RemoveHandler .cgi .php .php3 .phtml .pl .py
+  RemoveType .cgi .php .php3 .phtml .pl .py
+</Files>
+<IfModule mod_php8.c>
+  php_flag engine off
+</IfModule>
+<IfModule headers_module>
+  Header set X-Robots-Tag "noindex"
+</IfModule>
+# END WPForms"""
 
 
 class Base(ConCarpeta):
@@ -91,7 +110,8 @@ class Que(Base):
 class Inocentes(Base):
     def test_index_sin_codigo(self):
         for texto in ("", "\n", "<?php", "<?php\n// Silence is golden.\n", "<?php\n# nada\n/* ni\naquí ?> */\n?>\n",
-                      "<?PHP // x ?>\n"):
+                      "<?PHP // x ?>\n", INDEX_WPFORMS, "<?php\nhttp_response_code(403);\nexit;", "<?php die();",
+                      "<?php header('HTTP/1.0 403 Forbidden'); exit();", "<?php defined( 'ABSPATH' ) || exit; // x"):
             with self.subTest(texto=texto):
                 self.crear(f"{SUBIDAS}/index.php", texto)
                 self.assertEqual(self.rutas(), [])
@@ -99,6 +119,9 @@ class Inocentes(Base):
     def test_index_con_algo(self):
         for texto in ("<?php system(1);", "<?php // x ?><?php system(1);", "<?php\n// x\nsystem(1);", "<?= `id` ?>",
                       "<?php /* sin cerrar", "<?php // x\rsystem(1);", "<?php #[A] fn() => 1;", "hola", "<?phpx",
+                      "<?php header($_GET['a']);", "<?php header('X: ' . `id`);", "<?php exit(system('id'));",
+                      "<?php header( \"${system('id')} 404 Not Found\" );", "<?php header('Location: //malo.example');",
+                      "<?php exit; system(1);", "<?php defined('A') || system(1);", "<?php http_response_code(200)&&f();",
                       "<?php\n//" + "a" * 2000):
             with self.subTest(texto=texto[:30]):
                 self.crear(f"{SUBIDAS}/index.php", texto)
@@ -109,7 +132,7 @@ class Inocentes(Base):
         self.assertEqual(len(self.rutas()), 1)
 
     def test_htaccess_que_solo_protege(self):
-        for texto in ("deny from all", "Options -Indexes\ndeny from all\n", HTACCESS_DRUPAL, "", "# nada\r\n\r\n",
+        for texto in ("deny from all", "Options -Indexes\ndeny from all\n", HTACCESS_DRUPAL, HTACCESS_WPFORMS, "", "# nada\r\n\r\n",
                       "Order deny,allow\nDeny from all\nSatisfy All\nRequire all denied",
                       '<FilesMatch "\\.(php|phtml)$">\n  Require all denied\n</FilesMatch>'):
             with self.subTest(texto=texto[:30]):
@@ -119,7 +142,8 @@ class Inocentes(Base):
     def test_htaccess_que_cambia_lo_que_se_ejecuta(self):
         for texto in ("AddType application/x-httpd-php .jpg", "deny from all\nAddHandler php-script .png",
                       "Options +ExecCGI", "Options -Indexes +ExecCGI", "Options All", "SetHandler application/x-httpd-php",
-                      "SetHa\\\nndler x", "# x \\\nAddType a .b", "php_flag engine on", "php_value auto_prepend_file x.jpg",
+                      "SetHa\\\nndler x", "# x \\\nAddType a .b", "php_flag engine on", "Header set Content-Type text/html", "RemoveHandler .php +x",
+                      "Header set X-Robots-Tag \"a\" \"expr=%{x}\"", "AddHandler x .php", "php_value auto_prepend_file x.jpg",
                       "RewriteRule .* - [H=application/x-httpd-php]", "<If true>", "#" + "a" * 70000,
                       "Deny from all\\\n"):
             with self.subTest(texto=texto[:30]):

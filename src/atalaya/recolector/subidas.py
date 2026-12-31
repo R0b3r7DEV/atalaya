@@ -50,8 +50,20 @@ INOFENSIVA = re.compile(
     rb"|options(?:\s+(?:-[a-z]+|none))+"
     rb"|</?(?:ifmodule|ifversion|files|filesmatch)\b[^<>]*>"
     rb"|php_flag\s+engine\s+off"
+    rb"|remove(?:handler|type)(?:\s+\.?[a-z0-9]+)+"
+    rb"|header\s+set\s+x-robots-tag\s+\"[a-z, ]*\""
     rb"|sethandler\s+(?:none|default-handler|drupal_security_do_not_remove_[a-z0-9_]+)"
     rb")?", re.IGNORECASE,
+)
+# Lo que puede hacer un index.php puesto solo para que no se liste la carpeta: decir que no existe o acabar. Formas
+# exactas y textos fijos: nada que salga de quien lo visita, ni otra función.
+_ACABAR = rb"(?:exit|die)\s*(?:\(\s*\))?"
+SIN_EFECTO = re.compile(
+    rb"(?:header\s*\(\s*(?:\$_SERVER\s*\[\s*'SERVER_PROTOCOL'\s*\]\s*\.\s*' |'(?:Status: |HTTP/[0-9.]+ ))"
+    rb"40[0-9] [A-Za-z ]+'\s*\)"
+    rb"|http_response_code\s*\(\s*40[0-9]\s*\)"
+    rb"|" + _ACABAR +
+    rb"|defined\s*\(\s*'[A-Z_]+'\s*\)\s*(?:\|\||or)\s*" + _ACABAR + rb")\s*;"
 )
 CARPETA = sin_vigilar.CARPETA
 FICHERO = sin_vigilar.FICHERO
@@ -60,8 +72,8 @@ FICHERO = sin_vigilar.FICHERO
 # --- Qué cuenta ----------------------------------------------------------------------------------------------
 
 
-def _solo_comentarios(datos: bytes) -> bool:
-    """Un index.php que no hace nada: vacío, o «<?php» y comentarios. Ante la duda, no lo es."""
+def _no_hace_nada(datos: bytes) -> bool:
+    """Un index.php que no hace nada: vacío, o «<?php», comentarios y SIN_EFECTO. Ante la duda, no lo es."""
     resto = datos.strip()
     if not resto:
         return True
@@ -79,7 +91,10 @@ def _solo_comentarios(datos: bytes) -> bool:
             fin = re.search(rb"[\r\n]|\?>", resto)  # «?>» cierra un comentario de una línea
             resto = resto[fin.start():] if fin else b""
         else:
-            return False
+            nada = SIN_EFECTO.match(resto)
+            if nada is None:
+                return False
+            resto = resto[nada.end():]
         resto = resto.lstrip()
     return True
 
@@ -117,7 +132,7 @@ def _cual(carpeta: int, nombre: str, datos: os.stat_result) -> "tuple[str, str] 
     if PHP.search(nombre):
         if nombre.lower() == "index.php":
             contenido = _leer(carpeta, nombre, MAXIMO_INDEX)
-            if contenido is not None and _solo_comentarios(contenido):
+            if contenido is not None and _no_hace_nada(contenido):
                 return None
         return "php", ""
     contenido = _leer(carpeta, nombre, MAXIMO_HTACCESS)
