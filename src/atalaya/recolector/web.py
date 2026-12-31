@@ -75,7 +75,7 @@ def cuenta(uid: int) -> str:
         nombre = pwd.getpwuid(uid).pw_name
     except KeyError:
         nombre = ""
-    return nombre if _USUARIO.fullmatch(nombre) else f"uid{uid}"
+    return nombre if _USUARIO.fullmatch(nombre) and not contiene_ip(nombre) else f"uid{uid}"
 
 
 def _servicio(cgroup: str) -> "str | None":

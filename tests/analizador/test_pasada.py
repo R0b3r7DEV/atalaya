@@ -584,6 +584,42 @@ class ServiciosViejos(ConAnalizador):
                 lotes._servicios(malo)
 
 
+class LaWeb(unittest.TestCase):
+    """ADR 0023: lo que manda atalaya-procesos se valida entero."""
+
+    PROCESO = {"servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": 7,
+               "senal": "shell"}
+    WEB = {"servicios": ["nginx.service"], "usuarios": ["www-data"], "procesos": [PROCESO],
+           "conexiones": [{"usuario": "www-data", "puerto": 4444}]}
+
+    def test_lo_que_vale(self):
+        for bien in (self.WEB, {"servicios": [], "usuarios": [], "procesos": [], "conexiones": []},
+                     {**self.WEB, "procesos": [{**self.PROCESO, "servicio": "(nombre raro)", "programa": "(nombre raro)",
+                                                "usuario": "uid1234", "senal": "borrado"}]},
+                     {**self.WEB, "usuarios": [f"u{n}" for n in range(200)]}):
+            self.assertEqual(lotes._web(bien), bien)
+
+    def test_lo_que_no_tiene_su_forma_invalida_el_lote(self):
+        def proceso(**cambios):
+            return {**self.WEB, "procesos": [{**self.PROCESO, **cambios}]}
+
+        malos = [
+            [], {}, {**self.WEB, "otra": 1}, {**self.WEB, "servicios": ["nginx"]}, {**self.WEB, "servicios": "x"},
+            {**self.WEB, "servicios": ["web@10.0.0.1.service"]}, {**self.WEB, "servicios": ["a.service"] * 21},
+            {**self.WEB, "usuarios": ["Con Espacio"]}, {**self.WEB, "usuarios": [1]},
+            {**self.WEB, "usuarios": ["a"] * 201}, {**self.WEB, "procesos": [self.PROCESO] * 21},
+            proceso(senal="otra"), proceso(pid=True), proceso(pid=0), proceso(pid="7"), proceso(cmdline="x"),
+            proceso(programa="/tmp/10.0.0.1"), proceso(programa="sh"), proceso(programa="/tmp/a b"),
+            proceso(programa=["x"]), proceso(usuario=""), proceso(servicio="x"), {**self.WEB, "procesos": [3]},
+        ] + [{**self.WEB, "conexiones": [c]} for c in (
+            {"usuario": "www-data", "puerto": 0}, {"usuario": "www-data", "puerto": 65536}, {"usuario": "www-data"},
+            {"usuario": "www-data", "puerto": True}, {"usuario": "a b", "puerto": 1},
+            {"usuario": "www-data", "puerto": 1, "ip": "x"})]
+        for malo in malos:
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._web(malo)
+
+
 def cosa(que="wordpress", ruta="/var/www/blog", version="6.4.2", detalle=""):
     return {"que": que, "ruta": ruta, "version": version, "detalle": detalle}
 

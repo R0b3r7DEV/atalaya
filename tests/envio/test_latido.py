@@ -56,7 +56,7 @@ class Problemas(unittest.TestCase):
         self.assertEqual(self.mirar(todo_bien(), {"recoger"}), ([], set()))  # ha vuelto a acabar bien
 
     def test_limites(self):
-        for parte, minutos in (("recoger", 10), ("sistema", 10), ("analizar", 10), ("procesos", 120)):
+        for parte, minutos in (("recoger", 10), ("sistema", 10), ("analizar", 10), ("procesos", 10)):
             for de_mas, mal in ((0, 0), (1, 1)):
                 hace = str(RELOJ - minutos * MIN - de_mas)
                 with self.subTest(parte=parte, de_mas=de_mas):

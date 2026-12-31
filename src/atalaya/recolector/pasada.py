@@ -22,6 +22,7 @@ from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, 
 from atalaya.nucleo.texto import limpiar
 
 from . import actualizaciones, ajustes, dpkg, foto, journald, lote, medidas, procesos, seguir, sesiones, sin_vigilar
+from . import web as web_
 
 CARPETA_CONFIG = "/etc/atalaya"
 CARPETA_DATOS = "/var/lib/atalaya"
@@ -31,6 +32,8 @@ MAXIMO_ESTADO = 1024 * 1024
 ESTADO = "estado.json"
 # parte -> su fichero de estado. «procesos» va aparte, en su unidad, por el permiso que necesita (ADR 0018).
 ESPERA_DPKG = 1800  # la foto espera a dpkg como mucho media hora (ADR 0020)
+CADA_SERVICIOS = 3600  # las librerías viejas, que es lo caro: cada hora (ADR 0018)
+CADA_WEB = 86400  # la web se manda cuando cambia, y una vez al día aunque no cambie (ADR 0023)
 PARTES = {"todo": ESTADO, "registros": ESTADO, "sistema": "estado-sistema.json", "procesos": "estado-procesos.json"}
 
 
@@ -43,6 +46,7 @@ class Resumen:
     medidas: bool = False  # el lote lleva la carga y los discos (ADR 0011)
     actualizaciones: bool = False  # y si el servidor está al día (ADR 0018)
     servicios: bool = False  # los servicios con librerías viejas (ADR 0018)
+    web: bool = False  # lo que hay dentro del servicio web (ADR 0023)
     sin_vigilar: bool = False  # el software que apt no actualiza (ADR 0019)
     sesiones: bool = False  # quién está conectado, cuándo trabajó apt y el arranque (ADR 0020)
     problemas: list = field(default_factory=list)
@@ -79,6 +83,8 @@ class Estado:
     buscado: "int | None" = None      # cuándo se buscó el software que apt no actualiza (ADR 0019)
     sesiones: "str | None" = None     # huella de las últimas sesiones mandadas (ADR 0020)
     foto_esperando: "int | None" = None  # desde cuándo la foto espera a que dpkg acabe (ADR 0020)
+    servicios: "int | None" = None    # cuándo se miraron las librerías viejas (ADR 0018)
+    web: "dict | None" = None         # huella y momento de lo último de la web que se mandó (ADR 0023)
 
 
 def _momento_valido(valor: object) -> bool:
@@ -116,7 +122,11 @@ def _leer_estado(recogida_fd: int, fichero: str = ESTADO) -> "tuple[Estado, list
         esperando = crudo.get("foto_esperando")
         if not _momento_valido(esperando):
             raise ValueError("estado")
-        return Estado(dict(entradas_), ultima, medido, actualizado, buscado, huella_sesiones, esperando), []
+        servicios, web = crudo.get("servicios"), crudo.get("web")
+        if not _momento_valido(servicios) or (web is not None and not _foto_valida(web)):
+            raise ValueError("estado")
+        return Estado(dict(entradas_), ultima, medido, actualizado, buscado, huella_sesiones, esperando, servicios,
+                      web), []
     except (TypeError, KeyError, ValueError, RecursionError, AttributeError):
         return Estado(), [
             "el estado del recolector estaba roto; se empieza de cero (desde el final de cada entrada)"
@@ -137,6 +147,10 @@ def _guardar_estado(recogida: str, estado: Estado, fichero: str = ESTADO) -> Non
         datos["sesiones"] = estado.sesiones
     if estado.foto_esperando is not None:
         datos["foto_esperando"] = estado.foto_esperando
+    if estado.servicios is not None:
+        datos["servicios"] = estado.servicios
+    if estado.web is not None:
+        datos["web"] = estado.web
     escribir_atomico(os.path.join(recogida, fichero), (json.dumps(datos, indent=1) + "\n").encode("utf-8"), 0o600)
 
 
@@ -158,11 +172,12 @@ def pasada(
     hacer_sesiones=sesiones.hacer,
     indice_dpkg=dpkg.indice,
     dpkg_trabajando=dpkg.trabajando,
+    hacer_web=web_.mirar,
 ) -> Resumen:
     """Lanza ErrorConfiguracion si la configuración no vale y FicheroInseguro si las carpetas no son seguras.
 
     parte: «registros» (solo las entradas), «sistema» (solo la foto y las medidas), «todo» (las dos) o «procesos»
-    (solo los servicios con librerías viejas, en su propia unidad).
+    (los servicios con librerías viejas y lo que corre dentro del servicio web, en su propia unidad).
     """
     if parte not in PARTES:
         raise ValueError(f"parte desconocida: {parte!r}")
@@ -182,6 +197,8 @@ def pasada(
         hacer_foto = hacer_medidas = hacer_actualizaciones = hacer_sin_vigilar = None
     if parte != "procesos" or not leidos.medidas.actualizaciones:
         hacer_servicios = None
+    if parte != "procesos" or not leidos.web.activa:
+        hacer_web = None
     if hacer_foto is None:  # quién está conectado y lo de dpkg solo sirven junto a la foto (ADR 0020)
         hacer_sesiones = indice_dpkg = dpkg_trabajando = None
     recogida = os.path.join(datos, "recogida")
@@ -192,7 +209,7 @@ def pasada(
         try:
             return _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
                            hacer_medidas, parte, hacer_actualizaciones, hacer_servicios, hacer_sin_vigilar,
-                           hacer_sesiones, indice_dpkg, dpkg_trabajando)
+                           hacer_sesiones, indice_dpkg, dpkg_trabajando, hacer_web)
         finally:
             os.close(compartida_fd)
     finally:
@@ -201,7 +218,8 @@ def pasada(
 
 def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journalctl, hacer_foto,
             hacer_medidas=None, parte="todo", hacer_actualizaciones=None, hacer_servicios=None,
-            hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, dpkg_trabajando=None) -> Resumen:
+            hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, dpkg_trabajando=None,
+            hacer_web=None) -> Resumen:
     resumen = Resumen()
     if lote.pendientes(compartida_fd) >= lote.MAXIMO_PENDIENTES:
         resumen.atrasado = True  # no se avanza: los registros esperan en su sitio (ADR 0005)
@@ -244,18 +262,15 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
                                        resumen)
         buscado = _sin_vigilar(hacer_sin_vigilar, leidos.medidas, buscado, momento, datos_medidas, resumen)
     datos_sesiones, huella_sesiones = _sesiones(hacer_sesiones, previo.sesiones, datos_foto is not None, resumen)
-    servicios = None
-    if hacer_servicios is not None:
-        try:
-            servicios = hacer_servicios()
-        except OSError as error:
-            resumen.problemas.append(limpiar(f"servicios con librerías viejas: {error}", 300))
+    servicios, servicios_mirados = _servicios(hacer_servicios, previo.servicios, momento, resumen)
+    datos_web, ultima_web = _web(hacer_web, leidos.web, previo.web, momento, resumen)
     if partes or resumen.problemas or any(d is not None for d in (datos_foto, datos_medidas, servicios,
-                                                                    datos_sesiones)):
+                                                                    datos_sesiones, datos_web)):
         resumen.lote = lote.escribir(
             recogida_fd, compartida_fd, grupo, momento, partes, resumen.problemas, datos_foto, datos_medidas,
-            servicios, datos_sesiones,
+            servicios, datos_sesiones, datos_web,
         )
+        resumen.web = datos_web is not None
         resumen.sesiones = datos_sesiones is not None
         resumen.servicios = servicios is not None
         resumen.foto = datos_foto is not None
@@ -265,9 +280,38 @@ def _pasada(leidos, recogida, recogida_fd, compartida_fd, grupo, momento, journa
     # Después del lote: si algo falla antes, se vuelve a leer lo mismo.
     for nuevo_cursor, cursor in cursores:
         os.replace(nuevo_cursor, cursor)
-    _guardar_estado(recogida, Estado(nuevo, ultima, medido, actualizado, buscado, huella_sesiones, esperando),
-                    fichero)
+    _guardar_estado(recogida, Estado(nuevo, ultima, medido, actualizado, buscado, huella_sesiones, esperando,
+                                     servicios_mirados, ultima_web), fichero)
     return resumen
+
+
+def _servicios(hacer, mirados, momento, resumen) -> "tuple[list | None, int | None]":
+    """Los servicios con librerías viejas, si toca (ADR 0018). Si no, None. Devuelve también cuándo se miraron."""
+    ahora = int(momento.timestamp())
+    if hacer is None or (mirados is not None and 0 <= ahora - mirados < CADA_SERVICIOS):
+        return None, mirados
+    try:
+        return hacer(), ahora
+    except OSError as error:
+        resumen.problemas.append(limpiar(f"servicios con librerías viejas: {error}", 300))
+        return None, ahora
+
+
+def _web(hacer, ajustes_web, ultima, momento, resumen) -> "tuple[dict | None, dict | None]":
+    """Lo que hay dentro del servicio web (ADR 0023), si ha cambiado desde lo último mandado o si hace un día. Si no,
+    None. Devuelve también lo que se guarda en el estado: la huella y cuándo se mandó."""
+    if hacer is None:
+        return None, ultima
+    try:
+        datos = hacer(ajustes_web)
+    except (OSError, ValueError) as error:
+        resumen.problemas.append(limpiar(f"servicios web: {error}", 300))
+        return None, ultima
+    huella = hashlib.sha256(json.dumps(datos, sort_keys=True).encode("utf-8")).hexdigest()
+    ahora = int(momento.timestamp())
+    if ultima and ultima["huella"] == huella and 0 <= ahora - ultima["momento"] < CADA_WEB:
+        return None, ultima
+    return datos, {"huella": huella, "momento": ahora}
 
 
 def _actualizaciones(hacer, ajustes_medidas, actualizado, momento, datos_medidas, resumen) -> "int | None":
