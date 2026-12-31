@@ -142,6 +142,16 @@ class Latir(ConEnvio):
         self.assertEqual(self.latir(), (False, "el servicio del latido no contesta"))
         self.assertEqual((self.apuntado()["ultimo"], self.apuntado()["respuesta"]), (antes, ""))
 
+    def test_si_la_cortan_a_medias_queda_apuntado(self):
+        self.latir()
+        antes = self.apuntado()["ultimo"]
+        self.fallo = KeyboardInterrupt()  # como cuando systemd mata la pasada: no llega a guardar nada después
+        with self.assertRaises(KeyboardInterrupt):
+            self.latir()
+        self.assertEqual(self.apuntado(), {"ultimo": antes, "motivo": "la visita se cortó a medias, sin respuesta del "
+                                           "servicio", "respuesta": "", "fallidas": [],
+                                           "intento": int(AHORA.timestamp())})
+
     def test_un_error_que_no_se_espera_no_ensena_nada(self):
         self.fallo = RuntimeError(SECRETO)
         self.assertEqual(self.latir(), (False, "la visita ha fallado (RuntimeError)"))

@@ -105,6 +105,19 @@ class Despedir(ConEnvio):
         self.fallo = NoEnviado("no le gusta", contenido=True)
         self.assertEqual(self.despedir().problemas, ["no le gusta"])
 
+    def test_sale_aunque_el_analizador_cierre_la_carpeta_de_los_avisos(self):
+        """«salida» es del usuario atalaya: si alguien lo controla, no puede callar el correo de parada."""
+        salida = os.path.join(self.datos, "salida")
+        self.dejar()
+        os.rename(salida, salida + "-aparte")
+        os.symlink(salida + "-aparte", salida)  # tampoco se abre; con chmod, a root no le afectaría la prueba
+        resumen = self.despedir()
+        self.assertEqual(len(self.mandados), 1)
+        self.assertIn("Están parando", self.asuntos()[0])
+        self.assertIn("no se han podido leer los avisos que esperaban", resumen.problemas[0])
+        with self.assertRaises((OSError, pasada.FicheroInseguro)):
+            self.pasar()
+
     def test_sin_correo_configurado(self):
         self.escribir("conf/atalaya.conf", "")
         self.assertEqual(self.despedir().correos, 0)

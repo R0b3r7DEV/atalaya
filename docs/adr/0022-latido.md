@@ -68,6 +68,9 @@ salida que los demás avisos y un cerrojo, para no pisarse con `atalaya-envio`.
   un `sh` que espera (de 0,6 a 1,9 MB de memoria). Si lo matan, systemd lo vuelve a arrancar.
 - **Guarda la clave con la que arrancó.** Si se cambia, `comprobar` lo avisa y `probar-correo` hace que coja la nueva.
 - **No pide que haya red para arrancar.** Hacerlo podría retrasar dos minutos el arranque de un servidor sin salida.
+  Solo se ordena detrás de `network.target`, para que al apagar se pare antes que la red.
+- **Sale aunque no se puedan leer los avisos que esperaban.** Su carpeta es del analizador, y quien lo controlara
+  podría cerrarla para que no saliera este correo.
 
 ## Por qué
 
@@ -100,7 +103,9 @@ salida que los demás avisos y un cerrojo, para no pisarse con `atalaya-envio`.
   si el servidor tarda.
 - **Un correo en cada reinicio**, también en los de mantenimiento.
 
-- **Actualizar puede cortar una pasada a medias.** El latido se calla ese minuto y vuelve solo.
+- **Actualizar puede cortar una pasada a medias.** El latido se calla hasta la siguiente: un minuto, o una
+  hora si la cortada es la de `procesos`. Entonces el servicio de fuera da una falsa alarma. Es raro, porque esa pasada
+  es corta.
 
 ## Comprobado antes de decidir
 

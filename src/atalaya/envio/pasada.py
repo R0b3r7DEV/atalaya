@@ -95,11 +95,12 @@ def despedir(motivo: str, temporizadores: "tuple[str, ...]", carpeta_config: str
     if activa is None:
         return Resumen()
     general = _validada(carpeta_config, dueno_config, hasta, None)[0]["atalaya"]
-    with _abierta(carpeta_config, datos, clave, activa, ahora, dueno_config, hasta, enviar, espera) as (envio, solo):
+    with _abierta(carpeta_config, datos, clave, activa, ahora, dueno_config, hasta, enviar, espera,
+                 True) as (envio, solo):
         correo = None
         if motivo == "parada" or general["avisar_reinicio"]:
             correo = redactar.despedida(motivo, temporizadores, envio.servidor, ahora)
-        if (correo is None or envio.despedida(correo)) and solo:
+        if (correo is None or envio.despedida(correo)) and solo and envio.salida_fd is not None:
             envio.sin_freno = True
             envio.hacer(_dueno(dueno_mensajes))
         return envio.resumen
@@ -138,8 +139,12 @@ def _cerrojo(carpeta_fd: int, espera: float) -> "Iterator[bool]":
 
 @contextlib.contextmanager
 def _abierta(carpeta_config, datos, clave, activa, ahora, dueno_config, hasta, enviar,
-             espera) -> "Iterator[tuple[_Pasada, bool]]":
-    """Las carpetas comprobadas, el cerrojo y la pasada lista. El segundo valor: si el cerrojo es nuestro."""
+             espera, sin_salida: bool = False) -> "Iterator[tuple[_Pasada, bool]]":
+    """Las carpetas comprobadas, el cerrojo y la pasada lista. El segundo valor: si el cerrojo es nuestro.
+
+    Con «sin_salida» se sigue aunque no se pueda abrir «salida», con salida_fd a None. Es del analizador: si alguien lo
+    controla y la cierra, el correo de parada tiene que salir igual.
+    """
     modulo, opciones = activa
     comprobar_carpetas(datos, dueno_config, hasta)
     propia = os.path.join(datos, "envio")
@@ -149,21 +154,31 @@ def _abierta(carpeta_config, datos, clave, activa, ahora, dueno_config, hasta, e
         if info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise FicheroInseguro(f"{propia}: tiene que ser del usuario {os.getuid()} y 0700 "
                                   f"(es {info.st_uid}, {info.st_mode & 0o7777:04o})")
-        salida_fd = abrir_carpeta_sin_enlaces(os.path.join(datos, "salida"))
+        try:
+            salida_fd = abrir_carpeta_sin_enlaces(os.path.join(datos, "salida"))
+        except (OSError, FicheroInseguro):
+            if not sin_salida:
+                raise
+            salida_fd = None
         try:
             with _cerrojo(fd, espera) as cogido:
                 # El nombre sale de la configuración y no del mensaje, porque va en el asunto.
                 servidor = mensajes.nombre_servidor(leer_servidor(carpeta_config, dueno_config, hasta))
-                yield _Pasada(propia, salida_fd, ahora, modulo.nombre, servidor,
-                              lambda correo: (enviar or modulo.funcion)(correo, opciones, clave)), cogido
+                envio = _Pasada(propia, salida_fd, ahora, modulo.nombre, servidor,
+                                lambda correo: (enviar or modulo.funcion)(correo, opciones, clave))
+                if salida_fd is None:
+                    envio.resumen.problemas.append("no se han podido leer los avisos que esperaban")
+                yield envio, cogido
         finally:
-            os.close(salida_fd)
+            if salida_fd is not None:
+                os.close(salida_fd)
     finally:
         os.close(fd)
 
 
 class _Pasada:
-    def __init__(self, propia: str, salida_fd: int, ahora: datetime, nombre: str, servidor: str, enviar: Callable):
+    def __init__(self, propia: str, salida_fd: "int | None", ahora: datetime, nombre: str, servidor: str,
+                 enviar: Callable):
         self.propia, self.salida_fd, self.ahora, self.nombre, self.enviar = propia, salida_fd, ahora, nombre, enviar
         self.servidor = servidor
         self.segundos = int(ahora.timestamp())

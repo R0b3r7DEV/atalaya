@@ -6,8 +6,9 @@ Description=Atalaya: avisar si la paran o se apaga el servidor
 Documentation=https://github.com/R0b3r7DEV/atalaya
 PartOf=atalaya-recoger.timer atalaya-sistema.timer atalaya-procesos.timer atalaya-analizar.timer
 After=atalaya-recoger.timer atalaya-sistema.timer atalaya-procesos.timer atalaya-analizar.timer
-# Al apagar, el orden es el contrario: se para cuando todavía hay red, DNS y systemd contesta.
-After=network-online.target nss-lookup.target dbus.service
+# Al apagar, el orden es el contrario: se para cuando todavía hay red, DNS y systemd contesta. Hace falta network.target:
+# network-online.target solo ordena si alguna unidad lo ha pedido, y aquí no se pide.
+After=network.target network-online.target nss-lookup.target dbus.service
 ConditionPathExists=/etc/atalaya/credenciales/correo
 # Pase lo que pase, vuelve: sin esto, tras 5 arranques seguidos systemd la dejaría parada.
 StartLimitIntervalSec=0

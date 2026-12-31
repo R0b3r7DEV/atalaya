@@ -61,9 +61,12 @@ cualquier página.
 
 - alguno de los temporizadores está parado;
 - la última pasada de alguna parte falló o es demasiado vieja;
-- hay avisos que llevan más de una hora sin salir por correo.
+- hay avisos que llevan más de una hora sin salir por correo, o no se puede mirar si los hay;
+- la configuración tiene errores. En ese caso **tampoco sale el correo de parada**: tras cambiarla, lanza siempre
+  `sudo atalaya comprobar`.
 
-Vuelve a latir solo en cuanto se arregla.
+Vuelve a latir solo en cuanto se arregla. La parte `procesos` pasa una vez por hora: si falla, para no esperar a la
+siguiente, `sudo systemctl start atalaya-procesos`.
 
 ## Cambios
 

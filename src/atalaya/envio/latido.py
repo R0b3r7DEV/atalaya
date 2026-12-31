@@ -26,6 +26,7 @@ MAXIMO_TEXTO = 300
 # Segundos sin acabar una pasada para darla por parada. «procesos» pasa cada hora; las demás, cada minuto.
 LIMITES = {"recoger": 600, "sistema": 600, "procesos": 7200, "analizar": 600}
 CORREO_PARADO = 3600
+CORTADA = "la visita se cortó a medias, sin respuesta del servicio"
 PROPIEDADES = ("ActiveState", "Result", "ActiveEnterTimestampMonotonic", "InactiveExitTimestampMonotonic",
                "ExecMainExitTimestampMonotonic")
 VACIO = {
@@ -58,6 +59,13 @@ def leer(carpeta: str) -> dict:
 
 def guardar(carpeta: str, estado: dict) -> None:
     escribir_atomico(os.path.join(carpeta, FICHERO), (json.dumps(estado, indent=1) + "\n").encode("ascii"), 0o600)
+
+
+def _apuntar(carpeta: str, estado: dict) -> None:
+    try:
+        guardar(carpeta, estado)
+    except OSError:
+        pass  # sin sitio en el disco se late igual: el latido no depende de poder apuntarlo
 
 
 def preguntar() -> "dict[str, dict[str, str]] | None":
@@ -149,6 +157,8 @@ def pasada(carpeta_config: str, datos: str, direccion: str, *, ahora: "datetime 
     motivos += _del_correo(carpeta_config, datos, segundos, dueno_config, hasta)
     respuesta = ""
     if not motivos:
+        # Antes de visitar: si systemd corta la pasada, el motivo ya está.
+        _apuntar(propia, {**estado, "motivo": CORTADA, "respuesta": "", "fallidas": sorted(fallidas), "intento": segundos})
         try:
             respuesta = visitar(direccion)
         except visita.NoVisitado as error:
@@ -159,8 +169,5 @@ def pasada(carpeta_config: str, datos: str, direccion: str, *, ahora: "datetime 
     estado.update(motivo=motivo, respuesta=respuesta, fallidas=sorted(fallidas), intento=segundos)
     if not motivo:
         estado["ultimo"] = segundos
-    try:
-        guardar(propia, estado)
-    except OSError:
-        pass  # sin sitio en el disco se late igual: el latido no depende de poder apuntarlo
+    _apuntar(propia, estado)
     return not motivo, motivo or respuesta
