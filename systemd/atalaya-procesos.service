@@ -1,17 +1,18 @@
-# Atalaya: los servicios que siguen usando una librería ya actualizada (ADR 0018). Root, en su propia unidad, por el
-# único permiso fuerte que necesita: CAP_SYS_PTRACE, para leer /proc/<pid>/maps de los procesos de otros usuarios o
-# con más permisos. Ese permiso dejaría leer también la memoria de los procesos: el código no la abre nunca, y esta
-# unidad no tiene nada más (ni leer ficheros ajenos, ni red, ni ptrace).
+# Atalaya: qué corre dentro del servicio web, cada minuto (ADR 0023), y los servicios que siguen usando una librería ya
+# actualizada, cada hora (ADR 0018). Root, en su propia unidad, por el único permiso fuerte que necesita:
+# CAP_SYS_PTRACE, para mirar en /proc los procesos de otros usuarios o con más permisos. Ese permiso dejaría leer
+# también la memoria de los procesos: el código no la abre nunca, y esta unidad no tiene nada más (ni leer ficheros
+# ajenos, ni red, ni ptrace).
 [Unit]
-Description=Atalaya: servicios con librerías viejas
+Description=Atalaya: qué corre dentro de los servicios
 Documentation=https://github.com/R0b3r7DEV/atalaya
 ConditionPathIsDirectory=/var/lib/atalaya/recogida
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -I -m atalaya recoger --parte procesos
-# CAP_SYS_PTRACE: leer /proc/<pid>/maps, exe y cgroup de todos. CAP_CHOWN: el grupo atalaya en el lote. Nada de
-# CAP_DAC_READ_SEARCH: no lee ningún fichero que no sea suyo, de /etc/atalaya o de /proc.
+# CAP_SYS_PTRACE: leer maps, exe, cgroup, stat, status y net/tcp en /proc/<pid> de todos. CAP_CHOWN: el grupo atalaya
+# en el lote. Nada de CAP_DAC_READ_SEARCH: no lee ningún fichero que no sea suyo, de /etc/atalaya o de /proc.
 CapabilityBoundingSet=CAP_SYS_PTRACE CAP_CHOWN
 AmbientCapabilities=
 NoNewPrivileges=yes

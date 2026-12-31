@@ -52,6 +52,7 @@ class Leido:
     servicios: bool = False  # si se han mirado los servicios con librerías viejas (ADR 0018)
     sin_vigilar: bool = False  # si se ha buscado el software que apt no actualiza (ADR 0019)
     conectados: str = "no se mira (sin foto)"  # quién está conectado, como lo vería el analizador (ADR 0020)
+    web: str = "no se mira"  # los servicios web que se vigilan por dentro (ADR 0023)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -60,7 +61,7 @@ class Leido:
 
 def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=None, hacer_medidas=None,
          dueno: int = 0, hasta: str = "/", permitidas=None, hacer_actualizaciones=None, hacer_servicios=None,
-         hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None):
+         hacer_sin_vigilar=None, hacer_sesiones=None, indice_dpkg=None, hacer_web=None):
     """Lee como el recolector, sin escribir nada. Devuelve (Leido, lote en memoria).
 
     Lanza ErrorConfiguracion si la configuración no vale, igual que el recolector.
@@ -68,7 +69,7 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
     from .analizador import lotes
     from .nucleo import entradas as entradas_
     from .recolector import actualizaciones, ajustes, dpkg, foto, journald, medidas, procesos, seguir, sesiones
-    from .recolector import sin_vigilar
+    from .recolector import sin_vigilar, web
 
     journalctl = journalctl or journald.JOURNALCTL
     hacer_foto = hacer_foto or foto.hacer
@@ -77,6 +78,7 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
     hacer_servicios = hacer_servicios or procesos.viejos
     hacer_sin_vigilar = hacer_sin_vigilar or sin_vigilar.hacer
     hacer_sesiones = hacer_sesiones or sesiones.hacer
+    hacer_web = hacer_web or web.mirar
     indice_dpkg = indice_dpkg or dpkg.sin_guardar  # simular no escribe nada: ni la caché del índice
     leidos = ajustes.leer_todo(carpeta, dueno, hasta, permitidas or entradas_.PERMITIDAS)
     resultado = Leido()
@@ -144,6 +146,13 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
                 resultado.servicios = True
             except (OSError, lotes.LoteInvalido) as error:
                 resultado.problemas.append(limpiar(f"servicios con librerías viejas: {error}", 300))
+    if leidos.web.activa:  # también lo mira atalaya-procesos (ADR 0023)
+        try:
+            lote.web = lotes._web(json.loads(json.dumps(hacer_web(leidos.web))))
+            resultado.web = ", ".join(lote.web["servicios"]) or "no hay ninguno"
+        except (OSError, ValueError, lotes.LoteInvalido) as error:
+            resultado.web = "no se sabe"
+            resultado.problemas.append(limpiar(f"servicios web: {error}", 300))
     lote.problemas = list(resultado.problemas)
     return resultado, lote
 
@@ -303,6 +312,7 @@ def informe(leido: Leido, respuesta: "dict | None", horas: int, datos: str,
     lineas.append(f"  si el servidor está al día: {'sí' if leido.actualizaciones else 'no'}.")
     lineas.append(f"  servicios con librerías viejas: {'sí' if leido.servicios else 'no'}.")
     lineas.append(f"  software que apt no actualiza: {'sí' if leido.sin_vigilar else 'no'}.")
+    lineas.append(f"  dentro de los servicios web: {limpiar(leido.web, 300)}.")
     lineas.append(f"  quién está conectado: {limpiar(leido.conectados, 100)}.")
     lineas.append("")
     lineas.append(f"Aplica {_veces(len(respuesta['reglas']), 'regla')}:")

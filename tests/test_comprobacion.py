@@ -14,7 +14,7 @@ from atalaya.envio import consulta
 from atalaya.envio import estado as estado_envio
 from atalaya.envio import latido as latido_envio
 from atalaya.nucleo import hijo
-from atalaya.recolector.ajustes import Entrada
+from atalaya.recolector.ajustes import Entrada, Web
 from tests.ayuda import ConCarpeta
 
 COMO_ROOT = unittest.skipUnless(os.geteuid() == 0, "hace falta root (en la CI, dentro del contenedor)")
@@ -136,6 +136,18 @@ class Entradas(ConCarpeta):
                  Entrada("nf", "journald", "nftables", unidad="kernel")]
         self.assertEqual(niveles(c.entradas(lista, ejecutar)), ["bien", "aviso", "mal"])
         self.assertEqual(pedidos, ["--unit=ssh.service", "--unit=nada.service", "_TRANSPORT=kernel"])
+
+    def test_sudo_con_el_filtro_del_recolector_y_sin_nada_no_es_un_problema(self):
+        pedidos = []
+
+        def ejecutar(argumentos):
+            pedidos.append(argumentos)
+            return b""
+
+        lista = [Entrada("sudo", "journald", "sudo_journald", unidad="sudo")]
+        [resultado] = c.entradas(lista, ejecutar)
+        self.assertEqual(resultado.nivel, "bien")
+        self.assertEqual(pedidos[0][-2:], ["_COMM=sudo", "_COMM=su"])
 
 
 class Nftables(unittest.TestCase):
@@ -365,6 +377,39 @@ class LeerRespuesta(unittest.TestCase):
         self.assertNotIn("\n", respuesta["config"][0])
 
 
+class Webs(unittest.TestCase):
+    """ADR 0023: qué servicios web se vigilan, y qué se queda fuera."""
+
+    def mirar(self, vistas, contenedores=False, **opciones):
+        return [(r.nivel, r.texto) for r in c.webs(Web(**opciones), lambda web: {"servicios": vistas},
+                                                   lambda: contenedores)]
+
+    def test_las_que_se_vigilan(self):
+        self.assertEqual(self.mirar(["nginx.service", "php8.4-fpm.service"]),
+                         [("bien", "Webs vigiladas: nginx.service, php8.4-fpm.service.")])
+
+    def test_ninguna(self):
+        [(nivel, texto)] = self.mirar([])
+        self.assertEqual(nivel, "nota")
+        self.assertIn("servicios, en la sección [web]", texto)
+
+    def test_una_configurada_que_no_esta(self):
+        resultados = self.mirar(["nginx.service"], servicios=("app.service", "nginx.service"))
+        self.assertEqual([n for n, _ in resultados], ["bien", "aviso"])
+        self.assertIn("app.service", resultados[1][1])
+        self.assertEqual(self.mirar(["web@.service"], servicios=("web@10.0.0.1.service",))[0][0], "bien")
+
+    def test_contenedores(self):
+        self.assertEqual([n for n, _ in self.mirar(["nginx.service"], True)], ["bien", "nota"])
+
+    def test_apagada_o_sin_proc(self):
+        self.assertEqual([n for n, _ in self.mirar(["nginx.service"], True, activa=False)], ["nota"])
+
+        def roto(web):
+            raise OSError("sin /proc")
+        self.assertEqual([r.nivel for r in c.webs(Web(), roto, lambda: False)], ["mal"])
+
+
 class LoDelAnalizador(unittest.TestCase):
     def test_parte_viejo_y_base_de_paises(self):
         respuesta = dict(LeerRespuesta.BUENA, parte="2026-12-20", paises=90, entradas={})
@@ -373,6 +418,14 @@ class LoDelAnalizador(unittest.TestCase):
         self.assertEqual(niveles(c.lo_del_analizador(None, HOY)), ["mal"])
         sin_base = dict(LeerRespuesta.BUENA, paises=None, entradas={})
         self.assertIn("systemctl start atalaya-paises.service", c.lo_del_analizador(sin_base, HOY)[-1].texto)
+
+    def test_una_entrada_sin_fallos_de_sudo_es_lo_normal(self):
+        for bytes_ in (0, 500):
+            respuesta = dict(LeerRespuesta.BUENA, activos=9, entradas={"sudo": [9, 9, bytes_, 0]})
+            self.assertIn("aviso", niveles(c.lo_del_analizador(respuesta, HOY)))
+            resultados = c.lo_del_analizador(respuesta, HOY, {"sudo"})
+            self.assertNotIn("aviso", niveles(resultados))
+            self.assertIn("ningún intento fallido en 9 días", " ".join(r.texto for r in resultados))
 
     def test_codigo_de_salida(self):
         r = c.Resultado

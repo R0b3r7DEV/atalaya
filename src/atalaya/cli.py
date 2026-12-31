@@ -281,7 +281,7 @@ def main(argumentos: "list[str] | None" = None) -> int:
     orden.add_argument(
         "--parte", choices=("todo", "registros", "sistema", "procesos"), default="todo",
         help="registros (las entradas), sistema (la foto y las medidas), todo (las dos) o procesos (los servicios con "
-             "librerías viejas); cada unidad de systemd hace una",
+             "librerías viejas y lo que corre dentro del servicio web); cada unidad de systemd hace una",
     )
     orden.add_argument("--datos", default="/var/lib/atalaya", help="carpeta de datos (por defecto, /var/lib/atalaya)")
     orden = ordenes.add_parser("analizar", help="una pasada del analizador (como el usuario atalaya)")

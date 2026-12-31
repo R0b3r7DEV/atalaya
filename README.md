@@ -3,7 +3,7 @@
 > **En desarrollo. Todavía no está listo para instalarse en un servidor de verdad.**
 
 Atalaya vigila un servidor Linux y avisa en un lenguaje claro de lo que pasa: los ataques que se bloquean, los que
-no, las claves nuevas, los cambios en quién puede ser administrador, los puertos que se abren o un consumo de CPU
+no, las claves nuevas, los cambios en quién puede ser administrador, una shell abierta desde la web, los puertos que se abren o un consumo de CPU
 que huele a minero. Y, antes de que pase nada, si al servidor le faltan parches de seguridad, si hace falta
 reiniciarlo o si su versión se queda sin soporte. Manda un aviso al momento si algo es grave, y un parte diario con
 todo lo demás.
@@ -48,6 +48,7 @@ sudo atalaya simular
 
 Para que los avisos salgan del servidor hace falta una cuenta de correo cualquiera: [cómo ponerla](docs/correo.md).
 Y para enterarte de que Atalaya se ha parado o el servidor se ha caído: [el latido](docs/latido.md).
+Si alguien entra por la web, avisa sin configurar nada: [qué ve y qué hacer](docs/web.md).
 
 `comprobar` dice si está bien instalada. `simular` dice qué haría con lo de las últimas 24 horas: qué lee, qué reglas
 aplica y qué avisos dejaría. Ninguna de las dos cambia nada.

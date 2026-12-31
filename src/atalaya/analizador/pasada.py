@@ -37,18 +37,28 @@ class Resumen:
     problemas: list = field(default_factory=list)
 
 
-def _existe(nombre: str) -> bool:
+RECORDAR_USUARIOS_WEB = 2 * 86400  # el recolector los vuelve a mandar cada día aunque no cambien (ADR 0023)
+MAXIMO_USUARIOS_WEB = 500
+MAXIMO_CALLADOS = 100
+MAXIMO_VOLVER = 86400  # repetir_tras no pasa de un día: más tarde, es que ha cambiado el reloj
+
+
+def _uid(nombre: str) -> "int | None":
     try:
-        pwd.getpwnam(nombre)
-        return True
+        return pwd.getpwnam(nombre).pw_uid
     except (KeyError, ValueError):
-        return False
+        return None
+
+
+def _existe(nombre: str) -> bool:
+    return _uid(nombre) is not None
 
 
 def contexto_real(ahora: datetime, indice: "paises.Indice | None") -> Contexto:
     """El país sale del índice de DB-IP Lite (ADR 0008); sin índice, ZZ. La IP no sale de este proceso (R16)."""
     pais = indice.pais if indice is not None else (lambda ip: paises.DESCONOCIDO)
-    return Contexto(ahora=lambda: ahora, pais=pais, usuario_existe=_existe, nombre_pais=paises.nombre)
+    return Contexto(ahora=lambda: ahora, pais=pais, usuario_existe=_existe, nombre_pais=paises.nombre,
+                    uid_de=_uid)
 
 
 @dataclass
@@ -194,22 +204,27 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
             eventos.append(_servicios(lote, estado))
         if lote.sesiones is not None:
             eventos.extend(_sesiones(lote, estado))
+        if lote.web is not None:
+            eventos.extend(_web(lote, estado))
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
+    vuelven = _web_callado(estado, ahora)  # no se cuentan ni se recuerdan otra vez: solo los ven las reglas
     previos = recientes.cargar(estado, ahora)
     para_reglas = dataclasses.replace(contexto, recientes=previos, conectados=_conectados(estado),
-                                      arranque=_arranque(estado, ahora))
+                                      arranque=_arranque(estado, ahora), usuarios_web=_usuarios_web(estado, ahora))
     for modulo, opciones in cargados.reglas:
-        avisos.extend(_evaluar(modulo, eventos, opciones, para_reglas, resumen))
+        avisos.extend(_evaluar(modulo, [*eventos, *vuelven], opciones, para_reglas, resumen))
     recientes.guardar(estado, previos, eventos, ahora)
     avisos.extend(_latido(estado, ajustes_foto, ahora))
     avisos.extend(_avisos_de_problemas(resumen.problemas))
     servidor = mensajes.nombre_servidor(general["servidor"])
     control = freno.Freno(estado, general["avisos_por_tipo"], general["repetir_tras"], ahora)
+    sin_salir: list[Aviso] = []
     for aviso in avisos:
         decidido = control.decidir(aviso)
         if decidido is None:
+            sin_salir.append(aviso)
             if aviso.gravedad is not Gravedad.PARTE:
                 resumen.frenados += 1
             continue
@@ -217,7 +232,9 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
             control.mandado(decidido)
             resumen.avisos += 1
         else:
+            sin_salir.append(aviso)
             control.sin_sitio()
+    _apuntar_callados(estado, [*eventos, *vuelven], sin_salir, ahora, general["repetir_tras"])
     resumen.parte = _parte(estado, general, ahora, servidor, dejar, contexto.nombre_pais)
     resumen.semanal = _semanal(estado, general, ahora, servidor, dejar, contexto.nombre_pais)
     for problema in resumen.problemas:
@@ -346,6 +363,90 @@ def _evento_sesion(sesion: dict, cambio: str, momento: datetime) -> Evento:
         "usuario": sesion["usuario"], "servicio": sesion["servicio"], "clase": sesion["clase"], "cambio": cambio,
         "desde": desde,
     })
+
+
+def _web(lote, estado) -> list[Evento]:
+    """Lo que no tendría que estar dentro del servicio web, como eventos (ADR 0023): solo lo que no estaba en el lote
+    anterior. Así, una shell que sigue ahí es un evento, y no uno cada vez que cambia otra cosa."""
+    def de_antes(clave: str, cual) -> "set[str]":
+        lista = antes.get(clave)
+        return {cual(x) for x in lista if isinstance(x, dict)} if isinstance(lista, list) else set()
+
+    nuevo, antes = lote.web, estado["web"]
+    ya_procesos, ya_conexiones = de_antes("procesos", _cual_proceso), de_antes("conexiones", _cual_conexion)
+    eventos = [Evento("web.proceso", lote.momento, "procesos", p) for p in nuevo["procesos"]
+               if _cual_proceso(p) not in ya_procesos]
+    eventos += [Evento("web.conexion", lote.momento, "procesos", c) for c in nuevo["conexiones"]
+                if _cual_conexion(c) not in ya_conexiones]
+    vistos = {u: int(lote.momento.timestamp()) for u in nuevo["usuarios"]}
+    for usuario, cuando in _vistos(estado, lote.momento).items():
+        if len(vistos) < MAXIMO_USUARIOS_WEB:
+            vistos.setdefault(usuario, cuando)
+    estado["web"] = {"servicios": nuevo["servicios"], "procesos": nuevo["procesos"],
+                     "conexiones": nuevo["conexiones"], "usuarios": vistos,
+                     **{c: antes[c] for c in ("callados", "volver") if c in antes}}
+    return eventos
+
+
+def _web_callado(estado, ahora: datetime) -> list[Evento]:
+    """Lo que hay ahora dentro de la web y no llegó a salir en un aviso, porque hacía menos de «repetir_tras» del
+    anterior: cuando pasa ese tiempo, otra vez. Sin esto, quien vuelve a los diez minutos de que lo echen no se vería
+    nunca más, aunque se quede días."""
+    web, t = estado["web"], int(ahora.timestamp())
+    callados, volver = web.get("callados"), web.get("volver")
+    if not isinstance(callados, list) or not callados or (type(volver) is int and t < volver <= t + MAXIMO_VOLVER):
+        return []
+    web.pop("callados")
+    web.pop("volver", None)
+    eventos = []
+    for tipo, clave, cual in (("web.proceso", "procesos", _cual_proceso), ("web.conexion", "conexiones", _cual_conexion)):
+        lista = web.get(clave)
+        for cosa in lista if isinstance(lista, list) else ():
+            try:
+                if cual(cosa) in callados:
+                    eventos.append(Evento(tipo, ahora, "procesos", cosa))
+            except (AttributeError, TypeError, ContratoRoto):
+                continue  # un estado tocado no para la pasada
+    return eventos
+
+
+def _apuntar_callados(estado, eventos, sin_salir, ahora: datetime, repetir: int) -> None:
+    """Recuerda los procesos y conexiones cuyo aviso no ha salido, y cuándo volver a mirarlos."""
+    web, t = estado["web"], int(ahora.timestamp())
+    callados, volver = set(), []
+    for aviso in sin_salir:
+        suyos = {_cual_proceso(e.datos) for e in eventos
+                 if e.tipo == "web.proceso" and aviso.clave.startswith(f"web.intruso:{e.datos.get('servicio')}:")}
+        suyos |= {_cual_conexion(e.datos) for e in eventos
+                  if e.tipo == "web.conexion" and aviso.clave == f"web.conexion:{e.datos.get('usuario')}"}
+        if suyos:
+            callados |= suyos
+            volver.append(estado["recientes"].get(aviso.clave, t) + repetir)
+    if callados:
+        antes = web.get("callados")
+        web["callados"] = sorted(callados | set(antes if isinstance(antes, list) else ()))[:MAXIMO_CALLADOS]
+        web["volver"] = min([*volver, *([web["volver"]] if type(web.get("volver")) is int else [])])
+
+
+def _cual_proceso(p: dict) -> str:
+    return ":".join(str(p.get(c)) for c in ("servicio", "programa", "pid", "senal"))
+
+
+def _cual_conexion(c: dict) -> str:
+    return f"{c.get('usuario')}:{c.get('puerto')}"
+
+
+def _vistos(estado, ahora: datetime) -> "dict[str, int]":
+    """Los usuarios de la web de los últimos dos días. Con php-fpm «ondemand» van y vienen con las visitas, y un
+    intento de sudo puede llegar cuando ya no hay ninguno."""
+    usuarios, segundos = estado["web"].get("usuarios"), int(ahora.timestamp())
+    if not isinstance(usuarios, dict):
+        return {}
+    return {u: v for u, v in usuarios.items() if type(v) is int and segundos - v <= RECORDAR_USUARIOS_WEB}
+
+
+def _usuarios_web(estado, ahora: datetime) -> "frozenset[str]":
+    return frozenset(_vistos(estado, ahora))
 
 
 def _conectados(estado) -> "tuple[dict, ...] | None":

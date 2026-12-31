@@ -50,6 +50,7 @@ NOMBRE = re.compile(r"[a-z][a-z0-9_]{0,39}")
 PREFIJO = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
 FECHA = re.compile(r"\d{4}-\d{2}-\d{2}")
 VALOR_SYSTEMD = re.compile(r"[a-z-]{1,40}")
+SUDO = "sudo"  # la «unidad» de lo que apuntan sudo y su (ADR 0023)
 PARTES = ("recoger", "sistema", "procesos", "analizar", "paises")
 # (carpeta, dueño, grupo, modo): lo que crea el paquete (ADR 0005, 0007, 0008, 0021).
 CARPETAS = (
@@ -170,16 +171,20 @@ def protecciones(carpeta: str = SYSCTL) -> "list[Resultado]":
 
 def entradas(lista, ejecutar=_ejecutar) -> "list[Resultado]":
     """Que cada entrada se pueda leer como la lee el recolector. Nunca enseña lo que tiene dentro."""
+    from .recolector.journald import FILTROS
+
     resultados = []
     for entrada in lista:
         if entrada.tipo == "fichero":
             resultados.append(_fichero(entrada.nombre, entrada.ruta))
             continue
-        filtro = "_TRANSPORT=kernel" if entrada.unidad == "kernel" else f"--unit={entrada.unidad}"
+        filtro = FILTROS.get(entrada.unidad, (f"--unit={entrada.unidad}",))
         salida = ejecutar([JOURNALCTL, "--no-pager", "--quiet", "--lines=1", "--output=json",
-                           "--output-fields=_TRANSPORT", filtro])
+                           "--output-fields=_TRANSPORT", *filtro])
         if salida is None:
             resultados.append(Resultado(MAL, f"Entrada {entrada.nombre}: no se puede leer journald."))
+        elif not salida.strip() and entrada.unidad == SUDO:
+            resultados.append(Resultado(BIEN, f"Entrada {entrada.nombre}: nadie ha usado sudo ni su todavía."))
         elif not salida.strip():
             resultados.append(Resultado(AVISO, (
                 f"Entrada {entrada.nombre}: journald no tiene nada de {entrada.unidad}. ¿Es ese el nombre de la "
@@ -188,6 +193,36 @@ def entradas(lista, ejecutar=_ejecutar) -> "list[Resultado]":
         else:
             texto = f"Entrada {entrada.nombre}: journald tiene registros de {entrada.unidad}."
             resultados.append(Resultado(BIEN, texto))
+    return resultados
+
+
+def webs(ajustes_web, mirar=None, contenedores=None) -> "list[Resultado]":
+    """Qué servicios web se vigilan por dentro y qué se queda fuera (ADR 0023). No dice si hay algo raro: eso avisa."""
+    from .recolector import web
+    from .recolector.procesos import sin_ip
+
+    if not ajustes_web.activa:
+        return [Resultado(NOTA, "No se mira qué corre dentro del servicio web (activa = no, en la sección [web]).")]
+    try:
+        # Sin esperar entre las dos miradas: aquí solo importa qué servicios hay.
+        vistas = (mirar or (lambda a: web.mirar(a, esperar=lambda segundos: None)))(ajustes_web)["servicios"]
+        hay = (contenedores or web.hay_contenedores)()
+    except OSError as error:
+        return [Resultado(MAL, limpiar(f"No se puede mirar qué corre dentro del servicio web: {error}", 300))]
+    if vistas:
+        resultados = [Resultado(BIEN, "Webs vigiladas: " + ", ".join(vistas) + ".")]
+    else:
+        resultados = [Resultado(NOTA, (
+            "No se ve ningún servidor web en marcha. Si tienes una aplicación propia (Node, Python…), ponla en "
+            "servicios, en la sección [web]."
+        ))]
+    for servicio in ajustes_web.servicios:
+        if sin_ip(servicio) is not None and sin_ip(servicio) not in vistas:
+            resultados.append(Resultado(AVISO, (
+                f"{servicio}, de la sección [web], no está en marcha o no se llama así (systemctl list-units)."
+            )))
+    if hay:
+        resultados.append(Resultado(NOTA, "Hay contenedores en marcha: lo que corre dentro no se vigila todavía."))
     return resultados
 
 
@@ -478,7 +513,8 @@ def _veces(n: int, palabra: str) -> str:
     return f"{n} {palabra}" if n == 1 else f"{n} {palabra}s"
 
 
-def lo_del_analizador(respuesta: "dict | None", hoy: date) -> "list[Resultado]":
+def lo_del_analizador(respuesta: "dict | None", hoy: date, sin_eventos: "set[str]" = frozenset()) -> "list[Resultado]":
+    """«sin_eventos»: las entradas en las que no tener ningún evento es lo normal (los intentos fallidos de sudo)."""
     if respuesta is None:
         return [Resultado(MAL, f"No se ha podido comprobar lo del usuario {USUARIO} (configuración y analizador).")]
     resultados = []
@@ -496,7 +532,9 @@ def lo_del_analizador(respuesta: "dict | None", hoy: date) -> "list[Resultado]":
         resultados.append(Resultado(NOTA, "El analizador no ha pasado todavía: no se sabe qué da cada entrada."))
     activos = respuesta["activos"]
     for nombre, (_dias, _lotes, bytes_, eventos) in sorted(respuesta["entradas"].items()):
-        if eventos == 0 and activos < DIAS_PARA_AVISAR:  # recién instalado: poco tiempo para saberlo
+        if eventos == 0 and nombre in sin_eventos:
+            resultados.append(Resultado(BIEN, f"Entrada {nombre}: ningún intento fallido en {_veces(activos, 'día')}."))
+        elif eventos == 0 and activos < DIAS_PARA_AVISAR:  # recién instalado: poco tiempo para saberlo
             que = "nada" if bytes_ == 0 else f"{_veces(bytes_, 'byte')} y ningún evento"
             resultados.append(Resultado(NOTA, (
                 f"Entrada {nombre}: todavía {que} (el analizador lleva {_veces(activos, 'día')}; se avisa a partir "
@@ -544,10 +582,11 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     hoy = hoy or date.today()
     resultados = usuario() + pueden_leer() + carpetas(datos) + protecciones()
     try:
-        lista = ajustes.leer(carpeta)
+        leidos = ajustes.leer_todo(carpeta)
+        lista = leidos.entradas
+        resultados += entradas(lista) + webs(leidos.web)
     except (ErrorConfiguracion, OSError, FicheroInseguro):
         lista = []  # los errores, con todo detalle, salen de la comprobación como atalaya
-    resultados += entradas(lista)
     try:
         cuenta = pwd.getpwnam(USUARIO)
     except KeyError:
@@ -557,7 +596,7 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
             cuenta.pw_uid, cuenta.pw_gid, lambda: de_atalaya(carpeta, datos, hoy), TIEMPO_HIJO, MAXIMO_RESPUESTA,
             lectores(),
         ))
-    resultados += lo_del_analizador(respuesta, hoy)
+    resultados += lo_del_analizador(respuesta, hoy, {e.nombre for e in lista if e.unidad == SUDO})
     resultados += nftables(respuesta["prefijos"] if respuesta else {})
     resultados += unidades() + lotes(datos)
     envio = consulta.preguntar(carpeta, datos, lectores())

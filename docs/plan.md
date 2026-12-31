@@ -105,6 +105,11 @@ laboratorio de pruebas.
       después de entrar. Es el ritmo de un ataque automatizado o hecho con IA. También avisa de los cambios sin nadie
       conectado, y la foto mira cron, systemd, lo que se ejecuta al entrar y las puertas traseras
       ([ADR 0020](adr/0020-cadena-de-ataque.md)).
+- [x] Detectar que alguien ha entrado por la web: una shell o un programa raro dentro del servicio web, `sudo` o `su`
+      fallidos y conexiones a puertos raros ([ADR 0023](adr/0023-acceso-por-la-web.md), señales 1 a 4;
+      [guía](web.md)).
+- [ ] Un `.php` nuevo en una carpeta de subidas (ADR 0023, señal 5).
+- [ ] Lo mismo dentro de los contenedores de Docker, con su ADR.
 - [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).
 - [ ] H-1: una fuente para los registros del servidor web (nginx y Apache), con su ADR.
 - [ ] H-5: el título del aviso de CPU dice «lleva 15 minutos» y es la media de 15 minutos.

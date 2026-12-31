@@ -4,6 +4,7 @@ Sin --cursor-file (como en `atalaya simular`) da todo y no deja ningún cursor.
 
 Lee los registros de «registros.txt», al lado de este fichero, una por línea: «número<TAB>JSON». El cursor es el
 número del último registro dado. Si existe «codigo», sale con ese código; si existe «lento», tarda.
+Como el de verdad desde systemd 257, no admite --since con --cursor-file.
 Si existe «systemd252», imita a Debian 12: con --cursor-file y nada que dar, sale con 1 sin escribir nada.
 """
 
@@ -16,6 +17,9 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 
 def main() -> int:
     opciones = dict(a.split("=", 1) if "=" in a else (a, "") for a in sys.argv[1:])
+    if "--since" in opciones and "--cursor-file" in opciones:  # como systemd 257 y 259 (252 y 255 lo admitían)
+        sys.stderr.write("Please specify only one of --since=, --cursor=, --cursor-file=, and --after-cursor=.\n")
+        return 1
     if os.path.exists(os.path.join(AQUI, "lento")):
         time.sleep(30)
     if os.path.exists(os.path.join(AQUI, "codigo")):

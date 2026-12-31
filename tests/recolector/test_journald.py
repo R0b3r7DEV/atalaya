@@ -12,8 +12,8 @@ from tests.ayuda import AHORA, ConCarpeta
 FALSO = os.path.join(os.path.dirname(__file__), "journalctl_falso.py")
 
 
-def registro(mensaje: str, comm: str = "sshd-session") -> str:
-    return json.dumps({"MESSAGE": mensaje, "_COMM": comm, "_UID": "0", "_SYSTEMD_UNIT": "ssh.service",
+def registro(mensaje: str, comm: str = "sshd-session", cursor: object = "0") -> str:
+    return json.dumps({"__CURSOR": cursor, "MESSAGE": mensaje, "_COMM": comm, "_UID": "0", "_SYSTEMD_UNIT": "ssh.service",
                        "__REALTIME_TIMESTAMP": "1798455600000000"})
 
 
@@ -31,7 +31,7 @@ class ConJournalctl(ConCarpeta):
     def registros(self, mensajes: list[str]) -> None:
         with open(os.path.join(self.bin, "registros.txt"), "w", encoding="utf-8") as fichero:
             for numero, mensaje in enumerate(mensajes, start=1):
-                fichero.write(f"{numero}\t{registro(mensaje)}\n")
+                fichero.write(f"{numero}\t{registro(mensaje, cursor=str(numero))}\n")
 
     def llamadas(self) -> list[str]:
         with open(os.path.join(self.bin, "llamadas.txt"), encoding="utf-8") as fichero:
@@ -64,11 +64,50 @@ class LeerNuevo(ConJournalctl):
         self.assertTrue(all(a.startswith("--") for a in llamada if a != journald.FILTRO_NUCLEO))
         self.assertIn("_TRANSPORT,SYSLOG_FACILITY", journald.CAMPOS)
 
+    def test_sudo_y_su_con_un_filtro_fijo(self):
+        cursor = os.path.join(self.carpeta, "cursor")
+        journald.leer_nuevo("sudo", cursor, None, 10_000, self.journalctl)
+        journald.leer_desde("sudo", 1798455000, 10_000, self.journalctl)
+        for llamada in (linea.split() for linea in self.llamadas()):
+            self.assertEqual([a for a in llamada if not a.startswith("--")], ["_COMM=sudo", "_COMM=su"])
+            self.assertFalse(any(a.startswith("--unit") for a in llamada))
+
     def test_sin_cursor_pero_con_inicio_sigue_desde_ahi(self):
         self.registros(["a", "b"])
         leido = self.leer(inicio=1798455000)
         self.assertEqual(leido.datos.count(b"\n"), 2)
         self.assertIn("--since=@1798455000", self.llamadas()[0])
+
+    def test_si_la_primera_vez_no_habia_nada(self):
+        """Un servidor en el que nadie ha usado sudo todavía: sin cursor en las siguientes pasadas, y sin fallar."""
+        cursor = os.path.join(self.carpeta, "cursor")
+        self.assertEqual(self.leer().error, None)
+        self.assertFalse(os.path.exists(cursor + ".nuevo"))
+        leido = self.leer(inicio=1798455000)
+        self.assertEqual((leido.datos, leido.notas, leido.error), (b"", [], None))  # sin nota: no hace falta un lote
+        self.registros(["a", "b"])
+        self.assertEqual(self.leer(inicio=1798455000).datos.count(b"\n"), 2)
+        with open(cursor + ".nuevo") as fichero:
+            self.assertEqual(fichero.read(), "2\n")  # el de la última línea leída
+        os.replace(cursor + ".nuevo", cursor)
+        self.registros(["a", "b", "c"])
+        self.assertEqual(self.leer(inicio=1798455000).datos.count(b"\n"), 1)
+
+    def test_sin_cursor_y_mas_de_lo_que_cabe_sigue_por_donde_iba(self):
+        self.registros([f"linea {n}" for n in range(1, 10)])
+        una = len(registro("linea 1", cursor="1")) + 1
+        leido = self.leer(inicio=1798455000, maximo=una * 3 + 5)
+        self.assertEqual((leido.datos.count(b"\n"), leido.notas), (3, ["sin cursor", "cortado"]))
+        with open(os.path.join(self.carpeta, "cursor.nuevo")) as fichero:
+            self.assertEqual(fichero.read(), "3\n")
+
+    def test_un_cursor_raro_no_se_guarda(self):
+        for raro in (None, 3, "a\nb", "-x", "", "x" * 400):
+            with open(os.path.join(self.bin, "registros.txt"), "w", encoding="utf-8") as fichero:
+                fichero.write(f"1\t{registro('a', cursor=raro)}\n")
+            with self.subTest(raro=raro):
+                self.assertIn("cursor", self.leer(inicio=1798455000).error)
+                self.assertFalse(os.path.exists(os.path.join(self.carpeta, "cursor.nuevo")))
 
     def test_el_cursor_nuevo_va_aparte_hasta_que_se_hace_bueno(self):
         self.registros(["a"])

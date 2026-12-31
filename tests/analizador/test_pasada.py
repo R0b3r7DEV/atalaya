@@ -584,6 +584,129 @@ class ServiciosViejos(ConAnalizador):
                 lotes._servicios(malo)
 
 
+class LaWeb(unittest.TestCase):
+    """ADR 0023: lo que manda atalaya-procesos se valida entero."""
+
+    PROCESO = {"servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": 7,
+               "senal": "shell"}
+    WEB = {"servicios": ["nginx.service"], "usuarios": ["www-data"], "procesos": [PROCESO],
+           "conexiones": [{"usuario": "www-data", "puerto": 4444}]}
+
+    def test_lo_que_vale(self):
+        for bien in (self.WEB, {"servicios": [], "usuarios": [], "procesos": [], "conexiones": []},
+                     {**self.WEB, "procesos": [{**self.PROCESO, "servicio": "(nombre raro)", "programa": "(nombre raro)",
+                                                "usuario": "uid1234", "senal": "borrado"}]},
+                     {**self.WEB, "usuarios": [f"u{n}" for n in range(200)]}):
+            self.assertEqual(lotes._web(bien), bien)
+
+    def test_lo_que_no_tiene_su_forma_invalida_el_lote(self):
+        def proceso(**cambios):
+            return {**self.WEB, "procesos": [{**self.PROCESO, **cambios}]}
+
+        malos = [
+            [], {}, {**self.WEB, "otra": 1}, {**self.WEB, "servicios": ["nginx"]}, {**self.WEB, "servicios": "x"},
+            {**self.WEB, "servicios": ["web@10.0.0.1.service"]}, {**self.WEB, "servicios": ["a.service"] * 21},
+            {**self.WEB, "usuarios": ["Con Espacio"]}, {**self.WEB, "usuarios": [1]},
+            {**self.WEB, "usuarios": ["a"] * 201}, {**self.WEB, "procesos": [self.PROCESO] * 21},
+            proceso(senal="otra"), proceso(pid=True), proceso(pid=0), proceso(pid="7"), proceso(cmdline="x"),
+            proceso(programa="/tmp/10.0.0.1"), proceso(programa="sh"), proceso(programa="/tmp/a b"),
+            proceso(programa=["x"]), proceso(usuario=""), proceso(servicio="x"), {**self.WEB, "procesos": [3]},
+        ] + [{**self.WEB, "conexiones": [c]} for c in (
+            {"usuario": "www-data", "puerto": 0}, {"usuario": "www-data", "puerto": 65536}, {"usuario": "www-data"},
+            {"usuario": "www-data", "puerto": True}, {"usuario": "a b", "puerto": 1},
+            {"usuario": "www-data", "puerto": 1, "ip": "x"})]
+        for malo in malos:
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._web(malo)
+
+
+class DelLoteAlAvisoDeLaWeb(ConAnalizador):
+    """ADR 0023: lo que hay dentro del servicio web, del lote al aviso."""
+
+    def mirar(self, minutos, procesos=(), conexiones=(), usuarios=("www-data",), entradas=()):
+        momento = AHORA + timedelta(minutes=minutos)
+        recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
+        entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
+        web = {"servicios": ["nginx.service"], "usuarios": list(usuarios), "procesos": [
+            {"servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": pid,
+             "senal": "shell"} for pid in procesos],
+            "conexiones": [{"usuario": "www-data", "puerto": puerto} for puerto in conexiones]}
+        try:
+            lote.escribir(recogida, entrada, os.getgid(), momento, list(entradas), None, None, None, None, None, web)
+        finally:
+            os.close(recogida)
+            os.close(entrada)
+        self.analizar(momento)
+        return [m["tipo"] for m in self.mensajes()]
+
+    def sin_lote(self, minutos):
+        self.analizar(AHORA + timedelta(minutes=minutos))
+        return [m["tipo"] for m in self.mensajes()]
+
+    def test_una_shell_que_sigue_ahi_es_un_solo_aviso(self):
+        self.assertEqual(self.mirar(0), [])
+        self.assertEqual(self.mirar(1, [7]), ["web.intruso"])
+        self.assertEqual(self.mirar(2, [7]), ["web.intruso"])
+        self.assertEqual(self.mirar(120, [7]), ["web.intruso"])  # la misma, dos horas después: no es nueva
+        self.assertEqual(self.mirar(121, [8]), ["web.intruso"] * 2)
+        self.assertEqual(self.estado()["dias"][AHORA.date().isoformat()]["eventos"]["web.proceso"], 2)
+
+    def test_una_shell_nueva_cada_minuto_no_es_un_correo_por_minuto(self):
+        for minuto in range(30):
+            tipos = self.mirar(minuto, [100 + minuto])
+        self.assertEqual(tipos, ["web.intruso"])
+
+    def test_una_conexion(self):
+        self.assertEqual(self.mirar(0, conexiones=[4444]), ["web.conexion"])
+
+    def test_quien_vuelve_antes_de_una_hora_tambien_avisa(self):
+        """El freno calla la segunda shell; si sigue ahí cuando pasa la hora, sale. Aunque no llegue otro lote."""
+        self.assertEqual(self.mirar(0, [7]), ["web.intruso"])
+        self.mirar(10)
+        self.assertEqual(self.mirar(30, [8]), ["web.intruso"])
+        self.assertEqual(self.sin_lote(59), ["web.intruso"])
+        self.assertEqual(self.sin_lote(60), ["web.intruso"] * 2)
+        self.assertEqual(self.sin_lote(61), ["web.intruso"] * 2)
+        self.assertEqual(self.sin_lote(300), ["web.intruso"] * 2)
+        hoy = self.estado()["dias"][AHORA.date().isoformat()]
+        self.assertEqual(hoy["eventos"]["web.proceso"], 2)  # mirarla otra vez no es otro evento
+
+    def test_quien_vuelve_y_se_va_no_avisa_despues(self):
+        self.mirar(0, [7])
+        self.mirar(30, [8])
+        self.mirar(40)
+        self.assertEqual(self.sin_lote(90), ["web.intruso"])
+
+    def test_una_conexion_que_vuelve(self):
+        self.mirar(0, conexiones=[4444])
+        self.mirar(10)
+        self.assertEqual(self.mirar(20, conexiones=[4444]), ["web.conexion"])
+        self.assertEqual(self.sin_lote(61), ["web.conexion"] * 2)
+
+    def test_los_usuarios_de_la_web_se_recuerdan_dos_dias(self):
+        from atalaya.analizador import pasada
+
+        self.mirar(0)
+        self.mirar(1, usuarios=[])
+        estado = self.estado()
+        self.assertEqual(pasada._usuarios_web(estado, AHORA + timedelta(hours=47)), {"www-data"})
+        self.assertEqual(pasada._usuarios_web(estado, AHORA + timedelta(hours=49)), frozenset())
+        for roto in ({}, {"usuarios": 3}, {"usuarios": {"a": "x"}}, {"usuarios": [1]}):
+            self.assertEqual(pasada._usuarios_web({"web": roto}, AHORA), frozenset())
+
+    def test_un_estado_tocado_no_para_la_pasada(self):
+        from atalaya.analizador import estado as estados
+        from atalaya.analizador import pasada
+
+        for roto in ({"procesos": 3}, {"procesos": [3], "conexiones": [{}]}, {"usuarios": []},
+                     {"procesos": [{"servicio": 3}], "conexiones": [{}, 3], "callados": [":::", 3, []],
+                      "volver": 0}, {"callados": 3}, {"callados": ["x"], "volver": "x"}):
+            estado = {**json.loads(json.dumps(estados.VACIO)), "web": roto}
+            self.assertEqual(pasada._web_callado(estado, AHORA), [])
+            uno = lotes.Lote("x", AHORA, web=LaWeb.WEB)
+            self.assertEqual([e.tipo for e in pasada._web(uno, estado)], ["web.proceso", "web.conexion"])
+
+
 def cosa(que="wordpress", ruta="/var/www/blog", version="6.4.2", detalle=""):
     return {"que": que, "ruta": ruta, "version": version, "detalle": detalle}
 

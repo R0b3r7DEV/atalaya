@@ -23,8 +23,8 @@ from . import pasada as envio
 FICHERO = "latido.json"
 MAXIMO = 4096
 MAXIMO_TEXTO = 300
-# Segundos sin acabar una pasada para darla por parada. «procesos» pasa cada hora; las demás, cada minuto.
-LIMITES = {"recoger": 600, "sistema": 600, "procesos": 7200, "analizar": 600}
+# Segundos sin acabar una pasada para darla por parada. Todas pasan cada minuto.
+LIMITES = {"recoger": 600, "sistema": 600, "procesos": 600, "analizar": 600}
 CORREO_PARADO = 3600
 CORTADA = "la visita se cortó a medias, sin respuesta del servicio"
 PROPIEDADES = ("ActiveState", "Result", "ActiveEnterTimestampMonotonic", "InactiveExitTimestampMonotonic",

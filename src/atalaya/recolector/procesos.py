@@ -83,6 +83,13 @@ def servicio(texto: str) -> "str | None":
     return None
 
 
+def sin_ip(unidad: str) -> "str | None":
+    """R16: una instancia con una IP («autossh@10.0.0.1.service») se queda en su plantilla. None si ni así."""
+    if unidad_con_ip(unidad) and "@" in unidad:
+        unidad = unidad.split("@", 1)[0] + "@.service"
+    return None if unidad_con_ip(unidad) else unidad
+
+
 def viejos(proc: str = PROC) -> "list[dict]":
     """[{«unidad»: servicio, «ficheros»: [nombres]}], ordenado. El proceso 1 (systemd) sale como «systemd».
 
@@ -108,10 +115,8 @@ def viejos(proc: str = PROC) -> "list[dict]":
             unidad = "systemd" if pid == "1" else servicio(_leer(os.path.join(carpeta, "cgroup"), 64 * 1024))
         except OSError:
             continue  # el proceso ya ha acabado, o es un hilo del núcleo
-        if unidad and unidad_con_ip(unidad):
-            # R16: una instancia con una IP («autossh@10.0.0.1.service») se queda en su plantilla.
-            unidad = unidad.split("@", 1)[0] + "@.service" if "@" in unidad else None
-        if unidad and not unidad_con_ip(unidad):
+        unidad = sin_ip(unidad) if unidad else None
+        if unidad:
             por_unidad.setdefault(unidad, set()).update(ficheros)
     return [
         {"unidad": unidad, "ficheros": sorted(nombres)[:MAXIMO_FICHEROS]}

@@ -19,7 +19,7 @@ MAXIMO_CRITICOS = 50  # títulos en el resumen de la primera vez
 SEPARADOR = "-" * 40
 GRAVEDADES = {Gravedad.CRITICO: "CRÍTICO", Gravedad.URGENTE: "URGENTE", Gravedad.PARTE: "INFORMATIVO"}
 _ORDEN = list(GRAVEDADES)
-FAMILIAS = ("ssh", "sistema", "cadena", "fail2ban", "nftables", "recursos", "atalaya")
+FAMILIAS = ("ssh", "sistema", "cadena", "sudo", "web", "fail2ban", "nftables", "recursos", "atalaya")
 NOMBRES = {
     "ssh.entrada": "entrada por SSH",
     "cadena.ataque": "cadena de ataque",
@@ -33,6 +33,8 @@ NOMBRES = {
     "sistema.actualizaciones": "servidor sin actualizar",
     "sistema.servicios_viejos": "servicios por reiniciar",
     "sistema.sin_vigilar": "software que apt no actualiza",
+    "web.intruso": "intruso en la web",
+    "web.conexion": "conexión rara de la web",
     "fail2ban.parado": "fail2ban parado",
     "recursos.disco": "disco casi lleno",
     "recursos.carga": "CPU al límite",

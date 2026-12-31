@@ -28,10 +28,20 @@ class Medidas:
 
 
 @dataclass(frozen=True)
+class Web:
+    """Qué se vigila dentro del servicio web (ADR 0023)."""
+
+    activa: bool = True
+    servicios: "tuple[str, ...]" = ()
+    puertos_normales: "frozenset[int]" = frozenset(entradas.PUERTOS_NORMALES)
+
+
+@dataclass(frozen=True)
 class Ajustes:
     entradas: "list[Entrada]"
     foto: Foto
     medidas: Medidas = Medidas()
+    web: Web = Web()
 
 
 @dataclass(frozen=True)
@@ -55,7 +65,7 @@ def leer_todo(
     capas = config.leer_capas(config.ficheros_de(carpeta), dueno, hasta)
     valores = {}
     for seccion, claves in capas.valores.items():
-        if seccion in ("foto", "medidas"):
+        if seccion in ("foto", "medidas", "web"):
             valores[seccion] = dict(claves)
         elif seccion.startswith("entrada."):
             valores[seccion] = {clave: valor for clave, valor in claves.items() if clave in entradas.CLAVES_RECOLECTOR}
@@ -67,8 +77,10 @@ def leer_todo(
     ]
     foto = final["foto"]
     medidas = final["medidas"]
+    web = final["web"]
     return Ajustes(
         lista, Foto(foto["activa"], foto["cada"], tuple(foto["ignorar_tablas"])),
         Medidas(medidas["activa"], medidas["cada"], medidas["actualizaciones"], medidas["actualizaciones_cada"],
                 medidas["sin_vigilar"], medidas["sin_vigilar_cada"]),
+        Web(web["activa"], tuple(web["servicios"]), frozenset(web["puertos_normales"])),
     )

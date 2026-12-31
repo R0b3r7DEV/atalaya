@@ -2,6 +2,7 @@ import json
 import os
 import stat
 import unittest
+from datetime import timedelta
 from unittest import mock
 
 from atalaya.nucleo.config import ErrorConfiguracion
@@ -249,7 +250,7 @@ class Procesos(Pasada):
             (os.path.join(self.carpeta, "log"),), hacer_foto=lambda ignorar: b"foto\n",
             hacer_medidas=lambda: {"carga": [0, 0, 0], "nucleos": 1, "discos": []}, parte="procesos",
             hacer_actualizaciones=al_dia(), hacer_servicios=lambda: viejos,
-            hacer_sin_vigilar=lambda: self.fail("la parte procesos no busca software sin vigilar"),
+            hacer_sin_vigilar=lambda: self.fail("la parte procesos no busca software sin vigilar"), hacer_web=None,
         )
         self.assertTrue(resumen.servicios)
         self.assertFalse(resumen.foto or resumen.medidas)
@@ -265,8 +266,91 @@ class Procesos(Pasada):
                     self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA, self.yo, self.carpeta,
                     (os.path.join(self.carpeta, "log"),), hacer_foto=None, hacer_medidas=None, parte=parte,
                     hacer_servicios=lambda: self.fail("no tenía que mirar los procesos"),
+                    hacer_web=lambda web: self.fail("no tenía que mirar la web"),
                 )
                 self.assertFalse(resumen.servicios)
+
+
+class LaWeb(Pasada):
+    """ADR 0023: la parte procesos mira la web en cada pasada, y las librerías viejas, cada hora."""
+
+    def setUp(self):
+        super().setUp()
+        self.web = {"servicios": ["nginx.service"], "usuarios": ["www-data"], "procesos": [], "conexiones": []}
+        self.shell = {**self.web, "procesos": [{"servicio": "nginx.service", "usuario": "www-data",
+                                                "programa": "/usr/bin/dash", "pid": 7, "senal": "shell"}]}
+        self.vistas, self.librerias = [], []
+
+    def mirar(self, minutos, web=None, servicios=None):
+        def hacer_web(opciones):
+            self.vistas.append(opciones)
+            if isinstance(web, Exception):
+                raise web
+            return web or self.web
+
+        def hacer_servicios():
+            self.librerias.append(minutos)
+            if isinstance(servicios, Exception):
+                raise servicios
+            return []
+
+        resumen = pasada.pasada(
+            self.grupo, os.path.join(self.carpeta, "conf"), self.datos, AHORA + timedelta(minutes=minutos), self.yo,
+            self.carpeta, (os.path.join(self.carpeta, "log"),), parte="procesos", hacer_servicios=hacer_servicios,
+            hacer_web=hacer_web)
+        if resumen.lote is None:
+            return resumen, None
+        with open(os.path.join(self.compartida, resumen.lote, "lote.json"), encoding="utf-8") as fichero:
+            return resumen, json.load(fichero)
+
+    def test_la_web_siempre_y_las_librerias_cada_hora(self):
+        resumen, manifiesto = self.mirar(0)
+        self.assertTrue(resumen.web and resumen.servicios)
+        self.assertEqual((manifiesto["web"], manifiesto["servicios"]), (self.web, []))
+        self.assertEqual(self.mirar(1)[1], None)  # sin cambios, ningún lote
+        resumen, manifiesto = self.mirar(2, self.shell)
+        self.assertEqual(manifiesto["web"], self.shell)
+        self.assertNotIn("servicios", manifiesto)
+        self.assertIsNone(self.mirar(3, self.shell)[1])
+        self.assertEqual(self.mirar(4)[1]["web"], self.web)  # el intruso se ha ido
+        self.assertNotIn("web", self.mirar(60)[1])
+        self.assertEqual((len(self.vistas), self.librerias), (6, [0, 60]))
+
+    def test_una_vez_al_dia_aunque_no_cambie(self):
+        self.mirar(0)
+        self.assertNotIn("web", self.mirar(24 * 60 - 1)[1])
+        self.assertIn("web", self.mirar(24 * 60)[1])
+
+    def test_si_falla_una_la_otra_sale_igual(self):
+        resumen, manifiesto = self.mirar(0, OSError("sin /proc"))
+        self.assertEqual(resumen.problemas, ["servicios web: sin /proc"])
+        self.assertEqual((manifiesto["servicios"], "web" in manifiesto), ([], False))
+        resumen, manifiesto = self.mirar(60, None, OSError("roto"))
+        self.assertEqual(resumen.problemas, ["servicios con librerías viejas: roto"])
+        self.assertEqual((manifiesto["web"], "servicios" in manifiesto), (self.web, False))
+
+    def test_opciones_y_desactivada(self):
+        self.configurar("[web]\nservicios = app.service\n")
+        self.mirar(0)
+        self.assertEqual(self.vistas[0].servicios, ("app.service",))
+        self.configurar("[web]\nactiva = no\n")
+        self.mirar(1)
+        self.assertEqual(len(self.vistas), 1)
+        self.configurar("[medidas]\nactualizaciones = no\n")  # no tiene que ver con la web
+        self.mirar(120)
+        self.assertEqual((len(self.vistas), self.librerias), (2, [0]))
+
+    def test_estado_de_una_version_anterior_y_estado_roto(self):
+        fichero = os.path.join(self.datos, "recogida", "estado-procesos.json")
+        self.escribir("datos/recogida/estado-procesos.json", '{"version": 1, "entradas": {}}')
+        self.assertEqual(self.mirar(0)[0].problemas, [])
+        with open(fichero, encoding="utf-8") as abierto:
+            bueno = json.load(abierto)
+        for clave, malo in (("servicios", -1), ("servicios", True), ("web", {"huella": "x", "momento": 1}), ("web", 3)):
+            with open(fichero, "w", encoding="utf-8") as abierto:
+                json.dump({**bueno, clave: malo}, abierto)
+            with self.subTest(clave=clave, malo=malo):
+                self.assertIn("roto", self.mirar(1)[0].problemas[0])
 
 
 class Partes(Pasada):

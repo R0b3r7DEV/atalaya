@@ -19,6 +19,7 @@ from typing import Iterable, Iterator
 from atalaya.nucleo.config import Booleano, Entero, Lista, Opcion, Texto
 from atalaya.nucleo.contratos import API, Aviso, Contexto, Evento, Gravedad  # noqa: F401 - API es del contrato
 from atalaya.nucleo.rutas import en_masa
+from atalaya.reglas import acceso_web
 from atalaya.reglas.sistema_cambios import de_skel, describir, puede_ser_de_apt
 
 NOMBRE = "cadena"
@@ -203,9 +204,15 @@ def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, context
     cuerpo = [
         f"Hora: {evento.momento.isoformat(timespec='seconds')}",
         f"No había nadie conectado, nadie ha entrado por SSH en los {minutos} minutos anteriores y no es cosa de apt.",
-        "Lo más probable es que alguien haya entrado por la web o por otro servicio: revisa qué procesos corren y qué "
-        "ha cambiado.",
     ]
+    en_la_web = [e for e in todos if e.tipo == "web.proceso" and e.momento <= evento.momento]
+    if en_la_web:  # ADR 0023
+        visto = en_la_web[-1]
+        cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} había {acceso_web.describir(visto)} dentro de "
+                      f"{acceso_web.donde(visto)}: lo más probable es que haya entrado por la web.")
+    else:
+        cuerpo.append("Lo más probable es que alguien haya entrado por la web o por otro servicio: revisa qué procesos "
+                      "corren y qué ha cambiado.")
     # Los segundos van delante: la clave se corta a 200 caracteres y una ruta larga no debe comérselos. Lo que un usuario
     # puede crear en masa no los lleva: un aviso cada hora, no uno en cada pasada.
     cual = f"{evento.tipo}:{_identidad(evento)}"

@@ -40,6 +40,7 @@ class Lote:
     medidas: "dict | None" = None  # validadas: carga, nucleos y discos (ADR 0011)
     servicios: "list | None" = None  # validados: los que siguen con librerías viejas (ADR 0018)
     sesiones: "dict | None" = None  # validadas: quién está conectado, apt y el arranque (ADR 0020)
+    web: "dict | None" = None  # validado: los servicios web y lo que no tendría que estar dentro (ADR 0023)
     problemas: "list[str]" = field(default_factory=list)
 
 
@@ -197,6 +198,56 @@ def _sesiones(crudo: object) -> dict:
     return {"lista": limpias, "apt": crudo["apt"], "arranque": crudo["arranque"]}
 
 
+RARO = "(nombre raro)"  # lo que pone el recolector cuando un nombre no pasa su lista de caracteres
+PROGRAMA = re.compile(r"/[A-Za-z0-9._+/-]{1,150}")
+SENALES = ("shell", "temporal", "borrado")
+TOPES_WEB = {"servicios": 20, "usuarios": 200, "procesos": 20, "conexiones": 20}
+
+
+def _es_servicio(valor: object) -> bool:
+    return isinstance(valor, str) and (
+        valor == RARO or (valor != "systemd" and UNIDAD.fullmatch(valor) is not None and not unidad_con_ip(valor)))
+
+
+def _es_usuario(valor: object) -> bool:
+    return isinstance(valor, str) and _USUARIO.fullmatch(valor) is not None and not contiene_ip(valor)
+
+
+def _es_programa(valor: object) -> bool:
+    return isinstance(valor, str) and (
+        valor == RARO or (PROGRAMA.fullmatch(valor) is not None and not unidad_con_ip(valor)))
+
+
+def _entre(valor: object, minimo: int, maximo: int) -> bool:
+    return type(valor) is int and minimo <= valor <= maximo
+
+
+def _web(crudo: object) -> dict:
+    """Lo que hay dentro del servicio web (ADR 0023), con su forma exacta: los nombres los elige el atacante."""
+    if not isinstance(crudo, dict) or set(crudo) != set(TOPES_WEB) or not all(
+        isinstance(crudo[clave], list) and len(crudo[clave]) <= tope for clave, tope in TOPES_WEB.items()
+    ):
+        raise LoteInvalido("lote.json: web no válida")
+    bien = (
+        all(_es_servicio(s) for s in crudo["servicios"]) and all(_es_usuario(u) for u in crudo["usuarios"])
+        and all(
+            isinstance(p, dict) and set(p) == {"servicio", "usuario", "programa", "pid", "senal"}
+            and _es_servicio(p["servicio"]) and _es_usuario(p["usuario"]) and _es_programa(p["programa"])
+            and _entre(p["pid"], 1, 2**31) and p["senal"] in SENALES
+            for p in crudo["procesos"]
+        )
+        and all(
+            isinstance(c, dict) and set(c) == {"usuario", "puerto"} and _es_usuario(c["usuario"])
+            and _entre(c["puerto"], 1, 65535)
+            for c in crudo["conexiones"]
+        )
+    )
+    if not bien:
+        raise LoteInvalido("lote.json: web con algo no válido")
+    return {"servicios": list(crudo["servicios"]), "usuarios": list(crudo["usuarios"]),
+            "procesos": [dict(p) for p in crudo["procesos"]], "conexiones": [dict(c) for c in crudo["conexiones"]]}
+
+
 def _medidas(crudo: object) -> dict:
     """Las medidas del lote, con su forma exacta. Lo que no la tenga invalida el lote entero (como la foto)."""
     base = {"carga", "nucleos", "discos"}
@@ -286,6 +337,8 @@ def leer(entrada_fd: int, nombre: str, dueno: int = 0) -> Lote:
             lote.servicios = _servicios(manifiesto["servicios"])
         if "sesiones" in manifiesto:
             lote.sesiones = _sesiones(manifiesto["sesiones"])
+        if "web" in manifiesto:
+            lote.web = _web(manifiesto["web"])
         return lote
     finally:
         os.close(carpeta)

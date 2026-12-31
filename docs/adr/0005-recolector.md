@@ -85,7 +85,10 @@ El estado del recolector se guarda en su carpeta con `escribir_atomico`. Nunca l
   `logger -t sshd` de un usuario tiene otro `_COMM` y otro `_UID` (R3).
 - **El cursor, después del lote:** journalctl escribe en una copia (`<cursor>.nuevo`), que pasa a ser la buena con
   `os.replace` cuando el lote ya está en la carpeta compartida. La primera vez, `--lines=1` solo deja el cursor al
-  final. Si el cursor se pierde, se sigue desde la hora de la primera pasada (`--since=@<segundos>`).
+  final. Si no hay cursor (se ha perdido, o en la primera pasada no había nada que leer), se sigue desde la hora de la
+  primera pasada (`--since=@<segundos>`). journalctl no admite `--since` con `--cursor-file` desde systemd 257, así que
+  el cursor sale del campo `__CURSOR` de la última línea. Es la única excepción a «copiar tal cual»: solo esa línea,
+  solo ese campo, que pone journald, y solo si tiene su forma.
 - **R6:** lo que pasa de 20 MB se cuenta («descartados N bytes») y se descarta por líneas enteras, pero journalctl
   termina y el cursor avanza: un ataque enorme no atasca al recolector.
 
