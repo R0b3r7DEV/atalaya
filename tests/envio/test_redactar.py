@@ -111,7 +111,7 @@ class Redactar(unittest.TestCase):
         self.assertEqual(tipos - set(redactar.NOMBRES) - solo_eventos, set())
         self.assertLessEqual(solo_eventos, {"ssh.fallo", "fail2ban.baneo", "fail2ban.estado", "nftables.paquete",
                                        "sistema.apt", "sistema.sesion", "sistema.sin_vigilar_resumen",
-                                       "sudo.fallo"})
+                                       "sudo.fallo", "web.proceso"})
 
 
 if __name__ == "__main__":

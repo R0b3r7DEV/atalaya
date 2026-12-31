@@ -45,6 +45,8 @@ VACIO = {
     "eventos_recientes": [],    # los de la última hora que ven todas las reglas (ADR 0020, analizador/recientes.py)
     "sesiones": {},             # las últimas sesiones que llegaron: {"lista": [...] o None}; {} si nunca (ADR 0020)
     "apt_ultima": 0,            # la última vez que trabajó apt, según dpkg.log
+    # Lo último que llegó de la web (ADR 0023): servicios, procesos, conexiones y usuarios -> cuándo se vieron.
+    "web": {},
     "arranque": 0,              # cuándo arrancó el servidor; 0 si no se sabe
 }
 DIA = {

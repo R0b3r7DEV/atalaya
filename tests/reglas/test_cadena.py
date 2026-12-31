@@ -220,6 +220,19 @@ class Fantasma(unittest.TestCase):
     def test_solo_los_pasos_de_esta_pasada(self):
         self.assertEqual(evaluar([], recientes=[usuario_nuevo(0)], conectados=()), [])
 
+    def test_el_fantasma_dice_si_antes_hubo_algo_en_la_web(self):
+        def shell(minuto):
+            return Evento("web.proceso", AHORA + timedelta(minutes=minuto), "procesos", {
+                "servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": 7,
+                "senal": "shell"})
+
+        [aviso] = evaluar([usuario_nuevo(0)], recientes=[shell(-40), shell(-30)], conectados=())
+        self.assertIn("A las 11:30 había una shell dentro de nginx.service: es casi seguro que ha entrado por la web.",
+                      aviso.cuerpo)
+        self.assertNotIn("Lo más probable", aviso.cuerpo)
+        [despues] = evaluar([usuario_nuevo(0)], recientes=[shell(1)], conectados=())
+        self.assertIn("Lo más probable", despues.cuerpo)
+
     def test_no_hay_fantasma_si_hay_alguien_conectado(self):
         self.assertEqual(evaluar([usuario_nuevo(30)]), [])
 

@@ -33,6 +33,8 @@ NOMBRES = {
     "sistema.actualizaciones": "servidor sin actualizar",
     "sistema.servicios_viejos": "servicios por reiniciar",
     "sistema.sin_vigilar": "software que apt no actualiza",
+    "web.intruso": "intruso en la web",
+    "web.conexion": "conexión rara de la web",
     "fail2ban.parado": "fail2ban parado",
     "recursos.disco": "disco casi lleno",
     "recursos.carga": "CPU al límite",

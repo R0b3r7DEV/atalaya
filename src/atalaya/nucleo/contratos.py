@@ -75,6 +75,11 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         "sistema.apt": frozenset({"ultima"}),
         # Un intento fallido de sudo o su (ADR 0023). programa: sudo o su. Nunca la orden que quería lanzar.
         "sudo.fallo": frozenset({"usuario", "programa"}),
+        # Lo que no tendría que estar dentro del servicio web (ADR 0023), una vez por proceso. programa: su ruta, sin
+        # argumentos; senal: shell, temporal (corre desde /tmp y parecidas) o borrado.
+        "web.proceso": frozenset({"servicio", "usuario", "programa", "pid", "senal"}),
+        # Una conexión del usuario de la web a un puerto raro de internet. Nunca a qué dirección.
+        "web.conexion": frozenset({"usuario", "puerto"}),
     }
 )
 
@@ -83,6 +88,7 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
 RECIENTES: frozenset[str] = frozenset({
     "ssh.entrada", "sistema.fichero", "sistema.usuario", "sistema.grupo", "sistema.clave", "sistema.puerto",
     "sistema.nftables", "fail2ban.estado", "sistema.sesion", "sistema.apt",
+    "sudo.fallo", "web.proceso", "web.conexion",
 })
 
 _TIPO_AVISO = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+")
@@ -219,5 +225,7 @@ class Contexto:
     recientes: "tuple[Evento, ...]" = ()
     conectados: "tuple[Mapping[str, str], ...] | None" = None
     arranque: "datetime | None" = None
+    # Las cuentas con las que corre el servidor web, según atalaya-procesos (ADR 0023). Vacío si no hay o no se sabe.
+    usuarios_web: "frozenset[str]" = frozenset()
     # El número de una cuenta, para comprobar que un registro lo escribió ella (ADR 0023); None si no existe.
     uid_de: "Callable[[str], int | None]" = lambda nombre: None

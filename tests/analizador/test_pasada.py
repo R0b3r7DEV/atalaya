@@ -620,6 +620,62 @@ class LaWeb(unittest.TestCase):
                 lotes._web(malo)
 
 
+class DelLoteAlAvisoDeLaWeb(ConAnalizador):
+    """ADR 0023: lo que hay dentro del servicio web, del lote al aviso."""
+
+    def mirar(self, minutos, procesos=(), conexiones=(), usuarios=("www-data",), entradas=()):
+        momento = AHORA + timedelta(minutes=minutos)
+        recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
+        entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
+        web = {"servicios": ["nginx.service"], "usuarios": list(usuarios), "procesos": [
+            {"servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": pid,
+             "senal": "shell"} for pid in procesos],
+            "conexiones": [{"usuario": "www-data", "puerto": puerto} for puerto in conexiones]}
+        try:
+            lote.escribir(recogida, entrada, os.getgid(), momento, list(entradas), None, None, None, None, None, web)
+        finally:
+            os.close(recogida)
+            os.close(entrada)
+        self.analizar(momento)
+        return [m["tipo"] for m in self.mensajes()]
+
+    def test_una_shell_que_sigue_ahi_es_un_solo_aviso(self):
+        self.assertEqual(self.mirar(0), [])
+        self.assertEqual(self.mirar(1, [7]), ["web.intruso"])
+        self.assertEqual(self.mirar(2, [7]), ["web.intruso"])
+        self.assertEqual(self.mirar(120, [7]), ["web.intruso"])  # la misma, dos horas después: no es nueva
+        self.assertEqual(self.mirar(121, [8]), ["web.intruso"] * 2)
+        self.assertEqual(self.estado()["dias"][AHORA.date().isoformat()]["eventos"]["web.proceso"], 2)
+
+    def test_una_shell_nueva_cada_minuto_no_es_un_correo_por_minuto(self):
+        for minuto in range(30):
+            tipos = self.mirar(minuto, [100 + minuto])
+        self.assertEqual(tipos, ["web.intruso"])
+
+    def test_una_conexion(self):
+        self.assertEqual(self.mirar(0, conexiones=[4444]), ["web.conexion"])
+
+    def test_los_usuarios_de_la_web_se_recuerdan_dos_dias(self):
+        from atalaya.analizador import pasada
+
+        self.mirar(0)
+        self.mirar(1, usuarios=[])
+        estado = self.estado()
+        self.assertEqual(pasada._usuarios_web(estado, AHORA + timedelta(hours=47)), {"www-data"})
+        self.assertEqual(pasada._usuarios_web(estado, AHORA + timedelta(hours=49)), frozenset())
+        for roto in ({}, {"usuarios": 3}, {"usuarios": {"a": "x"}}, {"usuarios": [1]}):
+            self.assertEqual(pasada._usuarios_web({"web": roto}, AHORA), frozenset())
+
+    def test_un_estado_tocado_no_para_la_pasada(self):
+        from atalaya.analizador import estado as estados
+        from atalaya.analizador import pasada
+
+        for roto in ({"procesos": 3}, {"procesos": [3], "conexiones": [{}]}, {"usuarios": []}):
+            estado = {**json.loads(json.dumps(estados.VACIO)), "web": roto}
+            uno = lotes.Lote("x", AHORA, web=LaWeb.WEB)
+            self.assertEqual([e.tipo for e in pasada._web(uno, estado)], ["web.proceso", "web.conexion"])
+
+
 def cosa(que="wordpress", ruta="/var/www/blog", version="6.4.2", detalle=""):
     return {"que": que, "ruta": ruta, "version": version, "detalle": detalle}
 

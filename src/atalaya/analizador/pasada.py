@@ -37,6 +37,10 @@ class Resumen:
     problemas: list = field(default_factory=list)
 
 
+RECORDAR_USUARIOS_WEB = 2 * 86400  # el recolector los vuelve a mandar cada día aunque no cambien (ADR 0023)
+MAXIMO_USUARIOS_WEB = 500
+
+
 def _uid(nombre: str) -> "int | None":
     try:
         return pwd.getpwnam(nombre).pw_uid
@@ -198,12 +202,14 @@ def decidir(cfg, cargados, contexto, ahora, estado, lotes_, con_paises, dejar, r
             eventos.append(_servicios(lote, estado))
         if lote.sesiones is not None:
             eventos.extend(_sesiones(lote, estado))
+        if lote.web is not None:
+            eventos.extend(_web(lote, estado))
     for evento in eventos:
         _contar(estado, evento, ahora)
     resumen.eventos = len(eventos)
     previos = recientes.cargar(estado, ahora)
     para_reglas = dataclasses.replace(contexto, recientes=previos, conectados=_conectados(estado),
-                                      arranque=_arranque(estado, ahora))
+                                      arranque=_arranque(estado, ahora), usuarios_web=_usuarios_web(estado, ahora))
     for modulo, opciones in cargados.reglas:
         avisos.extend(_evaluar(modulo, eventos, opciones, para_reglas, resumen))
     recientes.guardar(estado, previos, eventos, ahora)
@@ -350,6 +356,47 @@ def _evento_sesion(sesion: dict, cambio: str, momento: datetime) -> Evento:
         "usuario": sesion["usuario"], "servicio": sesion["servicio"], "clase": sesion["clase"], "cambio": cambio,
         "desde": desde,
     })
+
+
+def _web(lote, estado) -> list[Evento]:
+    """Lo que no tendría que estar dentro del servicio web, como eventos (ADR 0023): solo lo que no estaba en el lote
+    anterior. Así, una shell que sigue ahí es un evento, y no uno cada vez que cambia otra cosa."""
+    def proceso(p: dict) -> str:
+        return ":".join(str(p.get(c)) for c in ("servicio", "programa", "pid", "senal"))
+
+    def conexion(c: dict) -> str:
+        return f"{c.get('usuario')}:{c.get('puerto')}"
+
+    def de_antes(clave: str, cual) -> "set[str]":
+        lista = antes.get(clave)
+        return {cual(x) for x in lista if isinstance(x, dict)} if isinstance(lista, list) else set()
+
+    nuevo, antes = lote.web, estado["web"]
+    ya_procesos, ya_conexiones = de_antes("procesos", proceso), de_antes("conexiones", conexion)
+    eventos = [Evento("web.proceso", lote.momento, "procesos", p) for p in nuevo["procesos"]
+               if proceso(p) not in ya_procesos]
+    eventos += [Evento("web.conexion", lote.momento, "procesos", c) for c in nuevo["conexiones"]
+                if conexion(c) not in ya_conexiones]
+    vistos = {u: int(lote.momento.timestamp()) for u in nuevo["usuarios"]}
+    for usuario, cuando in _vistos(estado, lote.momento).items():
+        if len(vistos) < MAXIMO_USUARIOS_WEB:
+            vistos.setdefault(usuario, cuando)
+    estado["web"] = {"servicios": nuevo["servicios"], "procesos": nuevo["procesos"],
+                     "conexiones": nuevo["conexiones"], "usuarios": vistos}
+    return eventos
+
+
+def _vistos(estado, ahora: datetime) -> "dict[str, int]":
+    """Los usuarios de la web de los últimos dos días. Con php-fpm «ondemand» van y vienen con las visitas, y un
+    intento de sudo puede llegar cuando ya no hay ninguno."""
+    usuarios, segundos = estado["web"].get("usuarios"), int(ahora.timestamp())
+    if not isinstance(usuarios, dict):
+        return {}
+    return {u: v for u, v in usuarios.items() if type(v) is int and segundos - v <= RECORDAR_USUARIOS_WEB}
+
+
+def _usuarios_web(estado, ahora: datetime) -> "frozenset[str]":
+    return frozenset(_vistos(estado, ahora))
 
 
 def _conectados(estado) -> "tuple[dict, ...] | None":

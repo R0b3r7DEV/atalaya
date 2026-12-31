@@ -21,6 +21,7 @@ NOMBRES = {
     "sistema.puerto": "cambios de puertos", "sistema.nftables": "cambios en nftables",
     "fail2ban.baneo": "baneos de fail2ban", "fail2ban.estado": "arranques y paradas de fail2ban",
     "sudo.fallo": "intentos fallidos de sudo o su",
+    "web.proceso": "programas raros dentro de la web", "web.conexion": "conexiones raras de la web",
     "nftables.paquete": "paquetes apuntados por nftables",
     "recursos.disco": "medidas de los discos", "recursos.carga": "medidas de la carga",
     "sistema.actualizaciones": "comprobaciones de si el servidor está al día",

@@ -40,6 +40,8 @@ def _rehacer(crudo: object) -> "Evento | None":
 def _de_quien(evento: Evento) -> "str | None":
     if evento.tipo in ("ssh.entrada", "sistema.sesion"):
         return f"{evento.tipo}:{evento.datos.get('usuario')}"
+    if evento.tipo in ("sudo.fallo", "web.conexion", "web.proceso"):
+        return f"{evento.tipo}:{evento.datos.get('servicio', evento.datos.get('usuario'))}"
     return en_masa(str(evento.datos.get("ruta", "")))
 
 
