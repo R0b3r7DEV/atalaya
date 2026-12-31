@@ -167,11 +167,14 @@ rm /etc/atalaya/conf.d/correo.conf
 echo "== El latido y la guardia (ADR 0022)"
 # La guardia la arrancan los temporizadores (Wants=), no el arranque del sistema.
 [ "$(systemctl is-enabled atalaya-guardia.service)" = "static" ] || falla "atalaya-guardia.service no es «static»"
+# Al actualizar, el paquete no para la guardia: mandaría un correo de que están parando Atalaya.
+if grep -h "invoke stop" /var/lib/dpkg/info/atalaya.preinst | grep -q "guardia"; then
+  falla "actualizar el paquete para la guardia"
+fi
 # Sin lo que les da systemd, dicen qué falta: ni un volcado de Python ni nada a medias.
-for orden in "latir" "despedir --credencial /no/existe"; do
+for orden in latir despedir; do
   codigo=0
-  # shellcheck disable=SC2086
-  como atalaya-envio atalaya $orden >/tmp/orden 2>&1 || codigo=$?
+  como atalaya-envio atalaya "$orden" >/tmp/orden 2>&1 || codigo=$?
   if [ "$codigo" -ne 2 ] || grep -q Traceback /tmp/orden || ! grep -q "/etc/atalaya/credenciales/" /tmp/orden; then
     cat /tmp/orden
     falla "atalaya $orden sin credencial (código $codigo)"

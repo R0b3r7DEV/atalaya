@@ -9,16 +9,19 @@ After=atalaya-recoger.timer atalaya-sistema.timer atalaya-procesos.timer atalaya
 # Al apagar, el orden es el contrario: se para cuando todavía hay red, DNS y systemd contesta.
 After=network-online.target nss-lookup.target dbus.service
 ConditionPathExists=/etc/atalaya/credenciales/correo
+# Pase lo que pase, vuelve: sin esto, tras 5 arranques seguidos systemd la dejaría parada.
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
 User=atalaya-envio
 Group=atalaya-envio
-# Un proceso que no hace nada, pero hace falta: sin ninguno vivo, systemd ya ha retirado la clave al parar.
-ExecStart=/usr/bin/sleep infinity
-# %d: la carpeta de la clave. Al parar, systemd no pone CREDENTIALS_DIRECTORY.
-ExecStop=/usr/bin/python3 -I -m atalaya despedir --credencial %d
+# No hace nada hasta que la paran (SIGTERM), y entonces manda el correo. No vale ExecStop=: con este aislamiento, systemd
+# ya no deja ver la clave a la orden de parada (comprobado en el laboratorio, ADR 0022).
+ExecStart=/bin/sh -c 'trap "exec /usr/bin/python3 -I -m atalaya despedir" TERM; sleep infinity & wait'
+KillMode=mixed
 Restart=always
+RestartSec=1
 LoadCredential=correo:/etc/atalaya/credenciales/correo
 CapabilityBoundingSet=
 AmbientCapabilities=

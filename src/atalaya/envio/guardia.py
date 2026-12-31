@@ -1,6 +1,6 @@
 """La guardia: el correo que sale cuando paran Atalaya o se apaga el servidor (ADR 0022).
 
-atalaya-guardia.service está atada a los temporizadores. Al parar uno, systemd la para a ella antes, y su ExecStop=
+atalaya-guardia.service está atada a los temporizadores. Al parar uno, systemd la para a ella antes, y ella
 lanza «atalaya despedir», que pregunta a systemd qué está pasando.
 """
 

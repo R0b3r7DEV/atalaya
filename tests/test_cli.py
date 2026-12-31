@@ -105,8 +105,6 @@ class OrdenEnviar(ConCarpeta):
 
 
 class OrdenDespedir(ConCarpeta):
-    """ADR 0022: al parar una unidad, systemd no pone CREDENTIALS_DIRECTORY; la carpeta llega como argumento (%d)."""
-
     def ejecutar(self, clave: "str | None", **resultado):
         import contextlib
         import os
@@ -118,9 +116,9 @@ class OrdenDespedir(ConCarpeta):
         if clave is not None:
             self.escribir("cred/correo", clave, 0o400)
         salida = io.StringIO()
-        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(salida), \
+        with mock.patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": carpeta}, clear=True), contextlib.redirect_stdout(salida), \
                 mock.patch.object(guardia, "despedir", return_value=pasada.Resumen(**resultado)) as falsa:
-            codigo = cli.main(["despedir", "--credencial", carpeta])
+            codigo = cli.main(["despedir"])
         return codigo, salida.getvalue(), falsa
 
     def test_con_clave(self):
