@@ -64,6 +64,14 @@ class LeerNuevo(ConJournalctl):
         self.assertTrue(all(a.startswith("--") for a in llamada if a != journald.FILTRO_NUCLEO))
         self.assertIn("_TRANSPORT,SYSLOG_FACILITY", journald.CAMPOS)
 
+    def test_sudo_y_su_con_un_filtro_fijo(self):
+        cursor = os.path.join(self.carpeta, "cursor")
+        journald.leer_nuevo("sudo", cursor, None, 10_000, self.journalctl)
+        journald.leer_desde("sudo", 1798455000, 10_000, self.journalctl)
+        for llamada in (linea.split() for linea in self.llamadas()):
+            self.assertEqual([a for a in llamada if not a.startswith("--")], ["_COMM=sudo", "_COMM=su"])
+            self.assertFalse(any(a.startswith("--unit") for a in llamada))
+
     def test_sin_cursor_pero_con_inicio_sigue_desde_ahi(self):
         self.registros(["a", "b"])
         leido = self.leer(inicio=1798455000)

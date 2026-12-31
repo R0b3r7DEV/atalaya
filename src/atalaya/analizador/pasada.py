@@ -37,18 +37,22 @@ class Resumen:
     problemas: list = field(default_factory=list)
 
 
-def _existe(nombre: str) -> bool:
+def _uid(nombre: str) -> "int | None":
     try:
-        pwd.getpwnam(nombre)
-        return True
+        return pwd.getpwnam(nombre).pw_uid
     except (KeyError, ValueError):
-        return False
+        return None
+
+
+def _existe(nombre: str) -> bool:
+    return _uid(nombre) is not None
 
 
 def contexto_real(ahora: datetime, indice: "paises.Indice | None") -> Contexto:
     """El país sale del índice de DB-IP Lite (ADR 0008); sin índice, ZZ. La IP no sale de este proceso (R16)."""
     pais = indice.pais if indice is not None else (lambda ip: paises.DESCONOCIDO)
-    return Contexto(ahora=lambda: ahora, pais=pais, usuario_existe=_existe, nombre_pais=paises.nombre)
+    return Contexto(ahora=lambda: ahora, pais=pais, usuario_existe=_existe, nombre_pais=paises.nombre,
+                    uid_de=_uid)
 
 
 @dataclass

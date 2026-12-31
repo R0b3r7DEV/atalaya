@@ -1,9 +1,10 @@
 """Recoger de journald con journalctl, sin interpretar nada (R1, ADR 0005).
 
 - Ruta fija, argumentos en lista y sin intérprete de órdenes. Cada opción va como «--opción=valor», así un valor
-  nunca se toma por otra opción. La única excepción es el filtro de los mensajes del núcleo, «_TRANSPORT=kernel»,
-  que es fijo, del código, y no sale de la configuración.
+  nunca se toma por otra opción. La única excepción son los filtros de FILTROS, que son fijos, del código, y no salen
+  de la configuración.
 - «unidad = kernel» no es una unidad: son los mensajes del núcleo (los que apunta nftables con «log», ADR 0010).
+  «unidad = sudo» tampoco: es lo que apuntan sudo y su, los lance quien los lance (ADR 0023).
 - Entorno mínimo, sin heredar nada: sin paginador, sin colores, con un límite de tiempo.
 - El cursor se guarda después del lote, como la posición de los ficheros: journalctl escribe en una copia
   (<cursor>.nuevo) y la pasada la hace buena con os.replace cuando el lote ya está en la carpeta compartida.
@@ -25,6 +26,8 @@ JOURNALCTL = "/usr/bin/journalctl"
 CAMPOS = "MESSAGE,_COMM,_UID,_PID,_SYSTEMD_UNIT,_TRANSPORT,SYSLOG_FACILITY"
 NUCLEO = "kernel"                    # el valor de «unidad» para los mensajes del núcleo
 FILTRO_NUCLEO = "_TRANSPORT=kernel"  # fijo: lo que escribe un programa en /dev/kmsg también va, y lo separa la fuente
+# Dos valores del mismo campo: journalctl da los registros que tienen uno u otro.
+FILTROS = {NUCLEO: (FILTRO_NUCLEO,), "sudo": ("_COMM=sudo", "_COMM=su")}
 TIEMPO_MAXIMO = 60
 ENTORNO = {
     "PATH": "/usr/bin:/bin",
@@ -62,7 +65,7 @@ def leer_nuevo(
     previo = _cursor(cursor)
     argumentos = [
         journalctl, "--no-pager", "--quiet", "--output=json", f"--output-fields={CAMPOS}",
-        FILTRO_NUCLEO if unidad == NUCLEO else f"--unit={unidad}", f"--cursor-file={nuevo}",
+        *FILTROS.get(unidad, (f"--unit={unidad}",)), f"--cursor-file={nuevo}",
     ]
     notas = []
     if previo is not None:
@@ -92,7 +95,7 @@ def leer_desde(unidad: str, desde: int, maximo: int, journalctl: str = JOURNALCT
     """Lo de la unidad desde «desde» (segundos desde 1970), sin cursor: no deja nada escrito (`atalaya simular`)."""
     argumentos = [
         journalctl, "--no-pager", "--quiet", "--output=json", f"--output-fields={CAMPOS}",
-        FILTRO_NUCLEO if unidad == NUCLEO else f"--unit={unidad}", f"--since=@{int(desde)}",
+        *FILTROS.get(unidad, (f"--unit={unidad}",)), f"--since=@{int(desde)}",
     ]
     datos, descartados, error = _ejecutar(argumentos, maximo)
     if error:

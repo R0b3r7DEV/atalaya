@@ -137,6 +137,18 @@ class Entradas(ConCarpeta):
         self.assertEqual(niveles(c.entradas(lista, ejecutar)), ["bien", "aviso", "mal"])
         self.assertEqual(pedidos, ["--unit=ssh.service", "--unit=nada.service", "_TRANSPORT=kernel"])
 
+    def test_sudo_con_el_filtro_del_recolector_y_sin_nada_no_es_un_problema(self):
+        pedidos = []
+
+        def ejecutar(argumentos):
+            pedidos.append(argumentos)
+            return b""
+
+        lista = [Entrada("sudo", "journald", "sudo_journald", unidad="sudo")]
+        [resultado] = c.entradas(lista, ejecutar)
+        self.assertEqual(resultado.nivel, "bien")
+        self.assertEqual(pedidos[0][-2:], ["_COMM=sudo", "_COMM=su"])
+
 
 class Nftables(unittest.TestCase):
     def test_la_regla_con_el_prefijo(self):
@@ -373,6 +385,14 @@ class LoDelAnalizador(unittest.TestCase):
         self.assertEqual(niveles(c.lo_del_analizador(None, HOY)), ["mal"])
         sin_base = dict(LeerRespuesta.BUENA, paises=None, entradas={})
         self.assertIn("systemctl start atalaya-paises.service", c.lo_del_analizador(sin_base, HOY)[-1].texto)
+
+    def test_una_entrada_sin_fallos_de_sudo_es_lo_normal(self):
+        for bytes_ in (0, 500):
+            respuesta = dict(LeerRespuesta.BUENA, activos=9, entradas={"sudo": [9, 9, bytes_, 0]})
+            self.assertIn("aviso", niveles(c.lo_del_analizador(respuesta, HOY)))
+            resultados = c.lo_del_analizador(respuesta, HOY, {"sudo"})
+            self.assertNotIn("aviso", niveles(resultados))
+            self.assertIn("ningún intento fallido en 9 días", " ".join(r.texto for r in resultados))
 
     def test_codigo_de_salida(self):
         r = c.Resultado

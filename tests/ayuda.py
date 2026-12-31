@@ -10,7 +10,7 @@ from atalaya.nucleo.contratos import Contexto
 
 MADRID = timezone(timedelta(hours=1))  # fija: los contenedores no siempre traen tzdata
 AHORA = datetime(2026, 12, 28, 12, 0, 0, tzinfo=MADRID)
-USUARIOS = {"root", "lab", "ana"}
+USUARIOS = {"root": 0, "lab": 1000, "ana": 1001, "www-data": 33}
 PAISES = {"203.0.113.7": "ES", "198.51.100.9": "CN", "2001:db8::5": "DE"}
 # Lo que deja el recolector de un servidor al día (ADR 0018), y una función que lo da sin lanzar apt.
 AL_DIA = {
@@ -28,6 +28,7 @@ def contexto(ahora: datetime = AHORA) -> Contexto:
         ahora=lambda: ahora,
         pais=lambda ip: PAISES.get(ip, "ZZ"),
         usuario_existe=lambda nombre: nombre in USUARIOS,
+        uid_de=USUARIOS.get,
         nombre_pais=lambda codigo: {"ES": "España", "CN": "China", "DE": "Alemania"}.get(codigo, codigo),
     )
 

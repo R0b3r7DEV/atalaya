@@ -73,6 +73,8 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         "sistema.sesion": frozenset({"usuario", "servicio", "clase", "cambio", "desde"}),
         # apt ha trabajado: ultima es la hora de la última línea de dpkg.log (AAAA-MM-DDTHH:MM:SS).
         "sistema.apt": frozenset({"ultima"}),
+        # Un intento fallido de sudo o su (ADR 0023). programa: sudo o su. Nunca la orden que quería lanzar.
+        "sudo.fallo": frozenset({"usuario", "programa"}),
     }
 )
 
@@ -217,3 +219,5 @@ class Contexto:
     recientes: "tuple[Evento, ...]" = ()
     conectados: "tuple[Mapping[str, str], ...] | None" = None
     arranque: "datetime | None" = None
+    # El número de una cuenta, para comprobar que un registro lo escribió ella (ADR 0023); None si no existe.
+    uid_de: "Callable[[str], int | None]" = lambda nombre: None
