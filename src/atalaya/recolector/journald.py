@@ -1,4 +1,4 @@
-"""Recoger de journald con journalctl, sin interpretar nada (R1, ADR 0005).
+"""Recoger de journald con journalctl, sin interpretar los mensajes (R1, ADR 0005).
 
 - Ruta fija, argumentos en lista y sin intérprete de órdenes. Cada opción va como «--opción=valor», así un valor
   nunca se toma por otra opción. La única excepción son los filtros de FILTROS, que son fijos, del código, y no salen
@@ -9,6 +9,9 @@
 - El cursor se guarda después del lote, como la posición de los ficheros: journalctl escribe en una copia
   (<cursor>.nuevo) y la pasada la hace buena con os.replace cuando el lote ya está en la carpeta compartida.
 - La primera vez, «--lines=1» solo para dejar el cursor al final (empezar por el final, como con los ficheros).
+- Si no hay cursor pero ya hubo una primera vez, se sigue desde ella con «--since». journalctl no lo admite junto a
+  «--cursor-file», así que el cursor sale de la última línea. Es la única que se abre, solo para leer __CURSOR, que
+  pone journald, y solo vale si tiene su forma.
 - R6: lo que pasa del límite se cuenta y se descarta, pero journalctl termina y el cursor avanza: no se atasca.
 """
 

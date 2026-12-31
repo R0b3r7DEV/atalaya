@@ -26,6 +26,9 @@ sudo atalaya comprobar
 
 Se mira cada minuto. El aviso suele llegar en 1 o 2 minutos, más lo que tarde el correo.
 
+El mismo aviso no se repite antes de una hora. Si echas al intruso y vuelve antes, el aviso sale al cumplirse la hora, si
+sigue ahí.
+
 Una shell o una conexión solo cuentan si siguen ahí 10 segundos después. Así no molesta la web que lanza `sh` un momento
 para mandar un correo o encoger una foto.
 
@@ -53,8 +56,14 @@ Una web hecha con Node, Python u otro lenguaje no se reconoce sola. Pon su servi
 servicios = tienda.service, api.service
 ```
 
-El primer programa del servicio, y lo que arranque con él en los primeros 10 segundos, cuenta como suyo. De lo que
+El programa principal del servicio, y lo que arranque con él en los primeros 10 segundos, cuenta como suyo. De lo que
 arranque después, avisa si es una shell, un programa de una carpeta temporal o uno borrado.
+
+Con una web en Python, Ruby o Perl hay un límite: el mismo intérprete, con la misma ruta que el de la aplicación, no
+avisa nunca, porque muchos servidores renuevan sus procesos. Una shell sí.
+
+También hay que añadir un nginx o un Apache que no sea el programa principal de su servicio, por ejemplo si lo lanza un
+guion o supervisor.
 
 ## Avisos falsos
 
@@ -77,6 +86,9 @@ enseña `sudo atalaya config`:
 puertos_normales = 25, 53, 80, 110, 143, 443, 465, 587, 853, 993, 995, 1433, 3306, 5432, 6379, 8883, 11211, 27017
 ```
 
+Una conexión tuya también cuenta si la aplicación corre con tu cuenta, como un `git pull` largo por SSH. Mejor que la
+aplicación tenga su propio usuario.
+
 Para apagar esta parte (no lo recomendamos): `activa = no` en `[web]`. Lo de `sudo` y `su` es una entrada aparte,
 `[entrada.sudo]`.
 
@@ -91,7 +103,9 @@ Después de cualquier cambio, `sudo atalaya comprobar`.
 - **Los contenedores** (Docker, Podman). Si hay alguno en marcha, `comprobar` lo dice.
 - **Los servicios de usuario** (`systemctl --user`) y lo que se lanza a mano en una sesión, como `node app.js` dentro de
   `tmux`. Una web tiene que ser un servicio del sistema.
-- **Algunos `sudo` fallidos.** `sudo -n` no lo apunta, y el `sudo` de Ubuntu 26.04 tampoco apunta los suyos. `su` sí.
+- **Lo que la web deje en su `crontab`.** Corre dentro de `cron`, no de la web. El cambio en el `crontab` sí avisa.
+- **Algunos `sudo` fallidos.** `sudo -n` no lo apunta, y el `sudo` que trae Ubuntu 26.04 (sudo-rs) tampoco apunta los
+  suyos. `su` sí.
 - **A quien ya es root:** puede esconderse de esto y de cualquier programa del servidor.
 
 ## Qué se guarda

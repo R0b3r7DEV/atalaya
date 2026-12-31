@@ -28,14 +28,15 @@ Se hace en dos partes, cada una con su PR: primero de la 1 a la 4, y después la
 ### Qué es «el servicio web»
 
 Un servicio de systemd cuyo programa principal es `nginx`, `apache2`, `httpd`, `php-fpm` (cualquier versión), `caddy`,
-`lighttpd`, `openresty` o `frankenphp`. Se reconoce solo, también el PHP de Plesk. Una aplicación propia (Node, Python…)
+`lighttpd`, `openresty` o `frankenphp`. Cuál es el principal lo dice systemd (`MainPID`): si no, bastaría con lanzar un
+`nginx` desde un `crontab` para que `cron.service` pareciera una web. Se reconoce solo, también el PHP de Plesk. Una aplicación propia (Node, Python…)
 se añade con `servicios`, en la sección `[web]`. **Los usuarios de la web** son los de esos procesos, sin contar root.
 
 ### 1 y 2. Lo que corre dentro del servicio
 
 Cada proceso dice en `/proc/<pid>/cgroup` a qué servicio pertenece, y un proceso hijo se queda en el de su padre. Se
-mira eso, y no quién es el padre, porque del padre se escapa cualquiera con `setsid` o `nohup`. Del grupo no se sale
-sin permisos de root.
+mira eso, y no quién es el padre, porque del padre se escapa cualquiera con `setsid` o `nohup`. Un proceso no
+puede cambiarse de grupo sin permisos de root.
 
 - **El programa sale de `/proc/<pid>/exe`**, no del nombre, que el proceso puede cambiar.
 - **Señal 1:** shells (`sh`, `dash`, `bash`, `zsh`, `ksh`, `busybox`), intérpretes (`python`, `perl`, `ruby`) y
@@ -91,7 +92,9 @@ Qué hacer ya:
 - No borres nada todavía: los ficheros y los registros dicen por dónde ha entrado.
 ```
 
-Varias señales a la vez salen en un solo aviso. El mismo proceso no se repite. Lo que se ve queda una hora en los
+Varias señales a la vez salen en un solo aviso. El mismo proceso no se repite. Un proceso nuevo cuyo aviso calla el freno
+([ADR 0007](0007-analizador.md)) se vuelve a mirar cuando pasa `repetir_tras`, y si sigue ahí, avisa: si no, quien
+vuelve a los diez minutos de que lo echen no se vería más. Lo que se ve queda una hora en los
 eventos recientes, y si después hay un cambio para quedarse, el «fantasma» dice que antes hubo un intruso en la web.
 
 **Opciones**, en dos secciones:
@@ -128,8 +131,11 @@ eventos recientes, y si después hay un cambio para quedarse, el «fantasma» di
 - **Un `.php` fuera de las subidas** (en un tema, por ejemplo) no se ve: ahí los pone cada actualización.
 - **Los contenedores quedan fuera.** Dentro es normal que haya `sh`, y pide otra forma de mirar. Para quien tenga la
   web en Docker, las señales 1, 2 y 4 no sirven todavía.
-- **`sudo` no siempre lo cuenta.** `sudo -n` no deja nada en el registro de Debian, y el `sudo` de Ubuntu 26.04 tampoco
-  apunta los intentos fallidos. `su` sí, en los dos.
+- **Lo que el atacante deje en el `crontab` de la web** corre dentro de `cron.service`, y las señales 1 y 2 no lo ven. El
+  cambio en el `crontab` sí avisa ([ADR 0020](0020-cadena-de-ataque.md)).
+- **Una aplicación propia en Python, Ruby o Perl** no se distingue de otro proceso con el mismo intérprete.
+- **`sudo` no siempre lo cuenta.** `sudo -n` no deja nada en el registro de Debian, y el que trae Ubuntu 26.04 (sudo-rs)
+  tampoco apunta los intentos fallidos. `su` sí, en los dos.
 - **Las webs que lanzan tareas largas** darán un aviso falso hasta que se pongan en `ignorar`.
 - `atalaya-procesos` trabaja 60 veces más a menudo, aunque cada pasada es corta.
 - Si el atacante ya es root, puede salirse del grupo y esconderse.

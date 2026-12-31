@@ -7,7 +7,7 @@ una cuenta solo puede mentir sobre ella misma, nunca acusar a otra. Las copias q
 
 Del mensaje solo sale el usuario. La orden que quería lanzar puede llevar contraseñas y se queda aquí.
 
-Lo que no se ve: «sudo -n» y el sudo de Ubuntu 26.04 no apuntan los intentos fallidos. su sí, en todos.
+Lo que no se ve: «sudo -n» y sudo-rs, el sudo de Ubuntu 26.04, no apuntan los intentos fallidos. su sí, en todos.
 """
 
 import json

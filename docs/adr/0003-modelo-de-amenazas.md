@@ -38,7 +38,7 @@ URL, el User-Agent, la cabecera Host).
 
 | Amenaza | Medida |
 | --- | --- |
-| Explotar un fallo al interpretar el texto | **R1.** El texto del atacante solo se interpreta en el analizador, sin privilegios y sin red. El recolector solo copia bytes y calcula huellas: nunca analiza una línea. |
+| Explotar un fallo al interpretar el texto | **R1.** El texto del atacante solo se interpreta en el analizador, sin privilegios y sin red. El recolector solo copia bytes y calcula huellas: nunca analiza una línea (salvo el cursor de journald: [ADR 0005](0005-recolector.md)). |
 | Expresiones regulares que tardan una eternidad (ReDoS) | **R2.** Cada línea se corta a 4 KB antes de analizarla. Las expresiones van ancladas y sin repeticiones anidadas; cada una tiene una prueba con una línea hostil de 4 KB que tiene que acabar en milisegundos. |
 | Línea falsa dentro de otra: un usuario llamado `x Accepted publickey for root from …` | **R3.** Los campos se leen por posición fija, no buscando texto en toda la línea. En journald se usan los campos del propio journald (`_SYSTEMD_UNIT`, `_PID`), que el atacante no controla. Cada formato tiene una prueba con líneas falsificadas. |
 | Inyección en el correo (cabeceras, HTML, enlaces) | **R4.** Correo solo en texto plano, montado con `email.message`. Ningún texto del atacante va en una cabecera. En el cuerpo se quitan los caracteres de control y se cortan los campos largos. |
