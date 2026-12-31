@@ -23,8 +23,11 @@ sudo atalaya comprobar
 | Un programa que corre desde `/tmp`, `/var/tmp` o `/dev/shm`, o que se ha borrado mientras corría | Crítico |
 | El usuario de la web prueba `sudo` o `su` y no le dejan | Crítico |
 | El usuario de la web está conectado a un puerto raro de internet | Urgente |
+| Un programa nuevo en una carpeta de subidas (`.php`, `.phtml`…), o un `.htaccess` o `.user.ini` que cambia qué se ejecuta | Crítico |
+| Una carpeta de subidas que Atalaya ya no puede mirar | Urgente |
 
-Se mira cada minuto. El aviso suele llegar en unos 2 minutos, más lo que tarde el correo.
+Las cuatro primeras se miran cada minuto. El aviso suele llegar en unos 2 minutos, más lo que tarde el correo. Las
+carpetas de subidas se miran cada 15 minutos.
 
 El mismo aviso no se repite antes de una hora. Si echas al intruso y vuelve antes, el aviso sale al cumplirse la hora, si
 sigue ahí.
@@ -32,12 +35,29 @@ sigue ahí.
 Una shell o una conexión solo cuentan si siguen ahí 10 segundos después. Así no molesta la web que lanza `sh` un momento
 para mandar un correo o encoger una foto.
 
+### Las carpetas de subidas
+
+Son las que se llaman `uploads`, `upload`, `files` o `media` dentro de `/var/www` y `/srv`. Guardan fotos y documentos:
+un programa ahí es lo que deja un atacante para volver cuando quiera. `sudo atalaya comprobar` dice cuáles vigila.
+
+Lo que ya haya cuando instales Atalaya no avisa: es el punto de partida. Mira qué es con `sudo atalaya simular`.
+
+Si tu web las guarda en otro sitio, añádelas:
+
+```ini
+[web]
+carpetas_subidas = /home/ana/web/fotos, /opt/tienda/adjuntos
+```
+
+Las mira la cuenta `nobody`, que no puede hacer nada en el servidor. Por eso no entra en las carpetas cerradas a los
+demás usuarios, y `comprobar` te dirá cuáles son.
+
 ## Qué hacer si avisa
 
 Trátalo como un ataque hasta que sepas que no lo es.
 
-1. **Mira qué es**, con la orden que trae el aviso (`sudo ps -o user,lstart,args -p …`). Si es una tarea tuya, ve a
-   [Avisos falsos](#avisos-falsos).
+1. **Mira qué es**, con la orden que trae el aviso (`sudo ps …` o `sudo stat …`). Si es un fichero, no lo abras en el
+   navegador: se ejecutaría. Si es una tarea tuya, ve a [Avisos falsos](#avisos-falsos).
 2. **Corta el acceso:** `sudo systemctl stop …`, también en el aviso. La web deja de funcionar, y el atacante también.
 3. **No borres nada todavía.** Copia fuera del servidor los registros de la web (`/var/log/nginx` o `/var/log/apache2`)
    y la carpeta de la web: dicen por dónde ha entrado.
@@ -89,7 +109,17 @@ puertos_normales = 25, 53, 80, 110, 143, 443, 465, 587, 853, 993, 995, 1433, 330
 Una conexión tuya también cuenta si la aplicación corre con tu cuenta, como un `git pull` largo por SSH. Mejor que la
 aplicación tenga su propio usuario.
 
-Para apagar esta parte (no lo recomendamos): `activa = no` en `[web]`. Lo de `sudo` y `su` es una entrada aparte,
+**Un PHP de tu aplicación en las subidas.** El aviso trae la línea que tienes que añadir. Con Drupal, que guarda ahí su
+caché, es esta, con la ruta de tu web:
+
+```ini
+[web]
+subidas_ignorar = /var/www/web/sites/default/files/php/twig/*
+```
+
+Lo que ignores deja de verse, también si lo pone un atacante. Ignora la carpeta más pequeña que puedas.
+
+Para apagar todo lo de la web (no lo recomendamos): `activa = no` en `[web]`; solo las subidas, `subidas = no`. Lo de `sudo` y `su` es una entrada aparte,
 `[entrada.sudo]`.
 
 Después de cualquier cambio, `sudo atalaya comprobar`.
@@ -99,7 +129,8 @@ Después de cualquier cambio, `sudo atalaya comprobar`.
 - **Una orden suelta que dura milisegundos.** Quien solo lance `id` y `cat` no aparece.
 - **Un programa del atacante en otra carpeta** (la de la propia web, por ejemplo), si no es una shell, no se ha borrado
   y se conecta por un puerto normal, como el 443.
-- **Los ficheros `.php` que deja el atacante.** Es lo siguiente que se va a añadir.
+- **Un `.php` fuera de las subidas,** en un tema o un plugin por ejemplo: ahí los pone cada actualización.
+- **Un `.php` de las subidas que ya estaba y cambia.** Las cachés lo hacen todo el tiempo.
 - **Los contenedores** (Docker, Podman). Si hay alguno en marcha, `comprobar` lo dice.
 - **Los servicios de usuario** (`systemctl --user`) y lo que se lanza a mano en una sesión, como `node app.js` dentro de
   `tmux`. Una web tiene que ser un servicio del sistema.

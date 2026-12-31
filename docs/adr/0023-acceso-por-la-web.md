@@ -64,15 +64,28 @@ orden permitida no avisa: algunos paneles usan `sudo` así.
 ### 5. Ficheros PHP en las subidas
 
 En `/var/www` y `/srv`, dentro de las carpetas `uploads`, `upload`, `files` y `media`: ahí van fotos y documentos, no
-programas. Cuentan `.php`, `.phtml`, `.phar` y `.php` con número, y un `.htaccess` nuevo o cambiado, que puede hacer
-que una imagen se ejecute.
+programas. Cuentan los nuevos con nombre de programa (`.php`, `.phtml`, `.pht`, `.phar` y `.php` con número, también si
+son un enlace) y los ficheros que cambian qué se ejecuta, nuevos o cambiados: `.htaccess` (Apache) y `.user.ini`
+(php-fpm), que pueden hacer que una imagen se ejecute.
 
 - Lo hace un proceso aparte como `nobody`, igual que en el [ADR 0019](0019-software-sin-vigilar.md): root nunca abre
   nada en una carpeta donde escribe la web.
 - La primera vez es el punto de partida: lo que ya hubiera va al parte, no como aviso.
 - Los `index.php` vacíos o con solo un comentario, que ponen muchos plugins, no cuentan. Para saberlo se leen, como
   mucho, 1 KB.
-- Tiene topes de carpetas y de tiempo. Si no llega a todo, o `nobody` no puede entrar, el parte lo dice.
+- **`files` y `media` no cuentan dentro del código** (`plugins`, `themes`, `wp-includes`, `wp-admin`, `core`, `apps`,
+  `modules`, `src`, `tests`): Nextcloud, Drupal y Elementor tienen programas en carpetas con esos nombres, y cada
+  actualización daría un aviso falso. `uploads` y `upload` cuentan siempre: muchos fallos de plugins suben ahí.
+- **Un `.htaccess` que solo protege no cuenta.** Drupal y varios plugins los crean solos. Hay una lista cerrada de
+  líneas inofensivas; con cualquier otra, o si no se puede leer entero, cuenta.
+- **Un nombre raro no se salta.** Si lleva una IP, no es texto o es demasiado largo, sale como «(nombre raro, inodo N)»,
+  y el aviso da la orden para encontrarlo.
+- Tiene topes: 20.000 carpetas, un minuto y los 1.000 ficheros más recientes. Se miran por turnos, para que una carpeta
+  enorme no tape a las demás. Si no llega a todo, o `nobody` no puede entrar, el parte y `comprobar` lo dicen.
+- **Si una búsqueda no lo vio todo, lo viejo no parece nuevo en la siguiente:** se mira también cuándo cambió el
+  fichero, según el núcleo (`ctime`). Quien controla la web no puede falsear esa fecha.
+- **Una carpeta de las subidas que deja de poder mirarse avisa una vez**, como urgente, si antes se podía entrar en
+  todas. Con `mkdir` y permisos 0700 bastaría para esconder el programa.
 
 ### Quién lo mira
 
@@ -99,10 +112,16 @@ eventos recientes, y si después hay un cambio para quedarse, el «fantasma» di
 
 **Opciones**, en dos secciones:
 
-- **`[web]`**, lo que necesita el recolector: `activa`, `servicios` (los que se añaden), `puertos_normales` y
-  `carpetas_subidas` (esta, con la señal 5). No van en la regla porque el recolector corre como root y nunca lee las
+- **`[web]`**, lo que necesita el recolector: `activa`, `servicios` (los que se añaden), `puertos_normales`,
+  `subidas`, `subidas_cada`, `carpetas_subidas` y `subidas_ignorar`. No van en la regla porque el recolector corre como root y nunca lee las
   secciones de los módulos (R19, [ADR 0005](0005-recolector.md)).
 - **`[regla.acceso_web]`**: `ignorar` (`servicio:programa`, para quien convierta vídeos o use CGI).
+
+`carpetas_subidas` admite rutas de `/home` (`/home/ana/web/fotos`), que R12 prohíbe en el resto de la configuración: ahí
+no abre nada root, sino `nobody`, que solo ve lo que ya puede ver cualquiera. No admite una carpeta personal entera ni
+una oculta. `subidas_ignorar` lo aplica también ese proceso, antes de los topes: si no, mil ficheros ignorados taparían
+al que importa. Está vacía de serie, aunque Drupal guarda PHP de su caché en `files/php/twig` y avisará: el código es
+público, y un atacante sabría dónde esconderse. El aviso y `comprobar` dan la línea que hay que poner.
 
 ## Por qué
 
@@ -129,6 +148,10 @@ eventos recientes, y si después hay un cambio para quedarse, el «fantasma» di
   si está en una carpeta de subidas, o no se nota.
 - **Quien no abra shell y salga por el puerto 443 se escapa** de las señales 1 y 3.
 - **Un `.php` fuera de las subidas** (en un tema, por ejemplo) no se ve: ahí los pone cada actualización.
+- **Un `.php` de las subidas que ya estaba y cambia no avisa.** Las cachés se reescriben solas. El primer día conviene
+  mirar en `simular` qué hay.
+- **Donde `nobody` no puede entrar no se ve nada.** Si la web crea siempre así sus carpetas, solo lo dicen el parte y
+  `comprobar`.
 - **Los contenedores quedan fuera.** Dentro es normal que haya `sh`, y pide otra forma de mirar. Para quien tenga la
   web en Docker, las señales 1, 2 y 4 no sirven todavía.
 - **Lo que el atacante deje en el `crontab` de la web** corre dentro de `cron.service`, y las señales 1 y 2 no lo ven. El

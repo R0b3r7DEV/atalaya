@@ -54,7 +54,7 @@ URL, el User-Agent, la cabecera Host).
 | Enlaces simbólicos o duros en las carpetas compartidas para que root escriba donde no debe | **R9.** Ninguna pieza abre por nombre nada dentro de una carpeta en la que pueda escribir otro usuario. Se crea en una carpeta propia y se mueve con `rename`. Se lee con `O_NOFOLLOW`, comprobando que es un fichero normal, y los permisos se ponen con `fchmod` sobre el descriptor (la lección del 2026-12-28 en el vigilante de fireteanu.dev). |
 | Dejar datos falsos en la carpeta de entrada | **R10.** La entrada es `root:atalaya 2770`: solo escriben root y el analizador. Las demás carpetas de Atalaya son `0700` de su dueño. |
 | Cambiar la configuración o los módulos para que Atalaya haga otra cosa | **R11.** Atalaya no arranca si un fichero de configuración, de un módulo o una carpeta que lo contiene no es de root o lo puede escribir otro (igual que `StrictModes` en sshd). El error dice qué fichero es y cómo arreglarlo. |
-| Hacer que el recolector lea un fichero secreto por configuración | **R12.** Las rutas vigiladas no pueden estar en `/home`, `/root`, `/etc/shadow`… La lista de rutas prohibidas viene en el código, y la configuración no la puede ampliar. |
+| Hacer que el recolector lea un fichero secreto por configuración | **R12.** Las rutas vigiladas no pueden estar en `/home`, `/root`, `/etc/shadow`… La lista de rutas prohibidas viene en el código, y la configuración no la puede ampliar. Solo `carpetas_subidas` admite carpetas de una web en `/home`, porque no las abre root sino `nobody` ([ADR 0023](0023-acceso-por-la-web.md)). |
 | Leer el estado o los avisos | El estado no tiene IP (**R16**) y las carpetas son `0700`. |
 
 #### C. El analizador comprometido
@@ -109,7 +109,7 @@ alcance**: ningún programa del propio servidor puede protegerse de root. Lo que
 - **Avisar al entrar:** el aviso de una entrada por SSH sale en el mismo ciclo en que se ve, antes de que el
   atacante tenga tiempo de tocar nada.
 - **Verlo antes de que sea root:** quien entra por la web empieza con el usuario del servidor web. Una shell, un programa
-  en una carpeta temporal o un `sudo` fallido suyos se avisan en un par de minutos
+  en una carpeta temporal o un `sudo` fallido suyos se avisan en un par de minutos, y un `.php` en las subidas, en 15
   ([ADR 0023](0023-acceso-por-la-web.md)).
 - **R23. El silencio también avisa:** el parte diario funciona como latido. Si un día no llega, algo pasa.
   Además, sale un correo cuando paran Atalaya o se apaga el servidor, y un servicio de fuera avisa si deja de recibir
