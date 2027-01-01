@@ -469,6 +469,32 @@ sudo tail -n 3 /var/log/auth.log                  # aquí sí existe
 systemctl is-active ssh fail2ban nginx avahi-daemon
 ```
 
+### 5.4. Docker, sin dar internet a las máquinas (opcional)
+
+Solo hace falta para los ataques D12 y U10 de `laboratorio/ataques.sh` (una web en un contenedor,
+[ADR 0024](adr/0024-web-en-contenedores.md)). Sin Docker, la batería los apunta como `OMITIDO`.
+
+Las máquinas siguen en *Host Only*. Los paquetes y la imagen se descargan en el Mac y se pasan por SSH. Con lab-debian:
+
+```bash
+# En el Mac. El contenedor tiene la misma versión que la máquina, y resuelve con la lista de paquetes de ella.
+mkdir -p docker-lab/partial && cd docker-lab
+ssh lab-debian cat /var/lib/dpkg/status > status
+docker run --rm -v "$PWD:/d" debian:13 sh -c 'apt-get update -qq && apt-get install -y -qq --download-only \
+  --no-install-recommends -o Dir::State::status=/d/status -o Dir::Cache::archives=/d docker.io docker-cli'
+docker pull wordpress:latest && docker save wordpress:latest | gzip > wordpress.tgz
+
+ssh lab-debian mkdir -p docker-lab
+scp ./*.deb wordpress.tgz lab-debian:docker-lab/
+ssh -t lab-debian 'sudo dpkg -i docker-lab/*.deb && sudo docker load -i docker-lab/wordpress.tgz'
+```
+
+Con lab-ubuntu es igual, con `ubuntu:26.04` y sin `docker-cli`, que allí va dentro de `docker.io`.
+
+**Comprobar:** `sudo docker image inspect wordpress:latest` enseña la imagen, y `sudo atalaya comprobar` no da nada mal.
+
+Docker añade sus reglas al cortafuegos: Atalaya avisará una vez de que han cambiado.
+
 ---
 
 ## 6. Pasar a la red interna

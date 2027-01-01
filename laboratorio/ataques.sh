@@ -15,12 +15,15 @@
 # - en los dos, además, una web con un fallo que deja ejecutar órdenes (ADR 0023): es un servicio de prueba que solo
 #   escucha en la propia máquina y se quita al acabar. Por ella, un .php en una carpeta de subidas propia (no hace
 #   nada), una shell que se queda y probar a ser root con «su».
+# - y lo mismo en un contenedor de Docker (ADR 0024), sin red y sin puertos, si la máquina tiene Docker y la imagen
+#   wordpress:latest (docs/laboratorio.md, 5.4). Si no, se apunta como OMITIDO.
 #
 # Atalaya no se toca: se espera a sus temporizadores, como en un servidor de verdad, y se mide cuánto tarda cada
 # aviso. Para cada ataque se apunta su técnica de MITRE ATT&CK, lo que tiene que dar Atalaya y lo que ha dado:
 #   BIEN   lo esperado (un aviso, o lo que tiene que contar el parte diario).
 #   FALLO  tenía que verse y no se ha visto.
 #   HUECO  un hueco conocido: Atalaya todavía no puede verlo, y no lo ha visto (sale en el informe).
+#   OMITIDO  no se ha probado, y por qué.
 # El resultado va a laboratorio/resultados/ (fuera de git), sin ninguna IP. Al acabar, o si se corta, se deshace
 # todo lo que ha hecho la batería en las dos máquinas.
 set -Eeuo pipefail
@@ -201,6 +204,37 @@ web_atacada() { # web_atacada escenario IP id_shell id_su id_subidas
   cerrar_web "$2"
 }
 
+cerrar_contenedor() { # cerrar_contenedor IP: se puede lanzar dos veces sin romper nada
+  como_root "$1" "$RUN" <<'GUION'
+if command -v docker >/dev/null; then docker rm -f -v "atalaya-prueba-$1" >/dev/null 2>&1; fi
+true
+GUION
+}
+
+contenedor_atacado() { # contenedor_atacado escenario IP id: una shell por un fallo de una web en Docker (ADR 0024)
+  local t0 que="Una shell por un fallo de una web en Docker"
+  if ! como_root "$2" <<<'docker image inspect wordpress:latest >/dev/null 2>&1'; then
+    apuntar "$1" "$3" T1505.003 "$que" "aviso critico" OMITIDO "-" "sin Docker, o sin la imagen wordpress:latest"
+    return
+  fi
+  t0=$(ahora_en "$2")
+  como_root "$2" "$RUN" <<'GUION'
+set -e
+n="atalaya-prueba-$1"
+docker run -d --name "$n" --network none wordpress:latest >/dev/null
+for _ in $(seq 1 30); do
+  if docker exec "$n" curl -s -o /dev/null -m 2 http://127.0.0.1/license.txt; then break; fi
+  sleep 1
+done
+echo '<?php exec($_GET["c"]." >/dev/null 2>&1 &");' | docker exec -i "$n" sh -c 'cat >/var/www/html/fallo.php'
+docker exec "$n" curl -sf -o /dev/null -m 10 -G --data-urlencode 'c=setsid sh -c "sleep 900; true"' \
+  http://127.0.0.1/fallo.php
+GUION
+  aviso "$1" "$3" T1505.003 "$que" "$2" "$t0" critico \
+    "Posible intruso por la web: una shell dentro del contenedor atalaya-prueba-$RUN"
+  cerrar_contenedor "$2"
+}
+
 limpiar() {
   local funcion
   set +e
@@ -238,6 +272,7 @@ ultima_vez() { # ultima_vez escenario: que no se repita antes de repetir_tras
 
 deshacer_endurecido() { # todo lo de la batería en lab-debian; se puede lanzar dos veces sin romper nada
   cerrar_web "$DEBIAN"
+  cerrar_contenedor "$DEBIAN"
   como_root "$DEBIAN" "$RUN" "${PRELOAD:-no}" <<'GUION'
 systemctl start fail2ban
 fail2ban-client unban --all >/dev/null 2>&1
@@ -318,6 +353,8 @@ GUION
 
   # D9 a D11. Entrar por la web (ADR 0023). Antes que lo demás: después, el atacante ya es root.
   web_atacada $e "$obj" D9 D10 D11
+  # D12. Lo mismo, con la web en un contenedor (ADR 0024).
+  contenedor_atacado $e "$obj" D12
 
   # D4. Parar fail2ban (T1562.001): aviso urgente. Se vuelve a arrancar después del aviso.
   t0=$(ahora_en "$obj")
@@ -367,6 +404,7 @@ con_clave() { # con_clave IP_ATACANTE IP_OBJETIVO orden: una orden como victima,
 
 deshacer_descuidado() { # todo lo de la batería en lab-ubuntu y en lab-debian
   cerrar_web "$UBUNTU"
+  cerrar_contenedor "$UBUNTU"
   como_root "$UBUNTU" "$RUN" <<'GUION'
 pkill -u victima
 fail2ban-client unban --all >/dev/null 2>&1
@@ -455,6 +493,8 @@ echo "no acierta"'
 
   # U7 a U9. Entrar por la web (ADR 0023).
   web_atacada $e "$obj" U7 U8 U9
+  # U10. Lo mismo, con la web en un contenedor (ADR 0024).
+  contenedor_atacado $e "$obj" U10
 
   # U6. Un minero (T1496): 10 procesos que gastan CPU; aviso urgente cuando la media de 15 minutos pasa del umbral.
   t0=$(ahora_en "$obj")
