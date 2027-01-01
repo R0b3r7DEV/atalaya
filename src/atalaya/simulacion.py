@@ -152,7 +152,7 @@ def leer(carpeta: str, horas: int, ahora: datetime, journalctl=None, hacer_foto=
     if leidos.web.activa:  # también lo mira atalaya-procesos (ADR 0023)
         try:
             lote.web = lotes._web(json.loads(json.dumps(hacer_web(leidos.web))))
-            resultado.web = ", ".join(lote.web["servicios"]) or "no hay ninguno"
+            resultado.web = web.decir(lote.web["servicios"]) or "no hay ninguno"
         except (OSError, ValueError, lotes.LoteInvalido) as error:
             resultado.web = "no se sabe"
             resultado.problemas.append(limpiar(f"servicios web: {error}", 300))

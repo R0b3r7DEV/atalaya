@@ -105,6 +105,7 @@ class Leer(ConJournalctl):
         base = "[foto]\nactiva = no\n[medidas]\nactiva = no\n"
         for texto, hacer, dice, problemas in (
             (base, lambda web: {**WEB, "servicios": []}, "no hay ninguno", 0),
+            (base, lambda web: {**WEB, "servicios": ["nginx.service", "docker:tienda"]}, "nginx.service, contenedor tienda", 0),
             (base + "[web]\nactiva = no\n", roto, "no se mira", 0), (base, roto, "no se sabe", 1)):
             self.escribir("conf/atalaya.conf", texto)
             leido, _ = s.leer(os.path.join(self.carpeta, "conf"), 24, AHORA, self.journalctl, None, None, self.yo,

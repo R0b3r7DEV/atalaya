@@ -45,7 +45,7 @@ DEL_SISTEMA = CARPETAS + ("/opt/", "/usr/local/")
 _PROGRAMA = re.compile(r"/[A-Za-z0-9._+/-]{1,150}")
 _USUARIO = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\$?")
 _UID = re.compile(r"^Uid:\t\d+\t(\d+)\t", re.M)
-_CONTENEDOR = re.compile(r"/(?:docker-|docker/|libpod-|cri-containerd-)")
+_DE_OTRO = re.compile(r"/(?:libpod-|cri-containerd-)")  # Podman y Kubernetes
 _ESTABLECIDA, _ESCUCHA = "01", "0A"
 
 
@@ -77,15 +77,25 @@ def _servicio(cgroup: str) -> "str | None":
     return None
 
 
-def hay_contenedores(proc: str = PROC) -> bool:
-    """Si hay algún contenedor en marcha: lo que corre dentro no se mira todavía, y «comprobar» lo dice."""
+def contenedores_en_marcha(proc: str = PROC, raiz: str = "/") -> "tuple[list[str], bool]":
+    """(los nombres de los de Docker, si hay de otra clase, que no se miran). Para «comprobar»."""
+    de_docker, otros = set(), False
     for pid in (n for n in os.listdir(proc) if n.isdigit()):
         try:
-            if _CONTENEDOR.search(_leer(os.path.join(proc, pid, "cgroup"), 64 * 1024)):
-                return True
+            cgroup = _leer(os.path.join(proc, pid, "cgroup"), 64 * 1024)
         except OSError:
             continue
-    return False
+        cual = contenedores.identidad(cgroup)
+        if cual:
+            de_docker.add(cual)
+        else:
+            otros = otros or _DE_OTRO.search(cgroup) is not None
+    return sorted(contenedores.nombres(de_docker, raiz).values()), otros
+
+
+def decir(servicios: "list[str]") -> str:
+    """«nginx.service, contenedor tienda»."""
+    return ", ".join(f"contenedor {s.removeprefix(DE_DOCKER)}" if s.startswith(DE_DOCKER) else s for s in servicios)
 
 
 def _proceso(proc: str, pid: str) -> "Proceso | None":

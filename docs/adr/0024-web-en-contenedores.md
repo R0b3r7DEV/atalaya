@@ -35,8 +35,15 @@ cada proceso se sigue su cadena de padres hasta salir del contenedor:
 El principal es el más antiguo de los que cuelgan de fuera. Un proceso que pierde a su padre pasa a colgar del principal:
 por eso `setsid` y `nohup` no sirven para parecer `docker exec`.
 
-En una aplicación propia, lo que arranca en los primeros 10 segundos cuenta como suyo, igual que en el ADR 0023. En un
-servidor web conocido, no: sería un rato sin vigilar después de cada reinicio.
+En una aplicación propia, una shell que arranca en los primeros 10 segundos cuenta como suya, igual que en el ADR 0023.
+En un servidor web conocido, no: sería un rato sin vigilar después de cada reinicio.
+
+Un intérprete (Python, Perl, Ruby) que arranca con el contenedor también es de la aplicación, y los que salgan después
+con esa misma ruta: gunicorn y supervisord renuevan sus procesos.
+
+Los usuarios de un contenedor salen por su número (`uid33`) y nunca se juntan con los del servidor. El 1000 de dentro
+suele ser otra persona fuera, y un `sudo` suyo fallido parecería de la web. Lo que cuelga de `user.slice` no cuenta como
+contenedor: ahí cualquier usuario puede crear un grupo con el nombre que quiera.
 
 En las conexiones cuentan todas las del contenedor, también las de root, porque su red es solo suya. Si usa la red del
 servidor, cuentan solo las del usuario de la web.
@@ -49,8 +56,8 @@ dentro, y `nobody` no puede salir hacia arriba.
 
 ### El aviso
 
-El mismo del ADR 0023, con el nombre del contenedor y sus órdenes: `docker top` para mirar, `docker stop` para cortar
-y no usar `docker rm`, que borra las pruebas.
+El mismo del ADR 0023, con el nombre del contenedor y sus órdenes: `docker pause` para cortar y no usar
+`docker compose down`. `pause` lo congela con todo dentro; `stop` borra los contenedores creados con `--rm`.
 
 ## Por qué
 
@@ -69,6 +76,7 @@ y no usar `docker rm`, que borra las pruebas.
 - **`su` dentro de un contenedor no se ve.** No llega al registro del servidor.
 - **En Alpine casi todo es `busybox`:** un `sleep` o un `crond` se ve igual que una shell. Si dura más de 10 segundos en
   un contenedor con servidor web, avisará hasta que se ponga en `ignorar`, y entonces tampoco se verá ahí una shell.
+- **Un atacante que use el mismo intérprete que la aplicación** (otro `python3` en una web de Python) no se ve.
 - **Una shell que el administrador deje suelta** con `setsid` dentro de `docker exec` parecerá la de un atacante.
 - **Quien cambie lo que ejecuta la comprobación de salud** puede correr dentro de ella sin que se vea, mientras dure. Lo
   que deje corriendo después sí se ve.

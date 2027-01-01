@@ -99,6 +99,36 @@ fuente = sudo_journald
 unidad = sudo
 ```
 
+## Si la web está en Docker
+
+Un contenedor con nginx, Apache, php-fpm o Caddy dentro se vigila solo. Sale así en `comprobar`:
+
+```text
+  bien   Webs vigiladas: nginx.service, contenedor tienda.
+  nota   Contenedores que no se vigilan: base, cola. Si alguno es una web, ponlo en contenedores, en la sección [web].
+```
+
+Una aplicación propia (Node, Python…) se añade por el nombre de su contenedor. Vale `*`, porque Compose los numera:
+
+```ini
+[web]
+contenedores = tienda-web-*, api
+```
+
+- **Ve** una shell, un programa temporal o ya borrado y una conexión a un puerto raro. Los `.php` de las subidas, solo si
+  están en una carpeta de `/var/www` o `/srv` del servidor.
+- **Lo que abres con `docker exec` no avisa**, ni las comprobaciones de salud. Si dentro dejas algo corriendo y sales, sí.
+- **El usuario sale por su número** (`uid33`): las cuentas del contenedor no son las del servidor.
+- **Corta con `docker pause`**, como dice el aviso. Lo congela con todo dentro; `docker unpause` lo vuelve a poner en
+  marcha. `docker stop` borra los contenedores creados con `--rm`, y `docker compose down`, todos: se pierden las pruebas.
+- **En un contenedor con Alpine puede haber avisos falsos.** Casi todos sus programas son el mismo, `busybox`, y una tarea
+  larga se ve igual que una shell. Si la ignoras, en ese contenedor tampoco verás una shell de verdad:
+
+```ini
+[regla.acceso_web]
+ignorar = docker:tienda:busybox
+```
+
 ## Avisos falsos
 
 **Una tarea larga que lanza la web** (convertir vídeos, un CGI en Perl). Dile qué programa es normal, y en qué servicio:
@@ -146,7 +176,10 @@ Después de cualquier cambio, `sudo atalaya comprobar`.
 - **Un `.php` fuera de las subidas,** en un tema o un plugin por ejemplo: ahí los pone cada actualización.
 - **Un `.php` de las subidas que ya estaba y cambia.** Las cachés lo hacen todo el tiempo.
 - **Un `.php` que se sube, se usa y se borra en menos de 15 minutos.** Puedes bajar el plazo: `subidas_cada = 5m`.
-- **Los contenedores** (Docker, Podman). Si hay alguno en marcha, `comprobar` lo dice.
+- **Los contenedores que no son de Docker** (Podman, Kubernetes). Si hay alguno, `comprobar` lo dice.
+- **Dentro de un contenedor,** los intentos de `su` y `sudo`, que no llegan al registro del servidor, y un intérprete igual
+  al de la aplicación: otro `python3` en una web hecha con Python.
+- **Un contenedor con `--privileged` o con el socket de Docker dentro.** Quien entra en él controla el servidor.
 - **Los servicios de usuario** (`systemctl --user`) y lo que se lanza a mano en una sesión, como `node app.js` dentro de
   `tmux`. Una web tiene que ser un servicio del sistema.
 - **Lo que la web deje en su `crontab`.** Corre dentro de `cron`, no de la web. El cambio en el `crontab` sí avisa.

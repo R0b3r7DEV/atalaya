@@ -22,7 +22,8 @@ Lo que instala apt no cuenta: la foto lo distingue con las huellas de dpkg.
 Cada minuto mira si alguien ha entrado por la web: una shell o un programa raro
 dentro del servicio web, un sudo o un su fallidos de su usuario, o una conexión
 suya a un puerto raro. nginx, Apache, php\-fpm y Caddy se reconocen solos; una
-aplicación propia se añade en la sección [web]. No mira dentro de los contenedores.
+aplicación propia se añade en la sección [web]. También mira dentro de
+los contenedores de Docker que llevan un servidor web; los demás, en contenedores.
 Cada 15 minutos busca, como nobody, programas nuevos (.php y parecidos) en las
 carpetas de subidas de /var/www y /srv: ahí van fotos y documentos.
 Avisa por correo de lo urgente, y manda un parte diario y un

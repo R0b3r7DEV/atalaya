@@ -166,17 +166,20 @@ class Servicios(ConProc):
 
 
 class Contenedores(ConProc):
-    def test_si_hay_alguno_en_marcha(self):
+    def test_los_que_hay_en_marcha(self):
+        """ADR 0024: los de Docker, por su nombre; de los demás, solo si hay."""
         self.fpm()
-        self.assertFalse(web.hay_contenedores(self.proc))
-        for cgroup in ("0::/system.slice/docker-abc.scope\n", "0::/docker/abc\n",
-                       "0::/machine.slice/libpod-abc.scope/container\n", "0::/system.slice/w.service/libpod-payload-a\n",
+        self.assertEqual(web.contenedores_en_marcha(self.proc, self.carpeta), ([], False))
+        for cgroup in ("0::/machine.slice/libpod-abc.scope/container\n", "0::/system.slice/w.service/libpod-payload-a\n",
                        "0::/kubepods.slice/cri-containerd-abc.scope\n"):
             self.proceso(900, "/usr/bin/x", cgroup)
             with self.subTest(cgroup=cgroup):
-                self.assertTrue(web.hay_contenedores(self.proc))
+                self.assertEqual(web.contenedores_en_marcha(self.proc, self.carpeta), ([], True))
         self.proceso(900, "/usr/bin/dockerd", "0::/system.slice/docker.service\n")
-        self.assertFalse(web.hay_contenedores(self.proc))
+        for pid, cual in ((901, "b2"), (902, "b2"), (903, "a1")):
+            self.proceso(pid, "/usr/bin/x", f"0::/docker/{cual * 32}\n")
+        self.escribir(f"var/lib/docker/containers/{'b2' * 32}/config.v2.json", '{"Name": "/base"}')
+        self.assertEqual(web.contenedores_en_marcha(self.proc, self.carpeta), (["a1" * 6, "base"], False))
 
 
 class Procesos(ConProc):
