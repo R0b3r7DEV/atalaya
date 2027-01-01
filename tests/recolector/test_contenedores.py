@@ -102,6 +102,18 @@ class Juzgar(unittest.TestCase):
         procesos = [proceso(100, PYTHON, SHIM), proceso(101, NGINX, 100, 1), proceso(102, PYTHON, 100, 500)]
         self.assertEqual(self.mirar(procesos), [])
 
+    def test_interprete_del_atacante_recien_arrancado(self):
+        # Entrar por la web solo se puede cuando ya ha arrancado: un perl posterior al servidor no es de la aplicación, ni
+        # disculpa a los que vengan detrás.
+        perl = [proceso(200, "/usr/bin/perl", 100, 6), proceso(201, "/usr/bin/perl", 100, 9000)]
+        self.assertEqual(self.mirar(self.nginx(*perl)), [200, 201])
+        self.assertEqual(self.mirar(self.nginx(*perl), propia=True), [200, 201])
+
+    def test_gunicorn_antes_que_nginx(self):
+        procesos = [proceso(100, SH, SHIM), proceso(101, PYTHON, 100, 1), proceso(102, NGINX, 100, 2),
+                    proceso(103, PYTHON, 101, 3), proceso(104, PYTHON, 101, 9000)]
+        self.assertEqual(self.mirar(procesos), [])
+
     def test_shell_a_los_5_segundos(self):
         # Con un servidor conocido no hay tregua: si no, bastaría con esperar a que el contenedor se reinicie.
         self.assertEqual(self.mirar(self.nginx(proceso(200, SH, 101, 5))), [200])

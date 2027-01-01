@@ -94,12 +94,16 @@ def juzgar(procesos: "list[Proceso]", propia: bool, vivos: "frozenset[int]") -> 
         arriba = _de_arriba(proceso, suyos)
         if proceso is not principal and (arriba is None or arriba.pid not in ajenos):
             dentro.append(proceso)
-    conocido = any(SERVIDOR.fullmatch(p.nombre) for p in [principal, *dentro])
+    servidores = [p.inicio for p in [principal, *dentro] if SERVIDOR.fullmatch(p.nombre)]
+    conocido = bool(servidores)
     if not conocido and not propia:
         return False, []
     limite = principal.inicio + ARRANQUE * os.sysconf("SC_CLK_TCK")
-    # gunicorn o supervisord renuevan sus procesos de Python: cuentan como suyos todos los de esa ruta.
-    interpretes = {p.ruta for p in [principal, *dentro] if p.inicio <= limite and INTERPRETE.fullmatch(p.nombre)
+    # gunicorn o supervisord renuevan sus procesos de Python: cuentan como suyos todos los de esa ruta. Junto a un
+    # servidor conocido, solo si ya estaban cuando arrancó: quien entra por la web entra después.
+    limite_interprete = min([limite, *servidores])
+    interpretes = {p.ruta for p in [principal, *dentro]
+                   if p.inicio <= limite_interprete and INTERPRETE.fullmatch(p.nombre)
                    and not p.ruta.startswith(TEMPORALES)}
 
     def es_suyo(proceso: Proceso) -> bool:

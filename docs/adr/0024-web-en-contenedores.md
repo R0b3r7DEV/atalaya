@@ -39,7 +39,8 @@ En una aplicación propia, una shell que arranca en los primeros 10 segundos cue
 En un servidor web conocido, no: sería un rato sin vigilar después de cada reinicio.
 
 Un intérprete (Python, Perl, Ruby) que arranca con el contenedor también es de la aplicación, y los que salgan después
-con esa misma ruta: gunicorn y supervisord renuevan sus procesos.
+con esa misma ruta: gunicorn y supervisord renuevan sus procesos. Junto a un servidor web conocido, solo si arrancó antes
+que él: quien entra por la web entra después, también en los primeros segundos tras un reinicio.
 
 Los usuarios de un contenedor salen por su número (`uid33`) y nunca se juntan con los del servidor. El 1000 de dentro
 suele ser otra persona fuera, y un `sudo` suyo fallido parecería de la web. Lo que cuelga de `user.slice` no cuenta como
