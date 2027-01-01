@@ -196,6 +196,17 @@ def entradas(lista, ejecutar=_ejecutar) -> "list[Resultado]":
     return resultados
 
 
+def sin_sudo(lista, ajustes_web) -> "list[Resultado]":
+    """Si se vigila la web, que alguna entrada lea lo de sudo y su: un atalaya.conf de antes no la trae (ADR 0023)."""
+    if not ajustes_web.activa or any(entrada.unidad == SUDO for entrada in lista):
+        return []
+    return [Resultado(AVISO, (
+        "Ninguna entrada lee los intentos de sudo y su: si los hace el usuario de la web, no saldrá ningún aviso. "
+        "Añade en un fichero de /etc/atalaya/conf.d/ la sección [entrada.sudo], con tipo = journald, "
+        "fuente = sudo_journald y unidad = sudo, cada cosa en su línea (docs/web.md)."
+    ))]
+
+
 def webs(ajustes_web, mirar=None, contenedores=None) -> "list[Resultado]":
     """Qué servicios web se vigilan por dentro y qué se queda fuera (ADR 0023). No dice si hay algo raro: eso avisa."""
     from .recolector import web
@@ -631,7 +642,7 @@ def comprobar(carpeta: str = CONFIG, datos: str = DATOS, hoy: "date | None" = No
     try:
         leidos = ajustes.leer_todo(carpeta)
         lista = leidos.entradas
-        resultados += entradas(lista) + webs(leidos.web) + subidas(leidos.web)
+        resultados += entradas(lista) + sin_sudo(lista, leidos.web) + webs(leidos.web) + subidas(leidos.web)
     except (ErrorConfiguracion, OSError, FicheroInseguro):
         lista = []  # los errores, con todo detalle, salen de la comprobación como atalaya
     try:

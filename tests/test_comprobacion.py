@@ -149,6 +149,20 @@ class Entradas(ConCarpeta):
         self.assertEqual(resultado.nivel, "bien")
         self.assertEqual(pedidos[0][-2:], ["_COMM=sudo", "_COMM=su"])
 
+    def test_sin_la_entrada_de_sudo_avisa(self):
+        # Quien actualiza y conserva su atalaya.conf de antes no la tiene, y no se entera (ADR 0023).
+        ssh = Entrada("ssh", "journald", "ssh_journald", unidad="ssh.service")
+        [resultado] = c.sin_sudo([ssh], Web())
+        self.assertEqual(resultado.nivel, "aviso")
+        for trozo in ("[entrada.sudo]", "tipo = journald", "fuente = sudo_journald", "unidad = sudo", "conf.d"):
+            self.assertIn(trozo, resultado.texto)
+        self.assertEqual(niveles(c.sin_sudo([], Web())), ["aviso"])
+
+    def test_con_la_entrada_de_sudo_o_sin_vigilar_la_web_no_avisa(self):
+        # Vale con cualquier nombre: lo que cuenta es lo que lee.
+        self.assertEqual(c.sin_sudo([Entrada("otra", "journald", "sudo_journald", unidad="sudo")], Web()), [])
+        self.assertEqual(c.sin_sudo([], Web(activa=False)), [])
+
 
 class Nftables(unittest.TestCase):
     def test_la_regla_con_el_prefijo(self):
