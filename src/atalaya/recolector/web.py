@@ -27,42 +27,23 @@ from atalaya.nucleo import systemd
 from atalaya.nucleo.contratos import contiene_ip, unidad_con_ip
 
 from .ajustes import Web
-from .procesos import BORRADO, CARPETAS, PROC, SERVICIO, _leer, sin_ip
+from .procesos import (ARRANQUE, BORRADO, CARPETAS, INTERPRETE, PROC, SERVICIO, SERVIDOR, SHELL, TEMPORALES, Proceso,
+                       _leer, sin_ip)
 
 NADA = {"servicios": [], "usuarios": [], "procesos": [], "conexiones": []}
 ESPERA = 10    # segundos entre las dos miradas
-ARRANQUE = 10  # segundos: lo que arranca con una aplicación propia es suyo (npm deja un «sh -c» toda la vida)
 MAXIMO_PROCESOS = 50000
 MAXIMO_RED = 4 * 1024 * 1024
 MAXIMO = 20            # servicios, procesos y conexiones que salen
 MAXIMO_USUARIOS = 200  # un hosting tiene uno por dominio
 RARO = "(nombre raro)"
-TEMPORALES = ("/tmp/", "/var/tmp/", "/dev/shm/")
 DEL_SISTEMA = CARPETAS + ("/opt/", "/usr/local/")
 
-SERVIDOR = re.compile(r"nginx|apache2|httpd|php-fpm[0-9.]*|caddy|lighttpd|openresty|frankenphp")
-SHELL = re.compile(r"sh|dash|bash|zsh|ksh|busybox|nc|nc\..*|ncat|socat|telnet|(?:python|perl|ruby)[0-9.]*")
-_INTERPRETE = re.compile(r"(?:python|perl|ruby)[0-9.]*")
 _PROGRAMA = re.compile(r"/[A-Za-z0-9._+/-]{1,150}")
 _USUARIO = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\$?")
 _UID = re.compile(r"^Uid:\t\d+\t(\d+)\t", re.M)
 _CONTENEDOR = re.compile(r"/(?:docker-|docker/|libpod-|cri-containerd-)")
 _ESTABLECIDA, _ESCUCHA = "01", "0A"
-
-
-@dataclass(frozen=True)
-class Proceso:
-    pid: int
-    servicio: str
-    ruta: str      # el programa, sin « (deleted)»
-    borrado: bool
-    uid: int
-    padre: int
-    inicio: int    # en tics desde que arrancó el servidor
-
-    @property
-    def nombre(self) -> str:
-        return os.path.basename(self.ruta)
 
 
 @dataclass(frozen=True)
@@ -165,7 +146,7 @@ def _suyos(procesos: "list[Proceso]", principal: "Proceso | None",
     limite = primero.inicio + ARRANQUE * os.sysconf("SC_CLK_TCK")
     # Si la aplicación arranca con un guion, su shell es solo esa: otra igual, después, sí cuenta. Un python o un ruby
     # sí renueva sus procesos (gunicorn, puma), y se disculpan todos los de su ruta.
-    unica = SHELL.fullmatch(primero.nombre) and not _INTERPRETE.fullmatch(primero.nombre)
+    unica = SHELL.fullmatch(primero.nombre) and not INTERPRETE.fullmatch(primero.nombre)
     suyos = [p for p in procesos if p.pid == primero.pid or primero.inicio <= p.inicio <= limite
              or (p.ruta == primero.ruta and not unica)]
     return suyos, [p for p in procesos if p not in suyos]

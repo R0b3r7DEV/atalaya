@@ -19,6 +19,7 @@ cargar un fichero con el nombre que quiera): solo salen los nombres que pasan un
 
 import os
 import re
+from dataclasses import dataclass
 
 from atalaya.nucleo.contratos import unidad_con_ip
 
@@ -32,6 +33,27 @@ MAXIMO_PROCESOS = 10000
 MAXIMO_MAPS = 4 * 1024 * 1024
 MAXIMO_SERVICIOS = 50
 MAXIMO_FICHEROS = 10
+# Lo que corre en un servidor web y lo que no (ADR 0023 y 0024): lo usan web.py y contenedores.py.
+ARRANQUE = 10  # segundos: lo que arranca con una aplicación propia es suyo (npm deja un «sh -c» toda la vida)
+TEMPORALES = ("/tmp/", "/var/tmp/", "/dev/shm/")
+SERVIDOR = re.compile(r"nginx|apache2|httpd|php-fpm[0-9.]*|caddy|lighttpd|openresty|frankenphp")
+SHELL = re.compile(r"sh|dash|bash|zsh|ksh|busybox|nc|nc\..*|ncat|socat|telnet|(?:python|perl|ruby)[0-9.]*")
+INTERPRETE = re.compile(r"(?:python|perl|ruby)[0-9.]*")
+
+
+@dataclass(frozen=True)
+class Proceso:
+    pid: int
+    servicio: str
+    ruta: str      # el programa, sin « (deleted)»
+    borrado: bool
+    uid: int
+    padre: int
+    inicio: int    # en tics desde que arrancó el servidor
+
+    @property
+    def nombre(self) -> str:
+        return os.path.basename(self.ruta)
 
 
 def _leer(ruta: str, maximo: int) -> str:
