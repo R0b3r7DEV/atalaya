@@ -31,6 +31,14 @@ class Web(ConCarpeta):
         self.assertEqual(self.leer("[web]\nsubidas_ignorar = /srv/d/files/php/twig/*, /srv/a b/x.php\n").subidas_ignorar,
                          ("/srv/d/files/php/twig/*", "/srv/a b/x.php"))
 
+    def test_contenedores(self):
+        self.assertEqual(self.leer().contenedores, ())
+        self.assertEqual(self.leer("[web]\ncontenedores = tienda, api-*, *_web.1\n").contenedores,
+                         ("tienda", "api-*", "*_web.1"))
+        for malo in ("a b", "-tienda", "/tienda", "tienda:1", "a" * 129, ", ".join(f"c{n}" for n in range(21))):
+            with self.subTest(malo=malo[:20]), self.assertRaises(ErrorConfiguracion):
+                self.leer(f"[web]\ncontenedores = {malo}\n")
+
     def test_sin_mirar_la_web_tampoco_las_subidas(self):
         self.assertFalse(self.leer("[web]\nactiva = no\n").subidas)
 

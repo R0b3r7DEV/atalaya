@@ -129,10 +129,11 @@ class Capas(ConCarpeta):
     def test_web(self):
         subidas = {"subidas": True, "subidas_cada": 900, "carpetas_subidas": (), "subidas_ignorar": ()}
         self.assertEqual(self.cargar()["web"],
-                         {"activa": True, "servicios": (), "puertos_normales": PUERTOS, **subidas})
+                         {"activa": True, "servicios": (), "contenedores": (), "puertos_normales": PUERTOS, **subidas})
         self.escribir("atalaya.conf", "[web]\nservicios = app.service, node@1.service\npuertos_normales = 443, 8443\n")
         self.assertEqual(self.cargar()["web"], {
-            "activa": True, "servicios": ("app.service", "node@1.service"), "puertos_normales": (443, 8443),
+            "activa": True, "servicios": ("app.service", "node@1.service"), "contenedores": (),
+            "puertos_normales": (443, 8443),
             **subidas,
         })
 

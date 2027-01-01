@@ -32,7 +32,8 @@ class Identidad(unittest.TestCase):
             self.assertIsNone(c.identidad(cgroup))
 
     def test_podman_y_kubernetes_no(self):
-        for cgroup in (f"0::/machine.slice/libpod-{A}.scope/container\n", f"0::/kubepods.slice/cri-containerd-{A}.scope\n",
+        for cgroup in (f"0::/machine.slice/libpod-{A}.scope/container\n",
+                       f"0::/kubepods.slice/cri-containerd-{A}.scope\n",
                        "0::/system.slice/docker.service\n", "0::/system.slice/docker-abc.scope\n", "0::/\n", "",
                        f"0::/docker/{A}x\n", "0::/docker\n"):
             with self.subTest(cgroup=cgroup):
