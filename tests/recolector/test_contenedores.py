@@ -1,7 +1,10 @@
 import json
 import os
+import time
 import unittest
+from dataclasses import replace
 
+from atalaya.analizador import lotes
 from atalaya.recolector import contenedores as c
 from atalaya.recolector.procesos import Proceso
 from tests.ayuda import ConCarpeta
@@ -14,7 +17,8 @@ NODE = "/usr/local/bin/node"
 
 
 def proceso(pid, ruta, padre, segundo=0.0, borrado=False, uid=33):
-    return Proceso(pid, "", ruta, borrado, uid, padre, 1000 + int(segundo * TIC))
+    # El 100 es siempre el principal: dentro del contenedor, el proceso 1.
+    return Proceso(pid, "", ruta, borrado, uid, padre, 1000 + int(segundo * TIC), pid == 100)
 
 
 class Identidad(unittest.TestCase):
@@ -55,6 +59,18 @@ class Nombres(ConCarpeta):
             self.config(A, contenido)
             with self.subTest(contenido=contenido[:30]):
                 self.assertEqual(c.nombres([A], self.carpeta), {A: A[:12]})
+
+    def test_el_analizador_acepta_todos_los_nombres(self):
+        # Uno que no acepte tira el lote entero, y deja sin vigilar todas las webs, también las del servidor.
+        for nombre in ("10.0.0.5.nip.io", "web-10.0.0.5.example.com", "a.192.0.2.7.", "192.0.2.7.service", "web-1.2.3",
+                       "abcd", "a.b_c-d", "x" * 128):
+            self.config(A, json.dumps({"Name": "/" + nombre}))
+            servicio = "docker:" + c.nombres([A], self.carpeta)[A]
+            with self.subTest(nombre=nombre):
+                self.assertNotRegex(servicio, r"10\.0\.0\.5|192\.0\.2\.7")
+                lotes._web({"servicios": [servicio], "usuarios": [], "procesos": [], "conexiones": []})
+        self.config(A, '{"Name": "/web-1.2.3"}')
+        self.assertEqual(c.nombres([A], self.carpeta), {A: "web-1.2.3"})
 
     def test_config_que_es_un_enlace(self):
         otro = self.escribir("otro.json", '{"Name": "/otro"}')
@@ -121,6 +137,34 @@ class Juzgar(unittest.TestCase):
         node = [proceso(100, SH, SHIM), proceso(101, NODE, 100, 1), proceso(102, SH, 101, 5)]
         self.assertEqual(self.mirar(node, propia=True), [])
         self.assertEqual(self.mirar(node + [proceso(200, SH, 101, 60)], propia=True), [200])
+
+    def test_guion_de_arranque_junto_al_servidor(self):
+        # El nginx con certbot de muchos Compose: un bucle que se queda, y después el servidor.
+        bucle = [proceso(100, SH, SHIM), proceso(101, SH, 100, 0.01), proceso(102, NGINX, 100, 0.02)]
+        self.assertEqual(self.mirar(bucle), [])
+        # Con «exec», el servidor es el propio guion y conserva su hora: cuenta la de su primer trabajador.
+        conexec = [proceso(100, NGINX, SHIM), proceso(101, SH, 100, 0.01), proceso(102, NGINX, 100, 0.02)]
+        self.assertEqual(self.mirar(conexec), [])
+        # La de después es de otro, aunque sea la misma shell; y lo temporal o borrado, siempre.
+        otra = [proceso(200, SH, 101, 5), proceso(201, "/tmp/sh", 100, 0.01), proceso(202, SH, 100, 0.01, True)]
+        self.assertEqual(self.mirar(bucle + otra), [200, 201, 202])
+        self.assertEqual(self.mirar(conexec + otra), [200, 201, 202])
+        # Un servidor de un solo proceso no da más referencia que la suya.
+        solo = [proceso(100, "/usr/bin/caddy", SHIM), proceso(200, SH, 100, 3)]
+        self.assertIn(200, self.mirar(solo))
+
+    def test_sin_su_propio_espacio_de_procesos(self):
+        # Con --pid=host, lo que pierde a su padre cuelga de fuera, igual que docker exec: no se distinguen, y se mira.
+        nginx = [replace(p, inicial=False) for p in self.nginx()]
+        self.assertEqual(self.mirar(nginx + [proceso(200, SH, SHIM, 60)]), [200])
+
+    def test_cadena_larga(self):
+        # Quien está dentro puede encadenar miles de procesos para que la pasada no acabe a tiempo.
+        largo = 20000
+        cadena = [proceso(1000 + n, SH, 999 + n if n else 101, 60) for n in range(largo)]
+        antes = time.process_time()
+        self.assertEqual(len(self.mirar(self.nginx(*reversed(cadena)))), largo)
+        self.assertLess(time.process_time() - antes, 1.5)
 
     def test_temporal_en_los_primeros_segundos(self):
         # La tregua es para las shells: un programa de /tmp, o borrado, se mira siempre.

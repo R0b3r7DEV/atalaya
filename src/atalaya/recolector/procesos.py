@@ -50,6 +50,7 @@ class Proceso:
     uid: int
     padre: int
     inicio: int    # en tics desde que arrancó el servidor
+    inicial: bool = False  # es el proceso 1 de un espacio de procesos propio (el principal de un contenedor)
 
     @property
     def nombre(self) -> str:

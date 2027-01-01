@@ -39,13 +39,15 @@ MAXIMO_RED = 4 * 1024 * 1024
 MAXIMO = 20            # servicios, procesos y conexiones que salen
 MAXIMO_USUARIOS = 200  # un hosting tiene uno por dominio
 RARO = "(nombre raro)"
-DE_DOCKER = "docker:"  # delante del nombre de un contenedor, donde iría el del servicio
+DE_DOCKER = contenedores.DE_DOCKER
 DEL_SISTEMA = CARPETAS + ("/opt/", "/usr/local/")
 
 _PROGRAMA = re.compile(r"/[A-Za-z0-9._+/-]{1,150}")
 _USUARIO = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\$?")
 _UID = re.compile(r"^Uid:\t\d+\t(\d+)\t", re.M)
-_DE_OTRO = re.compile(r"/(?:libpod-|cri-containerd-)")  # Podman y Kubernetes
+_INICIAL = re.compile(r"^NSpid:\t[\d\t]+\t1$", re.M)  # su número en cada espacio, del de fuera al suyo
+# Podman, Kubernetes, containerd con nerdctl y Docker sin root, que va en la sesión de su usuario.
+_DE_OTRO = re.compile(r"/(?:libpod-|cri-containerd-|nerdctl-|docker-[0-9a-f]{64}\.scope|docker/[0-9a-f]{64})")
 _ESTABLECIDA, _ESCUCHA = "01", "0A"
 
 
@@ -112,11 +114,12 @@ def _proceso(proc: str, pid: str) -> "Proceso | None":
         ruta = os.readlink(os.path.join(base, "exe"))
         # Detrás del nombre, que va entre paréntesis y puede llevar cualquier cosa: estado, padre… y el inicio (el 22).
         campos = _leer(os.path.join(base, "stat"), 4096).rpartition(")")[2].split()
-        uid = _UID.search(_leer(os.path.join(base, "status"), 64 * 1024))
+        estado = _leer(os.path.join(base, "status"), 64 * 1024)
+        uid = _UID.search(estado)
         if uid is None:
             return None
         return Proceso(int(pid), servicio, ruta.removesuffix(BORRADO), ruta.endswith(BORRADO), int(uid[1]),
-                       int(campos[1]), int(campos[19]))
+                       int(campos[1]), int(campos[19]), _INICIAL.search(estado) is not None)
     except (OSError, ValueError, IndexError):
         return None
 

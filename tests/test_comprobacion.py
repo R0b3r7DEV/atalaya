@@ -425,6 +425,17 @@ class Webs(unittest.TestCase):
         self.assertIn("c19 y 10 más. Si", muchos)
         self.assertNotIn("c20", muchos)
 
+    def test_muchas_webs_en_contenedores(self):
+        # El lote lleva 20 como mucho: de los demás no se puede decir que no se vigilen.
+        textos = [t for _, t in self.mirar([f"docker:c{n:02}" for n in range(20)], ([f"c{n:02}" for n in range(30)], False))]
+        self.assertFalse([t for t in textos if "que no se vigilan" in t])
+        self.assertIn("solo salen 20", textos[1])
+
+    def test_contenedor_configurado_y_nombres_que_no_se_leen(self):
+        [_, (nivel, texto), _] = self.mirar(["nginx.service"], (["a1b2c3d4e5f6"], False), contenedores=("tienda",))
+        self.assertEqual(nivel, "aviso")
+        self.assertIn("identificador", texto)
+
     def test_contenedores_que_no_son_de_docker(self):
         [_, (nivel, texto)] = self.mirar(["nginx.service"], ([], True))
         self.assertEqual(nivel, "nota")

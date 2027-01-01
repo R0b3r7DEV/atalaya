@@ -129,6 +129,13 @@ contenedores = tienda-web-*, api
 ignorar = docker:tienda:busybox
 ```
 
+- **Con varios programas dentro** pasa lo mismo con una tarea de `cron` de más de 10 segundos y con la shell o el Python que
+  arranque después del servidor web. Lo que ya estaba cuando el servidor arrancó cuenta como tuyo.
+- **Con `--pid=host` o `--network host`** el contenedor no está separado del todo: avisará también de tus shells de
+  `docker exec`, o de una conexión de un usuario del servidor con el mismo número. Mejor no usarlos en una web.
+- **Si `comprobar` enseña un identificador en vez del nombre** (`a1b2c3d4e5f6`), Docker guarda sus datos en otra carpeta o el
+  nombre lleva una IP. Se vigila igual, pero en `contenedores` hay que poner ese identificador, que cambia al recrearlo.
+
 ## Avisos falsos
 
 **Una tarea larga que lanza la web** (convertir vídeos, un CGI en Perl). Dile qué programa es normal, y en qué servicio:
@@ -176,7 +183,8 @@ Después de cualquier cambio, `sudo atalaya comprobar`.
 - **Un `.php` fuera de las subidas,** en un tema o un plugin por ejemplo: ahí los pone cada actualización.
 - **Un `.php` de las subidas que ya estaba y cambia.** Las cachés lo hacen todo el tiempo.
 - **Un `.php` que se sube, se usa y se borra en menos de 15 minutos.** Puedes bajar el plazo: `subidas_cada = 5m`.
-- **Los contenedores que no son de Docker** (Podman, Kubernetes). Si hay alguno, `comprobar` lo dice.
+- **Los contenedores que no son del Docker del sistema** (Podman, Kubernetes, containerd o un Docker sin root). Si hay
+  alguno, `comprobar` lo dice.
 - **Dentro de un contenedor,** los intentos de `su` y `sudo`, que no llegan al registro del servidor, y un intérprete igual
   al de la aplicación: otro `python3` en una web hecha con Python.
 - **Un contenedor con `--privileged` o con el socket de Docker dentro.** Quien entra en él controla el servidor.

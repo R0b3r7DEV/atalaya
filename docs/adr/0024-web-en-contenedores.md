@@ -33,14 +33,15 @@ cada proceso se sigue su cadena de padres hasta salir del contenedor:
 | Es el propio proceso principal | El arranque (`sh -c …`) | No |
 
 El principal es el más antiguo de los que cuelgan de fuera. Un proceso que pierde a su padre pasa a colgar del principal:
-por eso `setsid` y `nohup` no sirven para parecer `docker exec`.
+por eso `setsid` y `nohup` no sirven para parecer `docker exec`. Con `--pid=host` o `--pid=container:…` no es así: pasa a
+colgar de fuera, no se distingue de `docker exec`, y ahí se mira todo. También avisará una shell del administrador.
 
 En una aplicación propia, una shell que arranca en los primeros 10 segundos cuenta como suya, igual que en el ADR 0023.
-En un servidor web conocido, no: sería un rato sin vigilar después de cada reinicio.
+Junto a un servidor web conocido, solo si ya estaba cuando el servidor empezó a atender, como el bucle que renueva los
+certificados en muchos `compose`. Quien entra por la web entra después, también en los primeros segundos tras un reinicio.
 
-Un intérprete (Python, Perl, Ruby) que arranca con el contenedor también es de la aplicación, y los que salgan después
-con esa misma ruta: gunicorn y supervisord renuevan sus procesos. Junto a un servidor web conocido, solo si arrancó antes
-que él: quien entra por la web entra después, también en los primeros segundos tras un reinicio.
+Un intérprete (Python, Perl, Ruby) que arranca con el contenedor, con esa misma regla, también es de la aplicación, y los
+que salgan después con su misma ruta: gunicorn y supervisord renuevan sus procesos.
 
 Los usuarios de un contenedor salen por su número (`uid33`) y nunca se juntan con los del servidor. El 1000 de dentro
 suele ser otra persona fuera, y un `sudo` suyo fallido parecería de la web. Lo que cuelga de `user.slice` no cuenta como
@@ -83,7 +84,14 @@ El mismo del ADR 0023, con el nombre del contenedor y sus órdenes: `docker paus
   que deje corriendo después sí se ve.
 - **Un contenedor con `--privileged` o con el socket de Docker dentro** da el control del servidor. Esto no lo evita.
 - **Las subidas que no estén en un volumen** quedan fuera.
-- **Podman, containerd sin Docker y Kubernetes** quedan fuera: no se han probado. `comprobar` lo seguirá diciendo.
+- **Varios programas en un contenedor:** una tarea de `cron` de más de 10 segundos, o una shell o un Python que
+  supervisord lance después del servidor web, avisarán hasta que se pongan en `ignorar`.
+- **Con `--network host`** la red es la de todos. Si en el servidor hay un usuario con el mismo número que el de dentro,
+  una conexión suya se tomará por del contenedor.
+- **Si Docker guarda sus datos en otra carpeta** (`data-root`, `userns-remap`, el paquete de snap) no se leen los nombres.
+  Los servidores conocidos se vigilan igual, con su identificador; una aplicación propia hay que ponerla por él.
+- **Podman, Kubernetes, containerd sin Docker y Docker sin root** quedan fuera: no se han probado. `comprobar` lo seguirá
+  diciendo. Un contenedor con `--cgroup-parent` y el controlador `cgroupfs` tampoco se ve, y ese no lo dice.
 
 ## Comprobado antes de decidir
 

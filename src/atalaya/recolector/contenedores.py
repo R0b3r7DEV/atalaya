@@ -6,7 +6,8 @@ entrado por la web de lo que es normal, siguiendo la cadena de padres hasta sali
 - lo que cuelga del proceso principal es la aplicación, o quien ha entrado por ella;
 - lo que cuelga de otro que viene de fuera es «docker exec»: el administrador, o una comprobación de salud.
 
-Un proceso que se queda sin padre pasa a colgar del principal: ni setsid ni nohup sirven para parecer «docker exec».
+Un proceso que se queda sin padre pasa a colgar del principal: ni setsid ni nohup sirven para parecer «docker exec». Con
+los procesos del servidor (--pid=host) no es así, y ahí se mira todo.
 
 Nunca se habla con Docker. De él solo se lee el nombre de cada contenedor, en /var/lib/docker/containers, donde solo
 escribe root.
@@ -17,11 +18,12 @@ import os
 import re
 from typing import Iterable
 
-from atalaya.nucleo.contratos import contiene_ip
+from atalaya.nucleo.contratos import unidad_con_ip
 from atalaya.nucleo.ficheros import FicheroInseguro, leer_seguro
 
 from .procesos import ARRANQUE, INTERPRETE, SERVIDOR, SHELL, TEMPORALES, Proceso
 
+DE_DOCKER = "docker:"  # delante del nombre de un contenedor, donde iría el del servicio
 CARPETA = "var/lib/docker/containers"
 NOMBRE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 MAXIMO = 200                  # contenedores de los que se lee el nombre
@@ -57,7 +59,8 @@ def _nombre(identidad: str, raiz: str) -> str:
         nombre = datos["Name"].removeprefix("/")
     except (OSError, FicheroInseguro, ValueError, RecursionError, LookupError, TypeError, AttributeError):
         return identidad[:CORTO]
-    return nombre if NOMBRE.fullmatch(nombre) and not contiene_ip(nombre) else identidad[:CORTO]
+    # Con lo mismo que mira el analizador: un nombre que no aceptase tiraría el lote entero, con todas las webs.
+    return nombre if NOMBRE.fullmatch(nombre) and not unidad_con_ip(DE_DOCKER + nombre) else identidad[:CORTO]
 
 
 def nombres(identidades: Iterable[str], raiz: str = "/") -> "dict[str, str]":
@@ -65,16 +68,34 @@ def nombres(identidades: Iterable[str], raiz: str = "/") -> "dict[str, str]":
     return {uno: _nombre(uno, raiz) if i < MAXIMO else uno[:CORTO] for i, uno in enumerate(sorted(identidades))}
 
 
-def _de_arriba(proceso: Proceso, suyos: "dict[int, Proceso]") -> "Proceso | None":
-    """El proceso del contenedor del que cuelga, el que tiene su padre fuera. None si hay un bucle: entre que se lee un
-    proceso y otro, un número se puede haber reutilizado."""
-    vistos = set()
-    while proceso.padre in suyos:
-        if proceso.pid in vistos:
-            return None
-        vistos.add(proceso.pid)
-        proceso = suyos[proceso.padre]
-    return proceso
+def _de_arriba(suyos: "dict[int, Proceso]") -> "dict[int, int | None]":
+    """De cada proceso del contenedor, aquel del que cuelga y que tiene su padre fuera. None si hay un bucle: entre que
+    se lee un proceso y otro, un número se puede haber reutilizado.
+
+    Cada uno se recorre una vez: dentro se pueden encadenar miles de procesos para que la pasada no acabe a tiempo.
+    """
+    arriba: "dict[int, int | None]" = {}
+    for pid in suyos:
+        camino: "dict[int, None]" = {}
+        while pid not in arriba and pid not in camino and suyos[pid].padre in suyos:
+            camino[pid] = None
+            pid = suyos[pid].padre
+        cual = arriba[pid] if pid in arriba else None if pid in camino else pid
+        arriba[pid] = cual
+        arriba.update(dict.fromkeys(camino, cual))
+    return arriba
+
+
+def _cuando_arranco(principal: Proceso, procesos: "list[Proceso]") -> "int | None":
+    """Cuándo empezó a atender el servidor web conocido. None si no hay ninguno.
+
+    Si el principal es el servidor, puede venir de un guion que acabó en «exec», y conserva la hora del guion: vale más
+    la de su primer trabajador.
+    """
+    otros = [p.inicio for p in procesos if p is not principal and SERVIDOR.fullmatch(p.nombre)]
+    if otros:
+        return min(otros)
+    return principal.inicio if SERVIDOR.fullmatch(principal.nombre) else None
 
 
 def juzgar(procesos: "list[Proceso]", propia: bool, vivos: "frozenset[int]") -> "tuple[bool, list[Proceso]]":
@@ -88,29 +109,26 @@ def juzgar(procesos: "list[Proceso]", propia: bool, vivos: "frozenset[int]") -> 
     if not de_fuera:
         return False, []
     principal = min(de_fuera, key=lambda p: (p.inicio, p.pid))
-    ajenos = {p.pid for p in de_fuera if p is not principal}  # docker exec y las comprobaciones de salud
-    dentro = []
-    for proceso in procesos:
-        arriba = _de_arriba(proceso, suyos)
-        if proceso is not principal and (arriba is None or arriba.pid not in ajenos):
-            dentro.append(proceso)
-    servidores = [p.inicio for p in [principal, *dentro] if SERVIDOR.fullmatch(p.nombre)]
-    conocido = bool(servidores)
-    if not conocido and not propia:
+    # docker exec y las comprobaciones de salud. Sin un espacio de procesos propio (--pid=host), lo que pierde a su padre
+    # también cuelga de fuera: no se distinguen, y se mira todo.
+    ajenos = {p.pid for p in de_fuera if p is not principal} if principal.inicial else set()
+    arriba = _de_arriba(suyos)
+    dentro = [p for p in procesos if p is not principal and arriba[p.pid] not in ajenos]
+    servidor = _cuando_arranco(principal, dentro)
+    if servidor is None and not propia:
         return False, []
+    # Lo que arranca con el contenedor es de la aplicación. Junto a un servidor conocido, solo lo que ya estaba cuando
+    # empezó a atender: quien entra por la web entra después. Si no, bastaría con esperar a que se reinicie.
     limite = principal.inicio + ARRANQUE * os.sysconf("SC_CLK_TCK")
-    # gunicorn o supervisord renuevan sus procesos de Python: cuentan como suyos todos los de esa ruta. Junto a un
-    # servidor conocido, solo si ya estaban cuando arrancó: quien entra por la web entra después.
-    limite_interprete = min([limite, *servidores])
-    interpretes = {p.ruta for p in [principal, *dentro]
-                   if p.inicio <= limite_interprete and INTERPRETE.fullmatch(p.nombre)
+    limite = limite if servidor is None else min(limite, servidor)
+    # gunicorn o supervisord renuevan sus procesos de Python: cuentan como suyos todos los de esa ruta.
+    interpretes = {p.ruta for p in [principal, *dentro] if p.inicio <= limite and INTERPRETE.fullmatch(p.nombre)
                    and not p.ruta.startswith(TEMPORALES)}
 
     def es_suyo(proceso: Proceso) -> bool:
         if proceso.ruta in interpretes and not proceso.borrado:
             return True
-        # Con un servidor conocido no hay tregua al arrancar: bastaría con esperar a que se reinicie el contenedor.
-        return not conocido and proceso.inicio <= limite and bool(SHELL.fullmatch(proceso.nombre)) \
+        return proceso.inicio <= limite and bool(SHELL.fullmatch(proceso.nombre)) \
             and not proceso.borrado and not proceso.ruta.startswith(TEMPORALES)
 
     return True, [p for p in dentro if not es_suyo(p)]

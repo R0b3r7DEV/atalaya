@@ -227,8 +227,9 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 echo '<?php exec($_GET["c"]." >/dev/null 2>&1 &");' | docker exec -i "$n" sh -c 'cat >/var/www/html/fallo.php'
-docker exec "$n" curl -sf -o /dev/null -m 10 -G --data-urlencode 'c=setsid sh -c "sleep 900; true"' \
-  http://127.0.0.1/fallo.php
+# Si falla, no hay shell: el aviso no saldrá y se apuntará FALLO, sin cortar la batería.
+docker exec "$n" curl -s -o /dev/null -m 10 -G --data-urlencode 'c=setsid sh -c "sleep 900; true"' \
+  http://127.0.0.1/fallo.php || true
 GUION
   aviso "$1" "$3" T1505.003 "$que" "$2" "$t0" critico \
     "Posible intruso por la web: una shell dentro del contenedor atalaya-prueba-$RUN"

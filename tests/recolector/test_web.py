@@ -171,7 +171,8 @@ class Contenedores(ConProc):
         self.fpm()
         self.assertEqual(web.contenedores_en_marcha(self.proc, self.carpeta), ([], False))
         for cgroup in ("0::/machine.slice/libpod-abc.scope/container\n", "0::/system.slice/w.service/libpod-payload-a\n",
-                       "0::/kubepods.slice/cri-containerd-abc.scope\n"):
+                       "0::/kubepods.slice/cri-containerd-abc.scope\n", f"0::/system.slice/nerdctl-{'a1' * 32}.scope\n",
+                       f"0::/user.slice/user-1000.slice/user@1000.service/user.slice/docker-{'a1' * 32}.scope\n"):
             self.proceso(900, "/usr/bin/x", cgroup)
             with self.subTest(cgroup=cgroup):
                 self.assertEqual(web.contenedores_en_marcha(self.proc, self.carpeta), ([], True))
@@ -421,11 +422,17 @@ class EnContenedores(ConProc):
         os.makedirs(os.path.join(self.proc, str(pid), "ns"), exist_ok=True)
         os.symlink(f"net:[{cual}]", os.path.join(self.proc, str(pid), "ns", "net"))
 
-    def dentro(self, pid, exe, padre, cual=None, red=2, **mas):
+    def dentro(self, pid, exe, padre, cual=None, red=2, aparte=True, **mas):
         cual = cual or self.TIENDA
         self.proceso(pid, exe, f"0::/system.slice/docker-{cual}.scope\n", padre=padre, **mas)
+        # El principal, que cuelga de fuera y es el primero, es el 1 de su propio espacio de procesos.
+        self.escribir(f"proc/{pid}/status", self.leer_status(pid) + f"NSpid:\t{pid}\t{1 if pid == 200 and aparte else pid}\n")
         self.espacio(pid, red)
         self.red(pid)
+
+    def leer_status(self, pid):
+        with open(os.path.join(self.proc, str(pid), "status"), encoding="utf-8") as fichero:
+            return fichero.read()
 
     def nombre(self, cual, nombre):
         self.escribir(f"var/lib/docker/containers/{cual}/config.v2.json", '{"Name": "/' + nombre + '"}')
@@ -466,10 +473,16 @@ class EnContenedores(ConProc):
         self.dentro(303, "/usr/bin/dash", 302, uid=0)
         self.assertEqual(self.senales(), [("/var/www/x", "borrado"), ("/tmp/minero", "temporal")])
 
+    def test_con_los_procesos_del_servidor(self):
+        # --pid=host: una shell con setsid cuelga de containerd-shim, como docker exec.
+        self.tienda(aparte=False)
+        self.dentro(300, "/usr/bin/dash", 50, aparte=False)
+        self.assertEqual(self.senales(), [("/usr/bin/dash", "shell")])
+
     def test_usuarios_del_contenedor_no_son_de_la_web(self):
         # El uid 1000 de un contenedor suele ser el de una persona en el servidor: su sudo fallido no es de la web.
         self.nombre(self.TIENDA, "tienda")
-        self.dentro(200, "/usr/sbin/nginx", 50, uid=1000)
+        self.dentro(200, "/usr/sbin/nginx", 50, uid=1000, inicio=1)
         self.dentro(300, "/usr/bin/dash", 200, uid=1000)
         datos = self.mirar()
         self.assertEqual(datos["usuarios"], [])
