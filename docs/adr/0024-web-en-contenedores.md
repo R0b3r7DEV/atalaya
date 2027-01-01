@@ -1,6 +1,6 @@
 # 0024. La web dentro de contenedores
 
-Fecha: 2027-01-01 · Estado: propuesta
+Fecha: 2027-01-01 · Estado: aceptada
 
 El [ADR 0023](0023-acceso-por-la-web.md) ve a quien entra por la web solo si la web es un servicio del servidor. Muchas
 están en Docker, y ahí Atalaya no ve nada: `comprobar` dice que hay contenedores y que no los vigila.
