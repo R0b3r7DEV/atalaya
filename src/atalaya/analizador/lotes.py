@@ -200,15 +200,21 @@ def _sesiones(crudo: object) -> dict:
     return {"lista": limpias, "apt": crudo["apt"], "arranque": crudo["arranque"]}
 
 
+_DE_DOCKER = re.compile(r"docker:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")  # un contenedor (ADR 0024)
+_UID = re.compile(r"uid[0-9]{1,10}")
 RARO = "(nombre raro)"  # lo que pone el recolector cuando un nombre no pasa su lista de caracteres
 PROGRAMA = re.compile(r"/[A-Za-z0-9._+/-]{1,150}")
 SENALES = ("shell", "temporal", "borrado")
-TOPES_WEB = {"servicios": 20, "usuarios": 200, "procesos": 20, "conexiones": 20}
+TOPES_WEB = {"servicios": 40, "usuarios": 200, "procesos": 20, "conexiones": 20}
 
 
 def _es_servicio(valor: object) -> bool:
     return isinstance(valor, str) and (
         valor == RARO or (valor != "systemd" and UNIDAD.fullmatch(valor) is not None and not unidad_con_ip(valor)))
+
+
+def _es_contenedor(valor: object) -> bool:
+    return isinstance(valor, str) and _DE_DOCKER.fullmatch(valor) is not None and not unidad_con_ip(valor)
 
 
 def _es_usuario(valor: object) -> bool:
@@ -224,23 +230,36 @@ def _entre(valor: object, minimo: int, maximo: int) -> bool:
     return type(valor) is int and minimo <= valor <= maximo
 
 
+def _es_de(servicio: object, usuario: object) -> bool:
+    """Un servicio con una cuenta del servidor, o un contenedor con el número de las suyas: nunca mezclados."""
+    if _es_contenedor(servicio):
+        return isinstance(usuario, str) and _UID.fullmatch(usuario) is not None
+    return _es_servicio(servicio) and _es_usuario(usuario)
+
+
 def _web(crudo: object) -> dict:
     """Lo que hay dentro del servicio web (ADR 0023), con su forma exacta: los nombres los elige el atacante."""
     if not isinstance(crudo, dict) or set(crudo) != set(TOPES_WEB) or not all(
         isinstance(crudo[clave], list) and len(crudo[clave]) <= tope for clave, tope in TOPES_WEB.items()
     ):
         raise LoteInvalido("lote.json: web no válida")
+    en_docker = [s for s in crudo["servicios"] if _es_contenedor(s)]
     bien = (
-        all(_es_servicio(s) for s in crudo["servicios"]) and all(_es_usuario(u) for u in crudo["usuarios"])
+        len(en_docker) <= 20 and len(crudo["servicios"]) - len(en_docker) <= 20
+        and all(_es_servicio(s) or _es_contenedor(s) for s in crudo["servicios"])
+        and all(_es_usuario(u) for u in crudo["usuarios"])
         and all(
             isinstance(p, dict) and set(p) == {"servicio", "usuario", "programa", "pid", "senal"}
-            and _es_servicio(p["servicio"]) and _es_usuario(p["usuario"]) and _es_programa(p["programa"])
+            and _es_de(p["servicio"], p["usuario"]) and _es_programa(p["programa"])
             and _entre(p["pid"], 1, 2**31) and p["senal"] in SENALES
             for p in crudo["procesos"]
         )
         and all(
-            isinstance(c, dict) and set(c) == {"usuario", "puerto"} and _es_usuario(c["usuario"])
-            and _entre(c["puerto"], 1, 65535)
+            isinstance(c, dict) and (
+                set(c) == {"usuario", "puerto"} and _es_usuario(c["usuario"])
+                or set(c) == {"servicio", "usuario", "puerto"} and _es_contenedor(c["servicio"])
+                and _es_de(c["servicio"], c["usuario"])
+            ) and _entre(c["puerto"], 1, 65535)
             for c in crudo["conexiones"]
         )
     )

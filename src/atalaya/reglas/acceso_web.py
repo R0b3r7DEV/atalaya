@@ -6,6 +6,9 @@ puerto raro de internet. Y deja un programa en una carpeta de subidas, para volv
 y el programa son CRITICO: una web sana no las hace. La conexión sola es URGENTE, porque hay
 aplicaciones que usan sus propios puertos.
 
+La web puede estar en un contenedor de Docker (ADR 0024): su servicio es «docker:<nombre>». Ahí no hay sudo ni su que
+mirar, y sus usuarios son otros: nunca se juntan con los del servidor.
+
 Todo lo de un servicio en una pasada sale en un solo aviso. La clave lleva el servicio y las señales, no el número del
 proceso: una shell nueva cada minuto no manda un correo cada minuto.
 """
@@ -24,13 +27,14 @@ NOMBRE = "acceso_web"
 OPCIONES = {
     "ignorar": Opcion(
         Lista(Texto(300, r"[A-Za-z0-9@._:\\*-]{1,108}:/?[A-Za-z0-9._+/*-]{1,150}", "php8.4-fpm.service:dash")), "",
-        "Programas normales en un servicio web, como servicio:programa (con *): el programa, por su nombre o con su "
+        "Programas normales en un servicio web, como servicio:programa (con *); en un contenedor, docker:nombre:programa. El programa, por su nombre o con su "
         "ruta. Uno de una carpeta temporal, siempre con su ruta.",
     ),
 }
 MAXIMO_LINEAS = 10
 _INTERPRETE = re.compile(r"(?:python|perl|ruby)[0-9.]*")
 _RED = re.compile(r"nc|nc\..*|ncat|socat|telnet")
+_DE_DOCKER = "docker:"
 _ORDEN = ("shell", "temporal", "borrado", "sudo", "conexion")
 _POR_QUE = {
     "shell": "Un servidor web no deja una shell ni un intérprete abiertos. Lo más probable es que alguien esté ejecutando "
@@ -58,9 +62,18 @@ def describir(evento: Evento) -> str:
     return f"una herramienta de red ({nombre})" if _RED.fullmatch(nombre) else "una shell"
 
 
-def donde(evento: Evento) -> str:
+def _contenedor(evento: Evento) -> str:
+    """El nombre del contenedor, o nada si es un servicio del servidor."""
+    servicio = str(evento.datos.get("servicio", ""))
+    return servicio.removeprefix(_DE_DOCKER) if servicio.startswith(_DE_DOCKER) else ""
+
+
+def dentro(evento: Evento) -> str:
+    """Dónde se ha visto un web.proceso. También lo usa la regla cadena."""
+    if _contenedor(evento):
+        return f"dentro del contenedor {_contenedor(evento)}"
     servicio = _dato(evento, "servicio")
-    return "un servicio web" if servicio.startswith("(") else servicio
+    return f"dentro de {'un servicio web' if servicio.startswith('(') else servicio}"
 
 
 def _ignorado(evento: Evento, patrones: Iterable[str]) -> bool:
@@ -99,11 +112,13 @@ def _intruso(procesos: "list[Evento]", fallos: "list[Evento]", conexiones: "list
     cuerpo += [_POR_QUE[senal] for senal in _ORDEN if senal in senales]
     cuerpo.append("Qué hacer ya:")
     if procesos:
-        que, sitio, servicio = describir(procesos[0]), donde(procesos[0]), _dato(procesos[0], "servicio")
-        titulo = f"Posible intruso por la web: {que} dentro de {sitio}"
+        servicio, contenedor = _dato(procesos[0], "servicio"), _contenedor(procesos[0])
+        titulo = f"Posible intruso por la web: {describir(procesos[0])} {dentro(procesos[0])}"
         pids = ",".join(_unicos(_dato(p, "pid") for p in procesos[:MAXIMO_LINEAS]))
         cuerpo.append(f"- Mira qué es: sudo ps -o user,lstart,args -p {pids}")
-        if servicio.startswith("(") or "@." in servicio:  # sin su nombre de verdad no hay orden que copiar
+        if contenedor:
+            cuerpo.append(_pausar(contenedor))
+        elif servicio.startswith("(") or "@." in servicio:  # sin su nombre de verdad no hay orden que copiar
             cuerpo.append("- Corta el acceso: para ese servicio web (la web dejará de funcionar)")
         else:
             cuerpo.append(f"- Corta el acceso: sudo systemctl stop {shlex.quote(servicio)} (la web dejará de funcionar)")
@@ -113,26 +128,51 @@ def _intruso(procesos: "list[Evento]", fallos: "list[Evento]", conexiones: "list
         titulo = f"Posible intruso por la web: {_probado(fallos)}"
         cuerpo.append(f"- Mira qué está haciendo: sudo ps -u {shlex.quote(cual)} -o pid,lstart,args")
         cuerpo.append("- Corta el acceso: para el servidor web (la web dejará de funcionar)")
-    cuerpo.append("- No borres nada todavía: los ficheros y los registros dicen por dónde ha entrado.")
+    if procesos and _contenedor(procesos[0]):
+        cuerpo.append("- No borres el contenedor ni uses «docker compose down»: dentro está por dónde ha entrado.")
+    else:
+        cuerpo.append("- No borres nada todavía: los ficheros y los registros dicen por dónde ha entrado.")
     if len(senales) > 1:
         titulo += f" y {len(senales) - 1} {'señal' if len(senales) == 2 else 'señales'} más"
     return Aviso(tipo="web.intruso", gravedad=Gravedad.CRITICO, titulo=titulo, cuerpo="\n".join(cuerpo),
                  clave=f"web.intruso:{cual}:{','.join(sorted(senales))}")
 
 
+def _pausar(contenedor: str) -> str:
+    """docker pause, y no stop: lo congela con todo dentro. Al parar uno creado con --rm, Docker lo borra."""
+    return f"- Corta el acceso: sudo docker pause {shlex.quote(contenedor)} (la web dejará de funcionar)"
+
+
 def _conectado(conexiones: "list[Evento]") -> str:
     puertos = _unicos(_dato(c, "puerto") for c in conexiones)[:MAXIMO_LINEAS]
-    return (f"{_dato(conexiones[0], 'usuario')} está conectado a una dirección de internet, "
+    contenedor = _contenedor(conexiones[0])
+    quien = f"El contenedor {contenedor}" if contenedor else _dato(conexiones[0], "usuario")
+    return (f"{quien} está conectado a una dirección de internet, "
             f"{'al puerto' if len(puertos) == 1 else 'a los puertos'} {', '.join(puertos)}.")
 
 
 def _conexion(conexiones: "list[Evento]") -> Aviso:
-    usuario = _dato(conexiones[0], "usuario")
+    usuario, contenedor = _dato(conexiones[0], "usuario"), _contenedor(conexiones[0])
+    hora = f"Hora: {conexiones[0].momento.isoformat(timespec='seconds')}"
+    if contenedor:
+        cual = shlex.quote(contenedor)
+        return Aviso(
+            tipo="web.conexion", gravedad=Gravedad.URGENTE, clave=f"web.conexion:{_DE_DOCKER}{contenedor}",
+            titulo=f"El contenedor {contenedor} está conectado a un puerto raro de internet",
+            cuerpo="\n".join([
+                hora, _conectado(conexiones), _POR_QUE["conexion"],
+                # Su red es otra: el «ss» del servidor no la ve.
+                *_orden("- Mira qué programa es: sudo nsenter -n -t \"$(sudo docker inspect -f '{{.State.Pid}}' "
+                        f"{cual})\" ss -tnp"),
+                f"- Si no es tuyo, córtalo: sudo docker pause {cual} (la web dejará de funcionar)",
+                "- Si es de tu aplicación, añade el puerto a puertos_normales, en la sección [web].",
+            ]),
+        )
     return Aviso(
         tipo="web.conexion", gravedad=Gravedad.URGENTE,
         titulo=f"El usuario de la web, {usuario}, está conectado a un puerto raro de internet",
         cuerpo="\n".join([
-            f"Hora: {conexiones[0].momento.isoformat(timespec='seconds')}", _conectado(conexiones), _POR_QUE["conexion"],
+            hora, _conectado(conexiones), _POR_QUE["conexion"],
             "Mira qué programa es: sudo ss -tnp",
             "Si es de tu aplicación, añade el puerto a puertos_normales, en la sección [web].",
         ]),
@@ -270,14 +310,16 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
         elif evento.tipo == "sudo.fallo" and _dato(evento, "usuario") in sospechosos:
             fallos.setdefault(_dato(evento, "usuario"), []).append(evento)
         elif evento.tipo == "web.conexion":
-            conexiones.setdefault(_dato(evento, "usuario"), []).append(evento)
+            # Las de un contenedor van con él, y no con su usuario.
+            conexiones.setdefault(str(evento.datos.get("servicio") or _dato(evento, "usuario")), []).append(evento)
         elif evento.tipo == "web.fichero":
             ficheros.append(evento)
     if ficheros:
         yield _subidas(ficheros)
     contados = set()
-    for procesos in servicios.values():
-        usuarios = _unicos(_dato(p, "usuario") for p in procesos)
+    for servicio, procesos in servicios.items():
+        en_docker = servicio.startswith(_DE_DOCKER)
+        usuarios = [servicio] if en_docker else _unicos(_dato(p, "usuario") for p in procesos)
         contados.update(usuarios)
         yield _intruso(procesos, [f for u in usuarios for f in fallos.get(u, [])],
                        [c for u in usuarios for c in conexiones.get(u, [])])

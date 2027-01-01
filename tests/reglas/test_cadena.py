@@ -230,6 +230,9 @@ class Fantasma(unittest.TestCase):
         self.assertIn("A las 11:30 había una shell dentro de nginx.service: lo más probable es que haya entrado por la web.",
                       aviso.cuerpo)
         self.assertNotIn("Lo más probable", aviso.cuerpo)
+        en_docker = Evento("web.proceso", AHORA, "procesos", {**shell(0).datos, "servicio": "docker:tienda"})
+        [aviso] = evaluar([usuario_nuevo(0)], recientes=[en_docker], conectados=())
+        self.assertIn("había una shell dentro del contenedor tienda: lo más probable", aviso.cuerpo)
         [despues] = evaluar([usuario_nuevo(0)], recientes=[shell(1)], conectados=())
         self.assertIn("Lo más probable", despues.cuerpo)
 

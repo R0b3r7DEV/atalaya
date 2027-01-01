@@ -210,8 +210,8 @@ def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, context
                       and _dato(e, "que") not in ("carpeta", "enlace")]
     if en_la_web:  # ADR 0023
         visto = en_la_web[-1]
-        cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} había {acceso_web.describir(visto)} dentro de "
-                      f"{acceso_web.donde(visto)}: lo más probable es que haya entrado por la web.")
+        cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} había {acceso_web.describir(visto)} "
+                      f"{acceso_web.dentro(visto)}: lo más probable es que haya entrado por la web.")
     elif en_las_subidas:
         visto = en_las_subidas[-1]
         cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} se vio {acceso_web.describir_fichero(visto)} en las "
