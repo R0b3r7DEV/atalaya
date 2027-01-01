@@ -166,17 +166,21 @@ class Servicios(ConProc):
 
 
 class Contenedores(ConProc):
-    def test_si_hay_alguno_en_marcha(self):
+    def test_los_que_hay_en_marcha(self):
+        """ADR 0024: los de Docker, por su nombre; de los demás, solo si hay."""
         self.fpm()
-        self.assertFalse(web.hay_contenedores(self.proc))
-        for cgroup in ("0::/system.slice/docker-abc.scope\n", "0::/docker/abc\n",
-                       "0::/machine.slice/libpod-abc.scope/container\n", "0::/system.slice/w.service/libpod-payload-a\n",
-                       "0::/kubepods.slice/cri-containerd-abc.scope\n"):
+        self.assertEqual(web.contenedores_en_marcha(self.proc, self.carpeta), ([], False))
+        for cgroup in ("0::/machine.slice/libpod-abc.scope/container\n", "0::/system.slice/w.service/libpod-payload-a\n",
+                       "0::/kubepods.slice/cri-containerd-abc.scope\n", f"0::/system.slice/nerdctl-{'a1' * 32}.scope\n",
+                       f"0::/user.slice/user-1000.slice/user@1000.service/user.slice/docker-{'a1' * 32}.scope\n"):
             self.proceso(900, "/usr/bin/x", cgroup)
             with self.subTest(cgroup=cgroup):
-                self.assertTrue(web.hay_contenedores(self.proc))
+                self.assertEqual(web.contenedores_en_marcha(self.proc, self.carpeta), ([], True))
         self.proceso(900, "/usr/bin/dockerd", "0::/system.slice/docker.service\n")
-        self.assertFalse(web.hay_contenedores(self.proc))
+        for pid, cual in ((901, "b2"), (902, "b2"), (903, "a1")):
+            self.proceso(pid, "/usr/bin/x", f"0::/docker/{cual * 32}\n")
+        self.escribir(f"var/lib/docker/containers/{'b2' * 32}/config.v2.json", '{"Name": "/base"}')
+        self.assertEqual(web.contenedores_en_marcha(self.proc, self.carpeta), (["a1" * 6, "base"], False))
 
 
 class Procesos(ConProc):
@@ -402,3 +406,153 @@ class Conexiones(ConProc):
         texto = repr(self.mirar())
         self.assertNotIn(PUBLICA, texto)
         self.assertNotIn(punta(PUBLICA, 4444)[:8], texto)
+
+
+class EnContenedores(ConProc):
+    """ADR 0024: una web dentro de Docker, vista desde fuera."""
+
+    TIENDA, BASE = "a1" * 32, "b2" * 32
+
+    def setUp(self):
+        super().setUp()
+        self.proceso(50, "/usr/bin/containerd-shim-runc-v2", "0::/system.slice/containerd.service\n", uid=0, padre=1)
+        self.espacio(1, 1)
+
+    def espacio(self, pid, cual):
+        os.makedirs(os.path.join(self.proc, str(pid), "ns"), exist_ok=True)
+        os.symlink(f"net:[{cual}]", os.path.join(self.proc, str(pid), "ns", "net"))
+
+    def dentro(self, pid, exe, padre, cual=None, red=2, aparte=True, **mas):
+        cual = cual or self.TIENDA
+        self.proceso(pid, exe, f"0::/system.slice/docker-{cual}.scope\n", padre=padre, **mas)
+        # El principal, que cuelga de fuera y es el primero, es el 1 de su propio espacio de procesos.
+        self.escribir(f"proc/{pid}/status", self.leer_status(pid) + f"NSpid:\t{pid}\t{1 if pid == 200 and aparte else pid}\n")
+        self.espacio(pid, red)
+        self.red(pid)
+
+    def leer_status(self, pid):
+        with open(os.path.join(self.proc, str(pid), "status"), encoding="utf-8") as fichero:
+            return fichero.read()
+
+    def nombre(self, cual, nombre):
+        self.escribir(f"var/lib/docker/containers/{cual}/config.v2.json", '{"Name": "/' + nombre + '"}')
+
+    def tienda(self, **mas):
+        self.nombre(self.TIENDA, "tienda")
+        self.dentro(200, "/usr/sbin/nginx", 50, uid=0, inicio=1000, **mas)
+        self.dentro(201, "/usr/sbin/nginx", 200, uid=101, inicio=1001, **mas)
+
+    def mirar(self, **opciones):
+        def esperar(segundos):
+            self.esperas.append(segundos)
+            self.al_esperar()
+
+        return web.mirar(Web(**opciones), self.proc, esperar, lambda uid: CUENTAS.get(uid, f"uid{uid}"),
+                         lambda servicios: self.principales, self.carpeta)
+
+    def test_sana(self):
+        self.tienda()
+        self.assertEqual(self.mirar(), {"servicios": ["docker:tienda"], "usuarios": [], "procesos": [],
+                                        "conexiones": []})
+        self.assertEqual(self.esperas, [])
+
+    def test_una_shell_en_un_contenedor(self):
+        self.tienda()
+        self.dentro(300, "/usr/bin/dash", 200, uid=101)
+        self.assertEqual(self.mirar()["procesos"], [
+            {"servicio": "docker:tienda", "usuario": "uid101", "programa": "/usr/bin/dash", "pid": 300, "senal": "shell"}])
+        self.assertEqual(self.esperas, [10])
+        self.al_esperar = lambda: self.quitar(300)
+        self.assertEqual(self.senales(), [])
+
+    def test_temporal_borrado_y_docker_exec(self):
+        self.tienda()
+        self.dentro(300, "/tmp/minero", 200)
+        self.dentro(301, "/var/www/x (deleted)", 200)
+        self.dentro(302, "/usr/bin/bash", 50, uid=0)
+        self.dentro(303, "/usr/bin/dash", 302, uid=0)
+        self.assertEqual(self.senales(), [("/var/www/x", "borrado"), ("/tmp/minero", "temporal")])
+
+    def test_con_los_procesos_del_servidor(self):
+        # --pid=host: una shell con setsid cuelga de containerd-shim, como docker exec.
+        self.tienda(aparte=False)
+        self.dentro(300, "/usr/bin/dash", 50, aparte=False)
+        self.assertEqual(self.senales(), [("/usr/bin/dash", "shell")])
+
+    def test_usuarios_del_contenedor_no_son_de_la_web(self):
+        # El uid 1000 de un contenedor suele ser el de una persona en el servidor: su sudo fallido no es de la web.
+        self.nombre(self.TIENDA, "tienda")
+        self.dentro(200, "/usr/sbin/nginx", 50, uid=1000, inicio=1)
+        self.dentro(300, "/usr/bin/dash", 200, uid=1000)
+        datos = self.mirar()
+        self.assertEqual(datos["usuarios"], [])
+        self.assertEqual(datos["procesos"][0]["usuario"], "uid1000")
+
+    def test_junto_a_un_servicio_con_una_sola_espera(self):
+        self.fpm()
+        self.proceso(102, "/usr/bin/dash")
+        self.tienda()
+        self.dentro(300, "/usr/bin/dash", 200)
+        datos = self.mirar()
+        self.assertEqual(datos["servicios"], ["php8.4-fpm.service", "docker:tienda"])
+        self.assertEqual(datos["usuarios"], ["www-data"])
+        self.assertEqual({p["servicio"] for p in datos["procesos"]}, {"php8.4-fpm.service", "docker:tienda"})
+        self.assertEqual(self.esperas, [10])
+
+    def test_contenedor_configurado_con_asterisco(self):
+        self.nombre(self.TIENDA, "tienda-api-1")
+        self.dentro(200, "/usr/local/bin/node", 50, inicio=1000)
+        self.dentro(300, "/usr/bin/dash", 200, inicio=99000)
+        self.assertEqual(self.mirar()["servicios"], [])
+        self.assertEqual(self.mirar(contenedores=("otra", "tienda-*"))["servicios"], ["docker:tienda-api-1"])
+        self.assertEqual(self.senales(contenedores=("tienda-api-1",)), [("/usr/bin/dash", "shell")])
+
+    def test_una_base_de_datos_no(self):
+        self.nombre(self.BASE, "base")
+        self.dentro(400, "/usr/bin/postgres", 50, self.BASE)
+        self.dentro(401, "/usr/bin/dash", 400, self.BASE)
+        self.assertEqual(self.mirar()["servicios"], [])
+
+    def test_servicio_con_systemd_dentro_de_un_contenedor(self):
+        # Con el otro driver, el nombre del servicio de dentro está en el cgroup: no es un servicio del servidor.
+        self.proceso(200, "/usr/lib/systemd/systemd", f"0::/docker/{self.TIENDA}/init.scope\n", uid=0, padre=50)
+        self.proceso(201, "/usr/sbin/nginx", f"0::/docker/{self.TIENDA}/system.slice/nginx.service\n", padre=200)
+        self.assertEqual(self.mirar()["servicios"], [f"docker:{self.TIENDA[:12]}"])
+
+    def test_conexion_de_root_con_red_propia(self):
+        self.tienda()
+        self.red(200, conexion(PUBLICA, 4444, uid=0) + conexion(PUBLICA, 443, uid=0, local=50001))
+        self.assertEqual(self.mirar()["conexiones"], [{"servicio": "docker:tienda", "usuario": "uid0", "puerto": 4444}])
+        self.al_esperar = lambda: self.red(200)
+        self.assertEqual(self.mirar()["conexiones"], [])
+
+    def test_red_del_servidor(self):
+        # Con --network host se ven las conexiones de todo el servidor: solo cuentan las de los usuarios de la web.
+        self.tienda(red=1)
+        self.red(200, conexion(PUBLICA, 22, uid=1000) + conexion(PUBLICA, 4444, uid=101, local=50001)
+                 + conexion(PUBLICA, 5555, uid=0, local=50002))
+        self.assertEqual(self.mirar()["conexiones"],
+                         [{"servicio": "docker:tienda", "usuario": "uid101", "puerto": 4444}])
+
+    def test_la_del_servidor_no_lleva_servicio(self):
+        self.fpm()
+        self.red(100, conexion(PUBLICA, 4444))
+        self.assertEqual(self.mirar()["conexiones"], [{"usuario": "www-data", "puerto": 4444}])
+
+    def test_muchas_conexiones_de_uno_no_tapan_a_otro(self):
+        self.tienda()
+        self.red(200, "".join(conexion(PUBLICA, 5000 + n, local=40000 + n) for n in range(40)))
+        self.nombre(self.BASE, "zeta")
+        self.dentro(400, "/usr/sbin/nginx", 50, self.BASE, red=3)
+        self.red(400, conexion(PUBLICA, 4444))
+        datos = self.mirar()["conexiones"]
+        self.assertEqual(len(datos), 20)
+        self.assertIn({"servicio": "docker:zeta", "usuario": "uid33", "puerto": 4444}, datos)
+
+    def test_contenedor_que_desaparece(self):
+        self.tienda()
+        self.dentro(300, "/usr/bin/dash", 200)
+        self.red(200, conexion(PUBLICA, 4444))
+        self.al_esperar = lambda: [self.quitar(pid) for pid in (200, 201, 300)]
+        datos = self.mirar()
+        self.assertEqual((datos["procesos"], datos["conexiones"]), ([], []))

@@ -29,6 +29,68 @@ def evaluar(*eventos, ignorar=(), web=("www-data",), conectados=()):
     return list(acceso_web.evaluar(list(eventos), {"ignorar": tuple(ignorar)}, ctx))
 
 
+class EnUnContenedor(unittest.TestCase):
+    """ADR 0024."""
+
+    def shell(self, **mas):
+        return proceso(servicio="docker:tienda", usuario="uid33", **mas)
+
+    def conexion(self, puerto=4444, servicio="docker:tienda"):
+        return Evento("web.conexion", AHORA, "procesos", {"usuario": "uid33", "puerto": puerto, "servicio": servicio})
+
+    def test_el_aviso_entero(self):
+        [aviso] = evaluar(self.shell())
+        self.assertEqual((aviso.tipo, aviso.gravedad, aviso.clave),
+                         ("web.intruso", Gravedad.CRITICO, "web.intruso:docker:tienda:shell"))
+        self.assertEqual(aviso.titulo, "Posible intruso por la web: una shell dentro del contenedor tienda")
+        self.assertEqual(aviso.cuerpo.split("\n"), [
+            "Usuario: uid33. Programa: /usr/bin/dash. Proceso: 2841. Visto a las 12:00.",
+            acceso_web._POR_QUE["shell"],
+            "Qué hacer ya:",
+            "- Mira qué es: sudo ps -o user,lstart,args -p 2841",
+            "- Corta el acceso: sudo docker pause tienda (la web dejará de funcionar)",
+            "- No borres el contenedor ni uses «docker compose down»: dentro está por dónde ha entrado.",
+        ])
+
+    def test_solo_una_conexion(self):
+        [aviso] = evaluar(self.conexion(), self.conexion(5555))
+        self.assertEqual((aviso.tipo, aviso.gravedad, aviso.clave),
+                         ("web.conexion", Gravedad.URGENTE, "web.conexion:docker:tienda"))
+        self.assertEqual(aviso.titulo, "El contenedor tienda está conectado a un puerto raro de internet")
+        for trozo in ("a los puertos 4444, 5555", "sudo docker pause tienda", "nsenter", "puertos_normales"):
+            self.assertIn(trozo, aviso.cuerpo)
+        self.assertTrue(all(len(linea) <= 300 for linea in aviso.cuerpo.split("\n")))
+
+    def test_shell_y_conexion_en_un_solo_aviso(self):
+        [aviso] = evaluar(self.shell(), self.conexion())
+        self.assertEqual(aviso.clave, "web.intruso:docker:tienda:conexion,shell")
+        self.assertIn("al puerto 4444", aviso.cuerpo)
+
+    def test_el_nombre_mas_largo_cabe(self):
+        largo = "docker:" + "a" * 128
+        todas = [proceso(servicio=largo, usuario="uid33", senal=s, programa="/tmp/x", pid=n)
+                 for n, s in enumerate(("shell", "temporal", "borrado"), 1)]
+        [aviso] = evaluar(*todas, self.conexion(servicio=largo))
+        self.assertIn("a" * 128, aviso.clave)
+        [aviso] = evaluar(self.conexion(servicio=largo))
+        self.assertTrue(all(len(linea) <= 300 for linea in aviso.cuerpo.split("\n")))
+
+    def test_no_se_mezcla_con_otro_ni_con_el_servidor(self):
+        # El uid 33 de un contenedor no es el de otro, ni una cuenta del servidor que se llame así.
+        avisos = evaluar(self.shell(), self.conexion(servicio="docker:otra"), conexion(6666, "uid33"), fallo("uid33"),
+                         web=("uid33",))
+        self.assertEqual(sorted(a.clave for a in avisos),
+                         ["web.conexion:docker:otra", "web.intruso:docker:tienda:shell", "web.intruso:uid33:conexion,sudo"])
+
+    def test_ignorar(self):
+        perl = self.shell(programa="/usr/bin/perl")
+        for patron in ("docker:tienda:perl", "docker:*:/usr/bin/perl", "docker:tie*:perl"):
+            self.assertEqual(evaluar(perl, ignorar=[patron]), [], patron)
+            acceso_web.OPCIONES["ignorar"].tipo.convertir(patron)
+        for patron in ("docker:otra:perl", "tienda:perl", "docker:tienda:dash"):
+            self.assertEqual(len(evaluar(perl, ignorar=[patron])), 1, patron)
+
+
 class AccesoWeb(unittest.TestCase):
     def test_una_shell(self):
         [aviso] = evaluar(proceso())

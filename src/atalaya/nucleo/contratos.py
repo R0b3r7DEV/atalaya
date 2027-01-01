@@ -76,10 +76,12 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         # Un intento fallido de sudo o su (ADR 0023). programa: sudo o su. Nunca la orden que quería lanzar.
         "sudo.fallo": frozenset({"usuario", "programa"}),
         # Lo que no tendría que estar dentro del servicio web (ADR 0023), una vez por proceso. programa: su ruta, sin
-        # argumentos; senal: shell, temporal (corre desde /tmp y parecidas) o borrado.
+        # argumentos; senal: shell, temporal (corre desde /tmp y parecidas) o borrado. En un contenedor (ADR 0024),
+        # servicio es «docker:<nombre>», y usuario, «uid» y su número: no es una cuenta del servidor.
         "web.proceso": frozenset({"servicio", "usuario", "programa", "pid", "senal"}),
-        # Una conexión del usuario de la web a un puerto raro de internet. Nunca a qué dirección.
-        "web.conexion": frozenset({"usuario", "puerto"}),
+        # Una conexión del usuario de la web a un puerto raro de internet. Nunca a qué dirección. servicio: solo si es
+        # de un contenedor, como en web.proceso.
+        "web.conexion": frozenset({"usuario", "puerto", "servicio"}),
         # Un programa en una carpeta de subidas de la web (ADR 0023). que: php, htaccess, ini,
         # enlace (lleva a otro sitio) o carpeta; cambio: nuevo o cambiado; de una carpeta, por qué ya no se puede mirar
         # (sin-permiso, enlace, demasiadas o codigo); cuando: AAAA-MM-DDTHH:MM:SS, según el núcleo;

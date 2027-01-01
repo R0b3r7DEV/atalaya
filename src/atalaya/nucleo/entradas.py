@@ -65,6 +65,11 @@ WEB: Mapping[str, Opcion] = {
         Lista(Texto(108, r"[A-Za-z0-9@._:\\-]{1,100}\.service", "app.service"), 20), "",
         "Servicios de una aplicación web propia (Node, Python…). nginx, Apache, php-fpm y Caddy se reconocen solos.",
     ),
+    "contenedores": Opcion(
+        Lista(Texto(128, r"[A-Za-z0-9*][A-Za-z0-9_.*-]{0,127}", "tienda-web-1"), 20), "",
+        "Contenedores de Docker (con *) de una aplicación web propia. Los que llevan nginx, Apache, php-fpm o Caddy se "
+        "reconocen solos (ADR 0024).",
+    ),
     "puertos_normales": Opcion(
         Lista(Entero(1, 65535), 100), ", ".join(str(puerto) for puerto in PUERTOS_NORMALES),
         "Puertos de internet a los que la web se conecta con normalidad; a cualquier otro, avisa.",

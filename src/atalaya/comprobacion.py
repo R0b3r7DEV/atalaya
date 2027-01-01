@@ -12,6 +12,7 @@ Corre como root, porque tiene que ver lo mismo que el recolector, pero solo lee:
 Nada de lo que enseña sale de un registro: solo nombres de la configuración, números y estados.
 """
 
+import fnmatch
 import grp
 import json
 import os
@@ -217,23 +218,45 @@ def webs(ajustes_web, mirar=None, contenedores=None) -> "list[Resultado]":
     try:
         # Sin esperar entre las dos miradas: aquí solo importa qué servicios hay.
         vistas = (mirar or (lambda a: web.mirar(a, esperar=lambda segundos: None)))(ajustes_web)["servicios"]
-        hay = (contenedores or web.hay_contenedores)()
+        en_docker, de_otra_clase = (contenedores or web.contenedores_en_marcha)()
     except OSError as error:
         return [Resultado(MAL, limpiar(f"No se puede mirar qué corre dentro del servicio web: {error}", 300))]
     if vistas:
-        resultados = [Resultado(BIEN, "Webs vigiladas: " + ", ".join(vistas) + ".")]
+        resultados = [Resultado(BIEN, f"Webs vigiladas: {web.decir(vistas)}.")]
     else:
         resultados = [Resultado(NOTA, (
             "No se ve ningún servidor web en marcha. Si tienes una aplicación propia (Node, Python…), ponla en "
-            "servicios, en la sección [web]."
+            "servicios, en la sección [web]; si está en Docker, en contenedores."
         ))]
     for servicio in ajustes_web.servicios:
         if sin_ip(servicio) is not None and sin_ip(servicio) not in vistas:
             resultados.append(Resultado(AVISO, (
                 f"{servicio}, de la sección [web], no está en marcha o no se llama así (systemctl list-units)."
             )))
-    if hay:
-        resultados.append(Resultado(NOTA, "Hay contenedores en marcha: lo que corre dentro no se vigila todavía."))
+    sin_nombre = any(re.fullmatch(r"[0-9a-f]{12}", nombre) for nombre in en_docker)
+    for patron in ajustes_web.contenedores:
+        if not any(fnmatch.fnmatchcase(nombre, patron) for nombre in en_docker):
+            resultados.append(Resultado(AVISO, (
+                f"Ningún contenedor de Docker en marcha se llama {patron}, de la sección [web] (sudo docker ps)."
+                + (" De alguno no se ha podido leer el nombre: a ese ponlo por su identificador (CONTAINER ID)."
+                   if sin_nombre else "")
+            )))
+    fuera = [nombre for nombre in en_docker if web.DE_DOCKER + nombre not in vistas]
+    if sum(s.startswith(web.DE_DOCKER) for s in vistas) >= web.MAXIMO:
+        resultados.append(Resultado(NOTA, (
+            f"Aquí solo salen {web.MAXIMO} contenedores con una web. Si hay más, también se vigilan."
+        )))
+    elif fuera:
+        mas = f" y {len(fuera) - web.MAXIMO} más" if len(fuera) > web.MAXIMO else ""
+        resultados.append(Resultado(NOTA, (
+            f"Contenedores que no se vigilan: {', '.join(fuera[:web.MAXIMO])}{mas}. Si alguno es una web, ponlo en "
+            "contenedores, en la sección [web]."
+        )))
+    if de_otra_clase:
+        resultados.append(Resultado(NOTA, (
+            "Hay contenedores de Podman, de Kubernetes, de containerd o de un Docker sin root: lo que corre dentro no se "
+            "vigila."
+        )))
     return resultados
 
 

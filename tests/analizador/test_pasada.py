@@ -599,6 +599,28 @@ class LaWeb(unittest.TestCase):
                      {**self.WEB, "usuarios": [f"u{n}" for n in range(200)]}):
             self.assertEqual(lotes._web(bien), bien)
 
+    EN_DOCKER = {"servicio": "docker:tienda-web_1.a", "usuario": "uid0", "programa": "/usr/bin/dash", "pid": 7,
+                 "senal": "shell"}
+
+    def test_un_contenedor(self):
+        """ADR 0024."""
+        bien = {"servicios": ["nginx.service"] * 20 + ["docker:tienda"] * 20, "usuarios": [], "procesos": [self.EN_DOCKER],
+                "conexiones": [{"servicio": "docker:tienda", "usuario": "uid0", "puerto": 4444}]}
+        self.assertEqual(lotes._web(bien), bien)
+        conexion = bien["conexiones"][0]
+        for malo in (
+            {"servicios": ["docker:tienda"] * 21}, {"servicios": ["docker:"]}, {"servicios": ["docker:a b"]},
+            {"servicios": ["docker:-a"]}, {"servicios": ["docker:web-192.0.2.7"]}, {"servicios": ["docker:" + "a" * 129]},
+            {"servicios": ["docker:a\n"]}, {"servicios": ["docker:a;id"]},
+            # Una cuenta del servidor no puede ser la de un contenedor: se mezclarían sus avisos.
+            {"procesos": [{**self.EN_DOCKER, "usuario": "www-data"}]},
+            {"conexiones": [{**conexion, "usuario": "www-data"}]},
+            {"conexiones": [{**conexion, "servicio": "nginx.service"}]}, {"conexiones": [{**conexion, "servicio": ""}]},
+            {"conexiones": [{**conexion, "servicio": 3}]},
+        ):
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._web({**bien, **malo})
+
     def test_lo_que_no_tiene_su_forma_invalida_el_lote(self):
         def proceso(**cambios):
             return {**self.WEB, "procesos": [{**self.PROCESO, **cambios}]}
@@ -715,14 +737,15 @@ class DelLoteAlParteDeLasSubidas(ConAnalizador):
 class DelLoteAlAvisoDeLaWeb(ConAnalizador):
     """ADR 0023: lo que hay dentro del servicio web, del lote al aviso."""
 
-    def mirar(self, minutos, procesos=(), conexiones=(), usuarios=("www-data",), entradas=()):
+    def mirar(self, minutos, procesos=(), conexiones=(), usuarios=("www-data",), entradas=(), contenedor=""):
         momento = AHORA + timedelta(minutes=minutos)
         recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
         entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
         web = {"servicios": ["nginx.service"], "usuarios": list(usuarios), "procesos": [
-            {"servicio": "nginx.service", "usuario": "www-data", "programa": "/usr/bin/dash", "pid": pid,
-             "senal": "shell"} for pid in procesos],
-            "conexiones": [{"usuario": "www-data", "puerto": puerto} for puerto in conexiones]}
+            {"servicio": contenedor or "nginx.service", "usuario": "uid33" if contenedor else "www-data",
+             "programa": "/usr/bin/dash", "pid": pid, "senal": "shell"} for pid in procesos],
+            "conexiones": [{"usuario": "uid33", "puerto": puerto, "servicio": contenedor} if contenedor else
+                           {"usuario": "www-data", "puerto": puerto} for puerto in conexiones]}
         try:
             lote.escribir(recogida, entrada, os.getgid(), momento, list(entradas), None, None, None, None, None, web)
         finally:
@@ -774,6 +797,25 @@ class DelLoteAlAvisoDeLaWeb(ConAnalizador):
         self.mirar(10)
         self.assertEqual(self.mirar(20, conexiones=[4444]), ["web.conexion"])
         self.assertEqual(self.sin_lote(61), ["web.conexion"] * 2)
+
+    def test_en_un_contenedor_tambien_se_repite_y_vuelve(self):
+        """ADR 0024: el freno y la vuelta a la hora, igual que en un servicio."""
+        # «cafe» y «d:» son hexadecimales: no se pueden tomar por una IPv6.
+        for nombre in ("docker:tienda", "docker:cafe", "docker:d"):
+            with self.subTest(nombre=nombre):
+                self.setUp()
+                self.assertEqual(self.mirar(0, [7], [4444], contenedor=nombre), ["web.intruso"])
+                self.assertEqual(self.mirar(1, [7], [4444], contenedor=nombre), ["web.intruso"])
+                self.mirar(10)
+                self.assertEqual(self.mirar(30, [8], [4444], contenedor=nombre), ["web.intruso"])
+                self.assertEqual(self.sin_lote(60), ["web.intruso"] * 2)
+
+    def test_una_conexion_de_un_contenedor_que_vuelve(self):
+        self.assertEqual(self.mirar(0, conexiones=[4444], contenedor="docker:tienda"), ["web.conexion"])
+        self.assertEqual(self.mirar(1, conexiones=[4444], contenedor="docker:otra"), ["web.conexion"] * 2)
+        self.mirar(10)
+        self.mirar(20, conexiones=[4444], contenedor="docker:tienda")
+        self.assertEqual(self.sin_lote(60), ["web.conexion"] * 3)
 
     def test_los_usuarios_de_la_web_se_recuerdan_dos_dias(self):
         from atalaya.analizador import pasada

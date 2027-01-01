@@ -108,7 +108,8 @@ laboratorio de pruebas.
 - [x] Detectar que alguien ha entrado por la web: una shell o un programa raro dentro del servicio web, `sudo` o `su`
       fallidos, conexiones a puertos raros y programas en las carpetas de subidas
       ([ADR 0023](adr/0023-acceso-por-la-web.md); [guía](web.md)).
-- [ ] Lo mismo dentro de los contenedores de Docker, con su ADR.
+- [ ] Lo mismo dentro de los contenedores de Docker ([ADR 0024](adr/0024-web-en-contenedores.md)): hecho lo que corre
+      dentro; faltan los `.php` de las subidas en volúmenes.
 - [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).
 - [ ] H-1: una fuente para los registros del servidor web (nginx y Apache), con su ADR.
 - [ ] H-5: el título del aviso de CPU dice «lleva 15 minutos» y es la media de 15 minutos.

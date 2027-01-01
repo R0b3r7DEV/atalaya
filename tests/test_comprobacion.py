@@ -394,9 +394,9 @@ class LeerRespuesta(unittest.TestCase):
 class Webs(unittest.TestCase):
     """ADR 0023: qué servicios web se vigilan, y qué se queda fuera."""
 
-    def mirar(self, vistas, contenedores=False, **opciones):
+    def mirar(self, vistas, hay=([], False), **opciones):
         return [(r.nivel, r.texto) for r in c.webs(Web(**opciones), lambda web: {"servicios": vistas},
-                                                   lambda: contenedores)]
+                                                   lambda: hay)]
 
     def test_las_que_se_vigilan(self):
         self.assertEqual(self.mirar(["nginx.service", "php8.4-fpm.service"]),
@@ -414,14 +414,45 @@ class Webs(unittest.TestCase):
         self.assertEqual(self.mirar(["web@.service"], servicios=("web@10.0.0.1.service",))[0][0], "bien")
 
     def test_contenedores(self):
-        self.assertEqual([n for n, _ in self.mirar(["nginx.service"], True)], ["bien", "nota"])
+        """ADR 0024."""
+        self.assertEqual(self.mirar(["nginx.service", "docker:tienda"], (["base", "cola", "tienda"], False)), [
+            ("bien", "Webs vigiladas: nginx.service, contenedor tienda."),
+            ("nota", "Contenedores que no se vigilan: base, cola. Si alguno es una web, ponlo en contenedores, en la "
+                     "sección [web]."),
+        ])
+        self.assertEqual(self.mirar(["docker:tienda"], (["tienda"], False)), [("bien", "Webs vigiladas: contenedor tienda.")])
+        muchos = self.mirar(["nginx.service"], ([f"c{n:02}" for n in range(30)], False))[1][1]
+        self.assertIn("c19 y 10 más. Si", muchos)
+        self.assertNotIn("c20", muchos)
+
+    def test_muchas_webs_en_contenedores(self):
+        # El lote lleva 20 como mucho: de los demás no se puede decir que no se vigilen.
+        textos = [t for _, t in self.mirar([f"docker:c{n:02}" for n in range(20)], ([f"c{n:02}" for n in range(30)], False))]
+        self.assertFalse([t for t in textos if "que no se vigilan" in t])
+        self.assertIn("solo salen 20", textos[1])
+
+    def test_contenedor_configurado_y_nombres_que_no_se_leen(self):
+        [_, (nivel, texto), _] = self.mirar(["nginx.service"], (["a1b2c3d4e5f6"], False), contenedores=("tienda",))
+        self.assertEqual(nivel, "aviso")
+        self.assertIn("identificador", texto)
+
+    def test_contenedores_que_no_son_de_docker(self):
+        [_, (nivel, texto)] = self.mirar(["nginx.service"], ([], True))
+        self.assertEqual(nivel, "nota")
+        self.assertIn("Podman", texto)
+
+    def test_un_contenedor_configurado_que_no_esta(self):
+        resultados = self.mirar(["docker:api-1"], (["api-1", "base"], False), contenedores=("api-*", "tienda"))
+        self.assertEqual([n for n, _ in resultados], ["bien", "aviso", "nota"])
+        self.assertIn("tienda", resultados[1][1])
+        self.assertIn("docker ps", resultados[1][1])
 
     def test_apagada_o_sin_proc(self):
-        self.assertEqual([n for n, _ in self.mirar(["nginx.service"], True, activa=False)], ["nota"])
+        self.assertEqual([n for n, _ in self.mirar(["nginx.service"], (["base"], True), activa=False)], ["nota"])
 
         def roto(web):
             raise OSError("sin /proc")
-        self.assertEqual([r.nivel for r in c.webs(Web(), roto, lambda: False)], ["mal"])
+        self.assertEqual([r.nivel for r in c.webs(Web(), roto, lambda: ([], False))], ["mal"])
 
 
 class Subidas(unittest.TestCase):

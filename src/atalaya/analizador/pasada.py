@@ -422,7 +422,7 @@ def _apuntar_callados(estado, eventos, sin_salir, ahora: datetime, repetir: int)
         suyos = {_cual_proceso(e.datos) for e in eventos
                  if e.tipo == "web.proceso" and aviso.clave.startswith(f"web.intruso:{e.datos.get('servicio')}:")}
         suyos |= {_cual_conexion(e.datos) for e in eventos
-                  if e.tipo == "web.conexion" and aviso.clave == f"web.conexion:{e.datos.get('usuario')}"}
+                  if e.tipo == "web.conexion" and aviso.clave == f"web.conexion:{e.datos.get('servicio') or e.datos.get('usuario')}"}
         if suyos:
             callados |= suyos
             volver.append(estado["recientes"].get(aviso.clave, t) + repetir)
@@ -437,7 +437,7 @@ def _cual_proceso(p: dict) -> str:
 
 
 def _cual_conexion(c: dict) -> str:
-    return f"{c.get('usuario')}:{c.get('puerto')}"
+    return f"{c['servicio'] + ':' if c.get('servicio') else ''}{c.get('usuario')}:{c.get('puerto')}"
 
 
 def _vistos(estado, ahora: datetime) -> "dict[str, int]":
