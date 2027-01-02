@@ -14,8 +14,71 @@ def fichero(ruta=f"{SUBIDAS}/2026/x.php", que="php", cambio="nuevo", cuantos=1, 
                                                     "cuantos": cuantos})
 
 
+VOLUMEN = "/var/lib/docker/volumes/tienda_html/_data"
+
+
+def en_docker(contenedores="tienda", ruta=f"{VOLUMEN}/wp-content/uploads/2027/x.php", **otros):
+    datos = dict(fichero(ruta, **otros).datos)
+    return Evento("web.fichero", AHORA, "subidas", {**datos, "contenedores": contenedores})
+
+
 def evaluar(*eventos):
     return list(acceso_web.evaluar(list(eventos), {"ignorar": ()}, contexto()))
+
+
+class EnDocker(unittest.TestCase):
+    """ADR 0024, parte 2: en un volumen se dice de qué contenedor es y se corta con docker pause."""
+
+    def test_un_php(self):
+        [aviso] = evaluar(en_docker(cuando="2027-01-04T11:02:00"))
+        self.assertEqual((aviso.tipo, aviso.gravedad), ("web.fichero", Gravedad.CRITICO))
+        self.assertEqual(
+            aviso.titulo, "Posible intruso por la web: un fichero PHP nuevo en las subidas del contenedor tienda")
+        ruta = f"{VOLUMEN}/wp-content/uploads/2027/x.php"
+        self.assertEqual(aviso.cuerpo.split("\n"), [
+            f"{ruta} (04/01 a las 11:02)",
+            "En una carpeta de subidas van fotos y documentos, no programas. Es lo que deja quien aprovecha un fallo de la "
+            "web para volver cuando quiera.",
+            "Qué hacer ya:",
+            f"- Mira de quién es y de cuándo: sudo stat -- {ruta}",
+            "- Corta el acceso: sudo docker pause tienda (la web dejará de funcionar)",
+            "- No borres el contenedor ni el volumen, ni uses «docker compose down -v»: dentro está por dónde ha entrado.",
+            f"Si lo ha puesto tu aplicación, para que no avise, en la sección [web]: subidas_ignorar = {ruta}",
+        ])
+
+    def test_los_que_comparten_el_volumen(self):
+        [aviso] = evaluar(en_docker("nginx,php"))
+        self.assertIn("en las subidas de los contenedores nginx y php", aviso.titulo)
+        self.assertIn("sudo docker pause nginx php (", aviso.cuerpo)
+        [aviso] = evaluar(en_docker("a,b,c"), en_docker("d", f"{VOLUMEN}2/uploads/y.php"))
+        self.assertIn("en las subidas de 4 contenedores", aviso.titulo)
+        self.assertIn("sudo docker pause a b c (", aviso.cuerpo)
+        self.assertIn("Haz lo mismo con: d.", aviso.cuerpo)
+
+    def test_nombres_largos_la_orden_sale_entera(self):
+        [aviso] = evaluar(en_docker("a" * 128), en_docker("b" * 128, f"{VOLUMEN}2/uploads/y.php"),
+                          en_docker("c" * 128, f"{VOLUMEN}3/uploads/y.php"))
+        self.assertIn(f"sudo docker pause {'a' * 128} (la web dejará de funcionar)\n", aviso.cuerpo)
+        self.assertIn(f"Haz lo mismo con: {'b' * 128}, {'c' * 128}.", aviso.cuerpo.replace("\n- Haz", " Haz"))
+
+    def test_tambien_en_el_servidor(self):
+        [aviso] = evaluar(fichero(cuantos=2), en_docker(cuantos=2))
+        self.assertTrue(aviso.titulo.endswith("2 ficheros PHP nuevos en las subidas"))
+        for trozo in ("sudo chmod 000", "sudo docker pause tienda", "No lo borres todavía", "No borres el contenedor"):
+            self.assertIn(trozo, aviso.cuerpo)
+
+    def test_nombres_raros_se_buscan_en_su_volumen(self):
+        [aviso] = evaluar(en_docker(ruta=f"{VOLUMEN}/(nombre raro, inodo 77)"))
+        self.assertIn(f"sudo find {VOLUMEN} -xdev -inum 77\n", aviso.cuerpo)
+
+    def test_lo_que_se_esconde_dice_de_que_contenedor_es(self):
+        [aviso] = evaluar(en_docker(ruta=f"{VOLUMEN}/uploads/a", que="carpeta", cambio="sin-permiso"))
+        self.assertIn(f"{VOLUMEN}/uploads/a: Atalaya ya no tiene permiso para entrar (contenedor tienda).", aviso.cuerpo)
+        self.assertNotIn("pause", aviso.cuerpo)
+
+    def test_sin_contenedor_que_decir(self):
+        [aviso] = evaluar(en_docker(""))
+        self.assertTrue(aviso.titulo.endswith("en las subidas"))
 
 
 class Subidas(unittest.TestCase):

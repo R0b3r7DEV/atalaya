@@ -53,14 +53,22 @@ def identidad(cgroup: str) -> "str | None":
     return None
 
 
+def nombre_de(datos: object, identidad: str) -> str:
+    """El nombre que da su configuración; si no se puede decir, el principio de su identificador."""
+    nombre = datos.get("Name") if isinstance(datos, dict) else None
+    if not isinstance(nombre, str):
+        return identidad[:CORTO]
+    nombre = nombre.removeprefix("/")
+    # Con lo mismo que mira el analizador: un nombre que no aceptase tiraría el lote entero, con todas las webs.
+    return nombre if NOMBRE.fullmatch(nombre) and not unidad_con_ip(DE_DOCKER + nombre) else identidad[:CORTO]
+
+
 def _nombre(identidad: str, raiz: str) -> str:
     try:
         datos = json.loads(leer_seguro(os.path.join(raiz, CARPETA, identidad, "config.v2.json"), MAXIMO_CONFIG).datos)
-        nombre = datos["Name"].removeprefix("/")
-    except (OSError, FicheroInseguro, ValueError, RecursionError, LookupError, TypeError, AttributeError):
+    except (OSError, FicheroInseguro, ValueError, RecursionError):
         return identidad[:CORTO]
-    # Con lo mismo que mira el analizador: un nombre que no aceptase tiraría el lote entero, con todas las webs.
-    return nombre if NOMBRE.fullmatch(nombre) and not unidad_con_ip(DE_DOCKER + nombre) else identidad[:CORTO]
+    return nombre_de(datos, identidad)
 
 
 def nombres(identidades: Iterable[str], raiz: str = "/") -> "dict[str, str]":

@@ -8,7 +8,7 @@ from datetime import timedelta
 from unittest import mock
 
 from atalaya.analizador import estado as estados
-from atalaya.analizador import freno, lotes, pasada
+from atalaya.analizador import freno, lotes, parte, pasada
 from atalaya.nucleo.contratos import Aviso, Gravedad, contiene_ip
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces
 from atalaya.recolector import lote
@@ -659,13 +659,23 @@ class LasSubidas(ConAnalizador):
             with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
                 lotes._subidas(malo)
 
+    def test_con_los_volumenes_de_docker(self):
+        uno = {"ruta": "/var/lib/docker/volumes/html/_data", "contenedores": ["tienda"], "modo": "0" * 8}
+        bien = {**self.BIEN, "volumenes": [uno]}
+        self.assertEqual(lotes._subidas(bien), bien)
+        for malo in ([{**uno, "contenedores": ["a;b"]}], [{**uno, "ruta": "/etc"}], None, []):
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._subidas({**self.BIEN, "volumenes": malo})
+
     def test_el_lote_mas_grande_cabe(self):
         from atalaya.recolector import subidas as busqueda
 
         busca = busqueda._Busqueda("/", lambda: 0)
         busca.cuantos = 1000
         busca.mejores = [(n, "/srv/" + "\U0001f600" * 180 + str(n), "php", "") for n in range(1000)]
-        datos = {**self.BIEN, "ficheros": busca.lista(), "cuantos": 1000}
+        volumen = {"ruta": "/var/lib/docker/volumes/" + "v" * 128 + "/_data", "contenedores": ["c" * 128] * 10, "modo": "0" * 8}
+        sin_ver = [{"ruta": f"/srv/{n:03}" + "x" * 190, "motivo": "cerrada"} for n in range(200)]
+        datos = {**self.BIEN, "ficheros": busca.lista(), "cuantos": 1000, "volumenes": [volumen] * 50, "sin_ver": sin_ver}
         recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
         entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
         try:
@@ -678,6 +688,23 @@ class LasSubidas(ConAnalizador):
 
 class DelLoteAlParteDeLasSubidas(ConAnalizador):
     """ADR 0023, señal 5: del lote al estado y al parte."""
+
+    def test_en_el_parte_los_volumenes_nuevos(self):
+        for ya, dice in (({"tienda_html": 3}, "3 ficheros ya estaban en el volumen nuevo tienda_html."),
+                         ({"a" * 64: 1}, "1 fichero ya estaba en el volumen nuevo aaaaaaaaaaaa."),
+                         ({"a": 1, "b": 2, "c": 3, "d": 4, "e": 5},
+                          "15 ficheros ya estaban en los volúmenes nuevos a, b, c y 2 más.")):
+            linea = parte.subidas({"carpetas": 1, "ficheros": 15, "nuevos": 0, "ya_estaban": ya}, "ese día")
+            self.assertTrue(linea.endswith(f"ninguno nuevo ese día. {dice}"), linea)
+        for roto in (3, {"a": "x"}, {}):
+            self.assertNotIn("volumen", parte.subidas({"carpetas": 1, "ya_estaban": roto}, "ese día"))
+
+    def test_en_el_informe_semanal_los_volumenes_de_todos_los_dias(self):
+        dias = [{**estados.dia({"dias": {}}, "x"), "subidas": s} for s in (
+            {"carpetas": 1, "ficheros": 2, "nuevos": 1, "ya_estaban": {"a": 2}}, {"carpetas": 2, "ficheros": 3, "nuevos": 1},
+            {"carpetas": 2, "ficheros": 3, "nuevos": 0, "ya_estaban": {"b": 1}})]
+        self.assertEqual(parte.juntar(dias)["subidas"],
+                         {"carpetas": 2, "ficheros": 3, "nuevos": 2, "ya_estaban": {"a": 2, "b": 1}})
 
     def mirar(self, minutos, *nombres):
         momento = AHORA + timedelta(minutes=minutos)

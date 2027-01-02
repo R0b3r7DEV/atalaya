@@ -471,7 +471,7 @@ systemctl is-active ssh fail2ban nginx avahi-daemon
 
 ### 5.4. Docker, sin dar internet a las máquinas (opcional)
 
-Solo hace falta para los casos D12, D13, U10 y U11 de `laboratorio/ataques.sh`: una web atacada en un contenedor
+Solo hace falta para los casos D12 a D14 y U10 a U12 de `laboratorio/ataques.sh`: una web atacada en un contenedor
 ([ADR 0024](adr/0024-web-en-contenedores.md)) y un despliegue que no tiene que parecer un ataque
 ([ADR 0025](adr/0025-cortafuegos-con-docker.md)). Sin Docker, la batería los apunta como `OMITIDO`.
 

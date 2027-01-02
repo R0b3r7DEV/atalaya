@@ -115,8 +115,8 @@ Una aplicación propia (Node, Python…) se añade por el nombre de su contenedo
 contenedores = tienda-web-*, api
 ```
 
-- **Ve** una shell, un programa temporal o ya borrado y una conexión a un puerto raro. Los `.php` de las subidas, solo si
-  están en una carpeta de `/var/www` o `/srv` del servidor.
+- **Ve** una shell, un programa temporal o ya borrado, una conexión a un puerto raro y los `.php` nuevos de las subidas, si
+  están en un volumen de Docker o en una carpeta de `/var/www` o `/srv` del servidor ([más abajo](#las-subidas-en-docker)).
 - **Lo que abres con `docker exec` no avisa**, ni las comprobaciones de salud. Si dentro dejas algo corriendo y sales, sí.
 - **El usuario sale por su número** (`uid33`): las cuentas del contenedor no son las del servidor.
 - **Corta con `docker pause`**, como dice el aviso. Lo congela con todo dentro; `docker unpause` lo vuelve a poner en
@@ -135,6 +135,33 @@ ignorar = docker:tienda:busybox
   `docker exec`, o de una conexión de un usuario del servidor con el mismo número. Mejor no usarlos en una web.
 - **Si `comprobar` enseña un identificador en vez del nombre** (`a1b2c3d4e5f6`), Docker guarda sus datos en otra carpeta o el
   nombre lleva una IP. Se vigila igual, pero en `contenedores` hay que poner ese identificador, que cambia al recrearlo.
+
+### Las subidas en Docker
+
+Atalaya mira solo los volúmenes de los contenedores, también los parados. `comprobar` dice cuáles, y qué se queda fuera:
+
+```text
+  bien   Subidas vigiladas en Docker: tienda (volumen tienda_html).
+  nota   No se ven las subidas de estos contenedores, y no se miran: blog. Si están en un volumen, pon su carpeta en carpetas_subidas, en la sección [web].
+```
+
+El aviso dice de qué contenedor es. Córtalo con `docker pause`, y no borres el volumen: `docker compose down -v` lo borra.
+
+- **Si montas una carpeta del servidor** que no está en `/var/www` ni en `/srv`, añade la de las subidas. Lo mismo si en el
+  volumen se llama de otra forma (ni `uploads`, ni `upload`, ni `files`, ni `media`):
+
+```ini
+[web]
+carpetas_subidas = /home/ana/tienda/uploads, /var/lib/docker/volumes/tienda_html/_data/fotos
+```
+
+- **Lo que ya había en un volumen nuevo no avisa.** Sale en el parte, y desde ahí avisa lo que aparezca. Uno que
+  desaparece y vuelve (`docker compose down` y `up`) se recuerda 30 días.
+- **Con un volumen sin nombre**, al recrear el contenedor se empieza de cero. Mejor ponerle nombre.
+- **No se miran** los volúmenes en un disco de red, los de otro controlador y los que llevan una IP en el nombre. Con más de
+  50, los demás tampoco. `comprobar` lo dice.
+- **Si Docker guarda sus datos en otra carpeta** (`data-root`), sus volúmenes no se ven. Con un enlace en `/var/lib/docker`,
+  sí.
 
 ## Avisos falsos
 
@@ -181,6 +208,7 @@ Después de cualquier cambio, `sudo atalaya comprobar`.
 - **Un programa del atacante en otra carpeta** (la de la propia web, por ejemplo), si no es una shell, no se ha borrado
   y se conecta por un puerto normal, como el 443.
 - **Un `.php` fuera de las subidas,** en un tema o un plugin por ejemplo: ahí los pone cada actualización.
+- **Un `.php` que se sube dentro del contenedor y fuera de un volumen.** Desaparece al recrear el contenedor.
 - **Un `.php` de las subidas que ya estaba y cambia.** Las cachés lo hacen todo el tiempo.
 - **Un `.php` que se sube, se usa y se borra en menos de 15 minutos.** Puedes bajar el plazo: `subidas_cada = 5m`.
 - **Los contenedores que no son del Docker del sistema** (Podman, Kubernetes, containerd o un Docker sin root). Si hay

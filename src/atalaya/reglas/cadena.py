@@ -230,7 +230,8 @@ def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, context
     elif en_las_subidas:
         visto = en_las_subidas[-1]
         cuerpo.append(f"A las {visto.momento.strftime('%H:%M')} se vio {acceso_web.describir_fichero(visto)} en las "
-                      f"subidas de la web ({_dato(visto, 'ruta')}): lo más probable es que haya entrado por la web.")
+                      f"subidas{acceso_web.de_quien([visto], ' de la web')} ({_dato(visto, 'ruta')}): lo más probable es "
+                      "que haya entrado por la web.")
     else:
         cuerpo.append("Lo más probable es que alguien haya entrado por la web o por otro servicio: revisa qué procesos "
                       "corren y qué ha cambiado.")

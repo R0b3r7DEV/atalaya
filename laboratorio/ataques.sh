@@ -16,7 +16,8 @@
 #   escucha en la propia máquina y se quita al acabar. Por ella, un .php en una carpeta de subidas propia (no hace
 #   nada), una shell que se queda y probar a ser root con «su».
 # - y lo mismo en un contenedor de Docker (ADR 0024), sin red y sin puertos, si la máquina tiene Docker y la imagen
-#   wordpress:latest (docs/laboratorio.md, 5.4). Si no, se apunta como OMITIDO.
+#   wordpress:latest (docs/laboratorio.md, 5.4). Si no, se apunta como OMITIDO. También un .php en las subidas de otro
+#   contenedor, que las guarda en un volumen.
 # - y lo contrario de un ataque (ADR 0025): entrar por SSH y publicar un puerto con Docker. Tiene que dar el aviso del
 #   puerto y no el de «Posible ataque en marcha».
 #
@@ -52,6 +53,8 @@ SSH=(ssh -i "$CLAVE" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10
 RESULTADOS="$AQUI/resultados"
 mkdir -p "$RESULTADOS"
 INFORME="$RESULTADOS/$(date +%Y%m%dT%H%M%S).tsv"
+MAXIMO_COLA=200    # mensajes sin enviar con los que la salida de Atalaya se llena
+DEJA=40            # los que puede dejar cada escenario en una máquina
 ESPERA=480         # segundos como mucho hasta un aviso (recolector cada minuto, analizador cada 2)
 ESPERA_SUBIDAS=1320 # las subidas de la web se miran cada 15 minutos
 ESPERA_NADA=300    # lo que se espera antes de dar por bueno que algo no sale
@@ -214,6 +217,45 @@ true
 GUION
 }
 
+abrir_volumen() { # abrir_volumen IP: un WordPress con su volumen. Atalaya tiene que verlo antes: lo que ya hay no avisa
+  como_root "$1" "$RUN" <<'GUION'
+docker image inspect wordpress:latest >/dev/null 2>&1 || exit 0
+n="atalaya-prueba-$1-volumen"
+docker run -d --name "$n" --network none -v "$n:/var/www/html" wordpress:latest >/dev/null
+GUION
+}
+
+cerrar_volumen() { # cerrar_volumen IP: se puede lanzar dos veces sin romper nada
+  como_root "$1" "$RUN" <<'GUION'
+if command -v docker >/dev/null; then
+  docker rm -f "atalaya-prueba-$1-volumen" >/dev/null 2>&1
+  docker volume rm "atalaya-prueba-$1-volumen" >/dev/null 2>&1
+fi
+true
+GUION
+}
+
+subir_al_volumen() { # subir_al_volumen IP: un .php en sus subidas, que no hace nada. Devuelve la hora, o nada sin Docker
+  como_root "$1" "$RUN" <<'GUION'
+n="atalaya-prueba-$1-volumen"
+docker container inspect "$n" >/dev/null 2>&1 || exit 0
+date +%s
+docker exec -u www-data "$n" sh -c \
+  'mkdir -p /var/www/html/wp-content/uploads && echo "<?php echo 1;" >/var/www/html/wp-content/uploads/foto.php'
+GUION
+}
+
+volumen_atacado() { # volumen_atacado escenario IP id hora: el aviso del .php, con el nombre del contenedor (ADR 0024)
+  local que="Un .php en las subidas de una web en Docker"
+  if [ -z "$4" ]; then
+    apuntar "$1" "$3" T1505.003 "$que" "aviso critico" OMITIDO "-" "sin Docker, o sin la imagen wordpress:latest"
+    return
+  fi
+  ESPERA=$ESPERA_SUBIDAS aviso "$1" "$3" T1505.003 "$que" "$2" "$4" critico \
+    "un fichero PHP nuevo en las subidas del contenedor atalaya-prueba-$RUN-volumen"
+  cerrar_volumen "$2"
+}
+
 contenedor_atacado() { # contenedor_atacado escenario IP id: una shell por un fallo de una web en Docker (ADR 0024)
   local t0 que="Una shell por un fallo de una web en Docker"
   if ! como_root "$2" <<<'docker image inspect wordpress:latest >/dev/null 2>&1'; then
@@ -282,13 +324,18 @@ limpiar() {
 trap limpiar EXIT
 
 comprobar_maquina() { # comprobar_maquina IP nombre
-  local nombre pendientes
+  local nombre
   nombre=$(en "$1" hostname)
   [ "$nombre" = "$2" ] || fallo "$1 es $nombre, no $2"
   en "$1" systemctl is-active --quiet atalaya-recoger.timer atalaya-sistema.timer atalaya-procesos.timer atalaya-analizar.timer ||
     fallo "$2: los temporizadores de Atalaya no están en marcha"
+}
+
+comprobar_cola() { # comprobar_cola IP nombre escenarios: que quepan los avisos de toda la batería, antes de empezarla
+  local pendientes
   pendientes=$(en "$1" sudo find /var/lib/atalaya/salida -maxdepth 1 -name 'aviso-*' | wc -l)
-  [ "$pendientes" -lt 150 ] || fallo "$2: $pendientes mensajes sin enviar; la salida se llena con 200"
+  [ "$((pendientes + DEJA * $3))" -lt "$MAXIMO_COLA" ] ||
+    fallo "$2: $pendientes mensajes sin enviar. Con los de la batería, la salida se puede llenar ($MAXIMO_COLA)"
 }
 
 ultima_vez() { # ultima_vez escenario: que no se repita antes de repetir_tras
@@ -306,6 +353,7 @@ ultima_vez() { # ultima_vez escenario: que no se repita antes de repetir_tras
 deshacer_endurecido() { # todo lo de la batería en lab-debian; se puede lanzar dos veces sin romper nada
   cerrar_web "$DEBIAN"
   cerrar_contenedor "$DEBIAN"
+  cerrar_volumen "$DEBIAN"
   como_root "$DEBIAN" "$RUN" "${PRELOAD:-no}" <<'GUION'
 systemctl start fail2ban
 fail2ban-client unban --all >/dev/null 2>&1
@@ -322,7 +370,7 @@ GUION
 }
 
 endurecido() {
-  local obj=$DEBIAN atq=$UBUNTU e=endurecido t0 antes visto valor fallos_antes
+  local obj=$DEBIAN atq=$UBUNTU e=endurecido t0 t_volumen antes visto valor fallos_antes
   echo "== Escenario endurecido: lab-ubuntu ataca a lab-debian"
   comprobar_maquina "$obj" lab-debian
   comprobar_maquina "$atq" lab-ubuntu
@@ -331,6 +379,9 @@ endurecido() {
   en "$obj" sudo test ! -e /etc/ld.so.preload || fallo "lab-debian ya tiene /etc/ld.so.preload"
   ultima_vez "$e"
   DESHACER+=(deshacer_endurecido)
+
+  # Para D14: entre esto y el ataque pasan más de 15 minutos, y Atalaya ya conoce el volumen.
+  abrir_volumen "$obj"
 
   # D13. Un despliegue con Docker (ADR 0025). El primero: después habrá pasos de ataques de verdad.
   despliegue $e "$obj" D13
@@ -389,8 +440,10 @@ GUION
 
   # D9 a D11. Entrar por la web (ADR 0023). Antes que lo demás: después, el atacante ya es root.
   web_atacada $e "$obj" D9 D10 D11
-  # D12. Lo mismo, con la web en un contenedor (ADR 0024).
+  # D12 y D14. Lo mismo, con la web en un contenedor (ADR 0024).
+  t_volumen=$(subir_al_volumen "$obj")
   contenedor_atacado $e "$obj" D12
+  volumen_atacado $e "$obj" D14 "$t_volumen"
 
   # D4. Parar fail2ban (T1562.001): aviso urgente. Se vuelve a arrancar después del aviso.
   t0=$(ahora_en "$obj")
@@ -441,6 +494,7 @@ con_clave() { # con_clave IP_ATACANTE IP_OBJETIVO orden: una orden como victima,
 deshacer_descuidado() { # todo lo de la batería en lab-ubuntu y en lab-debian
   cerrar_web "$UBUNTU"
   cerrar_contenedor "$UBUNTU"
+  cerrar_volumen "$UBUNTU"
   como_root "$UBUNTU" "$RUN" <<'GUION'
 pkill -u victima
 fail2ban-client unban --all >/dev/null 2>&1
@@ -455,12 +509,15 @@ GUION
 }
 
 descuidado() {
-  local obj=$UBUNTU atq=$DEBIAN e=descuidado t0 antes visto fallos_antes valor
+  local obj=$UBUNTU atq=$DEBIAN e=descuidado t0 t_volumen antes visto fallos_antes valor
   echo "== Escenario descuidado: lab-debian ataca a lab-ubuntu"
   comprobar_maquina "$obj" lab-ubuntu
   comprobar_maquina "$atq" lab-debian
   ultima_vez "$e"
   DESHACER+=(deshacer_descuidado)
+
+  # Para U12: entre esto y el ataque pasan más de 15 minutos, y Atalaya ya conoce el volumen.
+  abrir_volumen "$obj"
 
   # U11. Un despliegue con Docker (ADR 0025). El primero: después habrá pasos de ataques de verdad.
   despliegue $e "$obj" U11
@@ -532,8 +589,10 @@ echo "no acierta"'
 
   # U7 a U9. Entrar por la web (ADR 0023).
   web_atacada $e "$obj" U7 U8 U9
-  # U10. Lo mismo, con la web en un contenedor (ADR 0024).
+  # U10 y U12. Lo mismo, con la web en un contenedor (ADR 0024).
+  t_volumen=$(subir_al_volumen "$obj")
   contenedor_atacado $e "$obj" U10
+  volumen_atacado $e "$obj" U12 "$t_volumen"
 
   # U6. Un minero (T1496): 10 procesos que gastan CPU; aviso urgente cuando la media de 15 minutos pasa del umbral.
   t0=$(ahora_en "$obj")
@@ -546,6 +605,8 @@ echo "no acierta"'
   como_root "$obj" <<<'pkill -u victima'
 }
 
+comprobar_cola "$DEBIAN" lab-debian $#
+comprobar_cola "$UBUNTU" lab-ubuntu $#
 echo "Batería $RUN · resultados en $INFORME"
 printf 'escenario\tid\ttecnica\tataque\tesperado\tresultado\tsegundos\tevidencia\n' >"$INFORME"
 for escenario in "$@"; do

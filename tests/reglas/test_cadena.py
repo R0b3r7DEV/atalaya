@@ -240,6 +240,9 @@ class Fantasma(unittest.TestCase):
         php = Evento("web.fichero", AHORA - timedelta(minutes=20), "subidas", {
             "ruta": "/srv/a/uploads/x.php", "que": "php", "cambio": "nuevo", "cuando": "2026-12-28T11:35:00", "cuantos": 1})
         [aviso] = evaluar([usuario_nuevo(0)], recientes=[php], conectados=())
+        en_docker = Evento("web.fichero", php.momento, "subidas", {**php.datos, "contenedores": "nginx,php"})
+        self.assertIn("en las subidas de los contenedores nginx y php (/srv/a/uploads/x.php): lo más probable",
+                      evaluar([usuario_nuevo(0)], recientes=[en_docker], conectados=())[0].cuerpo)
         self.assertIn("A las 11:40 se vio un fichero PHP nuevo en las subidas de la web (/srv/a/uploads/x.php): lo más "
                       "probable es que haya entrado por la web.", aviso.cuerpo)
         self.assertNotIn("Lo más probable", aviso.cuerpo)

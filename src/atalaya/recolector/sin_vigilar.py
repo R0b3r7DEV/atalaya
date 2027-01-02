@@ -346,9 +346,10 @@ def buscar(raiz: str = "/") -> "tuple[list[dict], list[str]]":
 # --- Como root ----------------------------------------------------------------------------------------------
 
 
-def lanzar_hijo(orden: "list[str] | None" = None, tiempo: float = TIEMPO, maximo: int = MAXIMO_SALIDA) -> "bytes | None":
+def lanzar_hijo(orden: "list[str] | None" = None, tiempo: float = TIEMPO, maximo: int = MAXIMO_SALIDA,
+                descriptores: "tuple[int, ...]" = ()) -> "bytes | None":
     """Lanza una búsqueda como nobody, sin entorno y desde /. Su salida, o None si falla, tarda o habla de más.
-    También la usa subidas.py (ADR 0023)."""
+    También la usa subidas.py (ADR 0023). «descriptores» son los únicos que hereda, además de los tres de siempre."""
     from atalaya.recolector import actualizaciones
 
     orden = orden or ORDEN
@@ -359,7 +360,7 @@ def lanzar_hijo(orden: "list[str] | None" = None, tiempo: float = TIEMPO, maximo
     try:
         hecho = subprocess.run(  # noqa: S603 - orden fija, sin intérprete de órdenes
             orden, stdin=subprocess.DEVNULL, capture_output=True, env=actualizaciones.ENTORNO, timeout=tiempo,
-            check=False, cwd="/", **cambio,
+            check=False, cwd="/", pass_fds=descriptores, **cambio,
         )
     except (OSError, subprocess.SubprocessError):
         return None
