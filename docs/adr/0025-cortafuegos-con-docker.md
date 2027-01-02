@@ -20,7 +20,8 @@ todo:
 - su red (`docker0` o `br-` y 12 cifras) existe en el servidor;
 - la dirección a la que lleva es de esa red, y **no es del propio servidor**.
 
-Lo que no encaje entero es de una persona, y avisa como hasta ahora. `DOCKER-USER` siempre lo es: Docker la deja para eso.
+Lo que no encaje entero es de una persona, y avisa como hasta ahora. `DOCKER-USER` siempre lo es, y también el salto a ella: quitarlo anularía las reglas
+del dueño. Con más de 500 puertos publicados, la tabla entera es de una persona: nadie esconde uno entre miles.
 Así, la huella de cada tabla deja de cambiar con los despliegues.
 
 De las de Docker se guardan una huella, común a todas, y los puertos publicados. Ninguna dirección.
@@ -31,11 +32,13 @@ De las de Docker se guardan una huella, común a todas, y los puertos publicados
 | --- | --- | --- |
 | Docker publica un puerto a la red | Un urgente por tabla, otro por el puerto y un crítico | Un urgente: «Docker ha publicado el puerto tcp 8099» |
 | Docker publica un puerto solo en `127.0.0.1` | Un urgente por tabla y un crítico | Parte diario |
+| El programa de Docker que escucha en ese puerto se abre o se cierra | Un urgente | Nada al abrirse; al cerrarse, parte |
 | Otras reglas de Docker (una red nueva, un contenedor que se borra) | Un urgente por tabla y un crítico | Parte diario |
 | Cualquier otra regla | Urgente, y cuenta como paso | Igual |
 
 El puerto publicado sale de la propia regla. Se ve también cuando Docker no deja ningún programa a la escucha
-(`userland-proxy` apagado), que hoy no se ve como puerto.
+(`userland-proxy` apagado), que hoy no se ve como puerto. Estos avisos tienen su propio cupo diario: diez despliegues no
+callan el de un puerto que abra un atacante.
 
 ### 3. Cómo cuenta en la cadena de ataque
 
@@ -70,6 +73,8 @@ partida del cortafuegos, sin avisar. Lo que cambie en él justo en ese minuto no
 
 - **Un root que publique un puerto de un contenedor a mano,** con la forma exacta de Docker, sale como si fuera Docker.
   Avisa igual, pero cuenta como un solo paso.
+- **Un contenedor que se cae o que alguien para** ya no da un aviso urgente por su puerto: va al parte. Desde el
+  cortafuegos no se distingue de un despliegue.
 - **Si quita una regla de aislamiento entre redes de Docker,** solo irá al parte.
 - **Una versión nueva de Docker puede traer formas nuevas.** Hasta añadirlas, avisará como hoy: de más, no de menos.
 - **Siguen como hoy** las redes con nombre propio, los puertos publicados por IPv6, Swarm, Podman, Kubernetes y el modo

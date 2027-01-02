@@ -471,8 +471,9 @@ systemctl is-active ssh fail2ban nginx avahi-daemon
 
 ### 5.4. Docker, sin dar internet a las máquinas (opcional)
 
-Solo hace falta para los ataques D12 y U10 de `laboratorio/ataques.sh` (una web en un contenedor,
-[ADR 0024](adr/0024-web-en-contenedores.md)). Sin Docker, la batería los apunta como `OMITIDO`.
+Solo hace falta para los casos D12, D13, U10 y U11 de `laboratorio/ataques.sh`: una web atacada en un contenedor
+([ADR 0024](adr/0024-web-en-contenedores.md)) y un despliegue que no tiene que parecer un ataque
+([ADR 0025](adr/0025-cortafuegos-con-docker.md)). Sin Docker, la batería los apunta como `OMITIDO`.
 
 Las máquinas siguen en *Host Only*. Los paquetes y la imagen se descargan en el Mac y se pasan por SSH. Con lab-debian:
 

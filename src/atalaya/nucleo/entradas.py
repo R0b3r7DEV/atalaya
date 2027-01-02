@@ -35,7 +35,7 @@ FOTO: Mapping[str, Opcion] = {
     ),
     "ignorar_tablas": Opcion(
         Lista(Texto(40, r"[A-Za-z0-9_.*-]{1,40}"), 20), "f2b-*",
-        "Tablas de nftables que cambian solas (fail2ban, crowdsec…) y no cuentan en la foto.",
+        "Tablas de nftables que cambian solas (fail2ban, crowdsec…) y no cuentan en la foto. No pongas las de Docker.",
     ),
 }
 

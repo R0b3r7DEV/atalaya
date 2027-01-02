@@ -289,4 +289,6 @@ Después se quitó todo lo de prueba (usuarios, paquete, ficheros, unidades y la
 - Si Ansible trabaja con el administrador conectado, la cadena sale a nombre del administrador y dice que los pasos
   pueden ser de Ansible. Callarla dejaría que un atacante se escondiera detrás de la cuenta de confianza.
 - Los enlaces de `/etc/rc?.d` no se miran: apuntan a `/etc/init.d`, que sí.
+- Todo lo que hace Docker en el cortafuegos tras una entrada cuenta como un solo paso
+  ([ADR 0025](0025-cortafuegos-con-docker.md)).
 - Quien use Plesk, Puppet o Ansible sin sesión tendrá que apagar el fantasma o decirle qué ignorar.

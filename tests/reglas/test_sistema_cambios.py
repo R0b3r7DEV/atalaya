@@ -279,7 +279,6 @@ class EnMasa(unittest.TestCase):
         self.assertIn("Ha aparecido ~ana/.config/systemd/user/u0.service", salida[0].cuerpo)
 
     def test_de_pocos_en_pocos_tambien(self):
-
         antes = tuple(fichero(f"~ana/.config/systemd/user/a{i}.service") for i in range(5))
         ctx = dataclasses.replace(contexto(), recientes=antes)
         claves = set()

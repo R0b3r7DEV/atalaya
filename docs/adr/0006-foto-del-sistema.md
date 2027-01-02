@@ -100,4 +100,5 @@ huella. Sin cambios, la pasada no deja lote.
 - **La capa 4 de R12 (H2) no puede esconder `/home`** al recolector, porque los hijos lo necesitan: la unidad lo
   dejará de solo lectura (`ProtectHome=read-only`). El root sigue sin leer nada dentro.
 - **Las tablas con conjuntos que cambian solos** (fail2ban, crowdsec, sshguard) hay que añadirlas a
-  `ignorar_tablas`, o cada baneo cambiará la foto.
+  `ignorar_tablas`, o cada baneo cambiará la foto. Las de Docker, no: la foto separa sus reglas
+  ([ADR 0025](0025-cortafuegos-con-docker.md)).
