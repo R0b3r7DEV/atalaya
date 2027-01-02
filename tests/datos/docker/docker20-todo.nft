@@ -1,0 +1,69 @@
+table ip nat {
+	chain POSTROUTING {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname != "br-a133c5fe6768" ip saddr 172.19.0.0/16 counter masquerade
+		oifname != "docker0" ip saddr 172.18.0.0/16 counter masquerade
+		oifname "docker0" fib saddr type local counter masquerade
+		ip saddr 172.18.0.2 ip daddr 172.18.0.2 tcp dport 80 counter masquerade
+		ip saddr 172.19.0.2 ip daddr 172.19.0.2 tcp dport 80 counter masquerade
+		ip saddr 172.19.0.2 ip daddr 172.19.0.2 udp dport 53 counter masquerade
+	}
+
+	chain PREROUTING {
+		type nat hook prerouting priority dstnat; policy accept;
+		fib daddr type local counter jump DOCKER
+	}
+
+	chain OUTPUT {
+		type nat hook output priority -100; policy accept;
+		ip daddr != 127.0.0.0/8 fib daddr type local counter jump DOCKER
+	}
+
+	chain DOCKER {
+		iifname "br-a133c5fe6768" counter return
+		iifname "docker0" counter return
+		iifname != "docker0" tcp dport 8099 counter dnat to 172.18.0.2:80
+		iifname != "br-a133c5fe6768" ip daddr 127.0.0.1 tcp dport 8098 counter dnat to 172.19.0.2:80
+		iifname != "br-a133c5fe6768" udp dport 8097 counter dnat to 172.19.0.2:53
+	}
+}
+table ip filter {
+	chain DOCKER {
+		iifname != "docker0" oifname "docker0" ip daddr 172.18.0.2 tcp dport 80 counter accept
+		iifname != "br-a133c5fe6768" oifname "br-a133c5fe6768" ip daddr 172.19.0.2 tcp dport 80 counter accept
+		iifname != "br-a133c5fe6768" oifname "br-a133c5fe6768" ip daddr 172.19.0.2 udp dport 53 counter accept
+	}
+
+	chain DOCKER-ISOLATION-STAGE-1 {
+		oifname "br-df778c236857" ip saddr != 172.20.0.0/16 counter drop
+		iifname "br-df778c236857" ip daddr != 172.20.0.0/16 counter drop
+		iifname "br-a133c5fe6768" oifname != "br-a133c5fe6768" counter jump DOCKER-ISOLATION-STAGE-2
+		iifname "docker0" oifname != "docker0" counter jump DOCKER-ISOLATION-STAGE-2
+		counter return
+	}
+
+	chain DOCKER-USER {
+		counter return
+	}
+
+	chain FORWARD {
+		type filter hook forward priority filter; policy accept;
+		counter jump DOCKER-USER
+		counter jump DOCKER-ISOLATION-STAGE-1
+		iifname "br-df778c236857" oifname "br-df778c236857" counter accept
+		oifname "br-a133c5fe6768" ct state related,established counter accept
+		oifname "br-a133c5fe6768" counter jump DOCKER
+		iifname "br-a133c5fe6768" oifname != "br-a133c5fe6768" counter accept
+		iifname "br-a133c5fe6768" oifname "br-a133c5fe6768" counter accept
+		oifname "docker0" ct state related,established counter accept
+		oifname "docker0" counter jump DOCKER
+		iifname "docker0" oifname != "docker0" counter accept
+		iifname "docker0" oifname "docker0" counter accept
+	}
+
+	chain DOCKER-ISOLATION-STAGE-2 {
+		oifname "br-a133c5fe6768" counter drop
+		oifname "docker0" counter drop
+		counter return
+	}
+}

@@ -1,4 +1,5 @@
-"""Las reglas de tests/datos/docker son de verdad: Docker 26 (Debian 13) y Docker 29 con ufw (Ubuntu 26.04).
+"""Las reglas de tests/datos/docker son de verdad: Docker 20 (Debian 12, cuyo nft escribe las condiciones en otro
+orden), Docker 26 (Debian 13) y Docker 29 con ufw (Ubuntu 26.04).
 
 inicio: Docker sin contenedores. todo: una red propia, una interna y los puertos 8099/tcp, 8097/udp y 8098/tcp (este
 solo en 127.0.0.1). docker: lo mismo tras reiniciar Docker. sinproxy: lo mismo con «userland-proxy» apagado.
@@ -14,14 +15,16 @@ from atalaya.recolector import cortafuegos
 from tests.ayuda import ConCarpeta
 
 DATOS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "datos", "docker")
-VERSIONES = ("docker26", "docker29")
+VERSIONES = ("docker20", "docker26", "docker29")
 REDES = {
+    "docker20": {"docker0": IPv4Network("172.18.0.0/16"), "br-a133c5fe6768": IPv4Network("172.19.0.0/16"),
+                 "br-df778c236857": IPv4Network("172.20.0.0/16")},
     "docker26": {"docker0": IPv4Network("172.17.0.0/16"), "br-c7187c7c96e3": IPv4Network("172.18.0.0/16"),
                  "br-950ed05b24b3": IPv4Network("172.19.0.0/16")},
     "docker29": {"docker0": IPv4Network("172.17.0.0/16"), "br-e7f14fee5653": IPv4Network("172.18.0.0/16"),
                  "br-4245e21f43b6": IPv4Network("172.19.0.0/16")},
 }
-PROPIAS = {IPv4Address(ip) for ip in ("127.0.0.1", "172.17.0.1", "172.18.0.1", "172.19.0.1", "198.51.100.9")}
+PROPIAS = {IPv4Address(ip) for ip in ("127.0.0.1", "172.17.0.1", "172.18.0.1", "172.19.0.1", "172.20.0.1", "198.51.100.9")}
 PUERTOS = ["docker puerto tcp 8098 local", "docker puerto tcp 8099 red", "docker puerto udp 8097 red"]
 FIB_TRIE = """Main:
   +-- 0.0.0.0/0 3 0 4
@@ -174,7 +177,7 @@ class DeUnaPersona(unittest.TestCase):
             ("ip filter", "DOCKER", 'ip daddr 172.17.0.9 iifname != "docker0" oifname "docker0" counter accept'),
             ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 4444 counter dnat to 203.0.113.5:443'),
             ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 4444 counter dnat to 172.17.0.1:22'),
-            ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 4444 counter dnat to 172.18.0.9:80'),
+            ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 4444 counter dnat to 172.19.0.9:80'),
             ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 1-65535 counter dnat to 172.17.0.9:80'),
             ("ip nat", "DOCKER", 'iifname != "docker0" sctp dport 4444 counter dnat to 172.17.0.9:80'),
             ("ip nat", "DOCKER", "tcp dport 4444 counter dnat to 172.17.0.1:22"),
@@ -189,6 +192,19 @@ class DeUnaPersona(unittest.TestCase):
             ("ip raw", "PREROUTING", "ip daddr 203.0.113.5 counter drop"),
         ):
             self.comprobar(tabla, cadena, regla)
+
+    def test_el_orden_de_las_condiciones_no_cuenta(self):
+        for regla, suya in (
+            ('iifname != "docker0" oifname "docker0" ip daddr 172.17.0.9 tcp dport 80 counter accept', True),
+            ('oifname "docker0" ip daddr 172.17.0.9 iifname != "docker0" tcp dport 80 counter accept', True),
+            ('iifname != "docker0" oifname "docker0" ip daddr 203.0.113.5 tcp dport 80 counter accept', False),
+            ('iifname "docker0" oifname "docker0" ip daddr 172.17.0.9 tcp dport 80 counter accept', False),
+            ('iifname != "docker0" oifname "docker0" ip daddr 172.17.0.9 ip daddr 172.17.0.9 tcp dport 80 counter '
+             'accept', False),
+        ):
+            with self.subTest(regla=regla):
+                encaja = cortafuegos.de_docker("ip filter", "DOCKER", regla, REDES["docker26"], PROPIAS)
+                self.assertEqual(encaja is not None, suya)
 
     def test_quitar_el_salto_a_las_reglas_del_dueno(self):
         for version in VERSIONES:

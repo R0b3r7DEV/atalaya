@@ -1,4 +1,4 @@
-"""El cortafuegos en la foto del sistema (ADR 0006 y ADR 0025): una huella por tabla de nftables y, aparte, lo de Docker.
+"""El cortafuegos en la foto del sistema (ADR 0006 y 0025): una huella por tabla de nftables y, aparte, lo de Docker.
 
 Docker reescribe sus reglas en cada despliegue. Aquí se separan de las demás para que la huella de una tabla solo
 cambie cuando la cambia una persona. Una regla es de Docker si encaja **entera** en una de las FORMAS, en la tabla y la
@@ -38,7 +38,12 @@ _DPORT = r"(?:tcp|udp) dport \d{1,5}"  # sctp, no: el evento no sabría contarlo
 _AISLAR = "DOCKER-ISOLATION-STAGE-1"
 _AISLAR_2 = "DOCKER-ISOLATION-STAGE-2"
 
-# (tablas, cadenas, regla entera). Vistas en Docker 26 y 29, con «userland-proxy» encendido y apagado.
+# Las condiciones del principio de una regla. Se tienen que cumplir todas, así que su orden da igual: el nft de Debian 12
+# las escribe en otro. Aquí se ponen siempre en este.
+_CONDICION = re.compile(r'(ip saddr|ip daddr|iifname|oifname) (?:!= )?(?:"[^" ]+"|[\d./]+) ', re.ASCII)
+_ORDEN = ("ip saddr", "ip daddr", "iifname", "oifname")
+
+# (tablas, cadenas, regla entera). Vistas en Docker 20, 26 y 29, con «userland-proxy» encendido y apagado.
 FORMAS = tuple((tablas, cadenas, re.compile(regla, re.ASCII)) for tablas, cadenas, regla in (
     (_FILTER, ("FORWARD",), rf"counter jump (?:DOCKER-FORWARD|{_AISLAR})"),
     (_FILTER, ("DOCKER-FORWARD",), r"counter jump DOCKER-(?:CT|INTERNAL|BRIDGE)"),
@@ -121,10 +126,19 @@ def propias(proc_net: str = RED) -> "set[IPv4Address]":
 # --- De quién es cada regla ----------------------------------------------------------------------------------
 
 
+def _ordenada(regla: str) -> str:
+    condiciones, fin = [], 0
+    while encaja := _CONDICION.match(regla, fin):
+        condiciones.append((_ORDEN.index(encaja.group(1)), encaja.group()))
+        fin = encaja.end()
+    return "".join(texto for _, texto in sorted(condiciones, key=lambda c: c[0])) + regla[fin:]
+
+
 def de_docker(
     tabla: str, cadena: str, regla: str, suyas: "dict[str, IPv4Network]", del_servidor: "set[IPv4Address]",
 ) -> "re.Match | None":
     """La forma de Docker en la que encaja la regla, o None si es de una persona."""
+    regla = _ordenada(regla)
     for tablas, cadenas, forma in FORMAS:
         encaja = forma.fullmatch(regla) if tabla in tablas and cadena in cadenas else None
         if encaja and _existe(encaja.groupdict(), suyas, del_servidor):

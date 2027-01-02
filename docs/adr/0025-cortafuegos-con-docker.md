@@ -36,8 +36,7 @@ De las de Docker se guardan una huella, común a todas, y los puertos publicados
 | Otras reglas de Docker (una red nueva, un contenedor que se borra) | Un urgente por tabla y un crítico | Parte diario |
 | Cualquier otra regla | Urgente, y cuenta como paso | Igual |
 
-El puerto publicado sale de la propia regla. Se ve también cuando Docker no deja ningún programa a la escucha
-(`userland-proxy` apagado), que hoy no se ve como puerto. Estos avisos tienen su propio cupo diario: diez despliegues no
+El puerto publicado sale de la propia regla, que dice además que es de Docker. Estos avisos tienen su propio cupo diario: diez despliegues no
 callan el de un puerto que abra un atacante.
 
 ### 3. Cómo cuenta en la cadena de ataque
