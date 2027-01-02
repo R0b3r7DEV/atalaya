@@ -119,6 +119,17 @@ class EnVolumenes(ConDocker):
         [ruta] = self.rutas()
         self.assertRegex(ruta, "^" + DATOS.format("html") + r"/\(nombre raro, inodo \d+\)$")
 
+    def test_una_carpeta_de_la_configuracion_dentro_de_un_volumen(self):
+        self.contenedor(A, "tienda", montaje("html", WEB))
+        self.poner("html", "fotos/x.php")
+        suya = DATOS.format("html") + "/fotos"
+        datos, _ = subidas.hacer((suya,), (), raiz=self.carpeta)
+        self.assertEqual([f["ruta"] for f in datos["ficheros"]], [suya + "/x.php"])
+        # Con el contenedor borrado no se puede mirar, pero no es que alguien la haya cerrado: no tiene que avisar.
+        os.remove(os.path.join(self.carpeta, f"var/lib/docker/containers/{A}/config.v2.json"))
+        os.chmod(os.path.join(self.carpeta, "var/lib/docker"), 0o710)
+        self.assertEqual(subidas.buscar(self.carpeta, (suya,))["sin_ver"], [{"ruta": suya, "motivo": "no-existe"}])
+
     def test_lo_ignorado_con_la_ruta_de_fuera(self):
         self.contenedor(A, "tienda", montaje("html", WEB))
         self.poner("html", "uploads/cache/x.php")

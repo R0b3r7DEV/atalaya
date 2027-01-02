@@ -54,7 +54,19 @@ servidor, cuentan solo las del usuario de la web.
 
 Los volúmenes están en `/var/lib/docker/volumes`, cerrada para `nobody`. Root abre **solo la carpeta del volumen**, sin
 seguir enlaces, y se la pasa ya abierta al proceso de `nobody`, que busca desde ahí. Root no abre nada de lo que hay
-dentro, y `nobody` no puede salir hacia arriba.
+dentro.
+
+`nobody` no puede ver qué volúmenes hay, pero con `..` sí llegaría a otro si sabe su nombre y está abierto a todos. Por eso
+la búsqueda nunca usa `..` ni sigue enlaces: un enlace puesto por el atacante no la saca del volumen.
+
+- **Qué se mira:** `uploads`, `upload`, `files` y `media` dentro de cada volumen, y el volumen entero si está montado en una
+  de ellas. Como mucho 50, todos en una sola vuelta, con los mismos topes que `/var/www`.
+- **De qué contenedor es** lo dice root, que lo lee de la configuración de Docker. El proceso de `nobody` lee cosas del
+  atacante y no puede decirlo.
+- **Un volumen que no se conocía es un punto de partida.** Lo que ya tenía sale en el parte y no avisa: si no, avisaría cada
+  vez que se recrea un contenedor con un volumen sin nombre.
+- **Uno que falta se recuerda 30 días.** Si vuelve con un `.php` de más, avisa.
+- **Lo que no se puede mirar** solo se dice si es de una web o de unas subidas. Los de las bases de datos están cerrados.
 
 ### El aviso
 
@@ -83,7 +95,9 @@ El mismo del ADR 0023, con el nombre del contenedor y sus órdenes: `docker paus
 - **Quien cambie lo que ejecuta la comprobación de salud** puede correr dentro de ella sin que se vea, mientras dure. Lo
   que deje corriendo después sí se ve.
 - **Un contenedor con `--privileged` o con el socket de Docker dentro** da el control del servidor. Esto no lo evita.
-- **Las subidas que no estén en un volumen** quedan fuera.
+- **Las subidas que no estén en un volumen** quedan fuera, y las de un volumen en un disco de red, también: si el otro lado
+  no responde, abrirlo dejaría parada la foto del sistema. `comprobar` lo dice.
+- **Un `.php` que llega a la vez que un volumen nuevo** no avisa: está en su punto de partida, y sale contado en el parte.
 - **Varios programas en un contenedor:** una tarea de `cron` de más de 10 segundos, o una shell o un Python que
   supervisord lance después del servidor web, avisarán hasta que se pongan en `ignorar`.
 - **Con `--network host`** la red es la de todos. Si en el servidor hay un usuario con el mismo número que el de dentro,
@@ -103,7 +117,7 @@ Debian 13 con Docker 26.1 y Ubuntu 26.04 con Docker 29.1, mirando con los permis
 - `docker exec` cuelga de fuera, también la shell abierta dentro de otra.
 - Lo que deja corriendo una comprobación de salud pasa a colgar del principal, también con `--init`.
 - Un `su` fallido no deja nada en el journal del servidor.
-- `nobody` no entra en el volumen por su ruta ni sube con `..`, y sí encuentra el `.php` desde la carpeta abierta.
+- `nobody` no entra en el volumen por su ruta ni ve los demás con `..`, y sí encuentra el `.php` desde la carpeta abierta.
 
 En Docker Desktop, recién arrancados y sin visitas, ningún aviso con Nextcloud, Drupal, MediaWiki, Matomo, phpMyAdmin,
 Apache, Caddy, Adminer y el cron de Nextcloud. Ghost y Joomla no arrancaron sin base de datos y no se han podido mirar.

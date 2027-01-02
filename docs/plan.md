@@ -108,8 +108,8 @@ laboratorio de pruebas.
 - [x] Detectar que alguien ha entrado por la web: una shell o un programa raro dentro del servicio web, `sudo` o `su`
       fallidos, conexiones a puertos raros y programas en las carpetas de subidas
       ([ADR 0023](adr/0023-acceso-por-la-web.md); [guía](web.md)).
-- [ ] Lo mismo dentro de los contenedores de Docker ([ADR 0024](adr/0024-web-en-contenedores.md)): hecho lo que corre
-      dentro; faltan los `.php` de las subidas en volúmenes.
+- [x] Lo mismo dentro de los contenedores de Docker: lo que corre dentro y los `.php` de las subidas en volúmenes
+      ([ADR 0024](adr/0024-web-en-contenedores.md)).
 - [x] Que desplegar con Docker no parezca un ataque: la foto separa sus reglas del cortafuegos de las demás y avisa de
       cada puerto que publica ([ADR 0025](adr/0025-cortafuegos-con-docker.md)).
 - [ ] H-2: los escaneos con ufw (su prefijo `[UFW BLOCK]`).

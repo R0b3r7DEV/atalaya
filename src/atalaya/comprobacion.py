@@ -260,7 +260,91 @@ def webs(ajustes_web, mirar=None, contenedores=None) -> "list[Resultado]":
     return resultados
 
 
-def subidas(ajustes_web, hacer=None) -> "list[Resultado]":
+def _webs_en_docker(ajustes_web) -> "list[str]":
+    from .recolector import web
+
+    return web.mirar(ajustes_web, esperar=lambda segundos: None)["servicios"]
+
+
+def _subidas_en_docker(datos: dict) -> "list[Resultado]":
+    """Los volúmenes en los que se ha encontrado alguna carpeta de subidas (ADR 0024)."""
+    from .nucleo.subidas import volumen_corto
+
+    vigilados = []
+    for volumen in datos.get("volumenes", ()):
+        if any(carpeta == volumen["ruta"] or carpeta.startswith(volumen["ruta"] + "/") for carpeta in datos["carpetas"]):
+            usan = volumen["contenedores"][:3]
+            vigilados.append(f"{' y '.join(filter(None, (', '.join(usan[:-1]), usan[-1])))} "
+                             f"(volumen {volumen_corto(volumen['ruta'].split('/')[-2])})")
+    if not vigilados:
+        return []
+    mas = f" y {len(vigilados) - 5} más" if len(vigilados) > 5 else ""
+    return [Resultado(BIEN, f"Subidas vigiladas en Docker: {', '.join(vigilados[:5])}{mas}.")]
+
+
+def _fuera_de_docker(ajustes_web, webs_: "list[str]", raiz: str) -> "list[Resultado]":
+    """Las subidas de los contenedores que no se miran, y por qué (ADR 0024)."""
+    from .nucleo.subidas import se_puede_decir, volumen_corto
+    from .recolector import volumenes
+    from .recolector.subidas import DE_UNA_WEB, RAICES, es_de_subidas
+
+    def bajo(ruta: str, otra: str) -> bool:
+        return ruta == otra or ruta.startswith(otra.rstrip("/") + "/")
+
+    montajes = volumenes.montajes(raiz)
+    de_webs = {s.removeprefix("docker:") for s in webs_ if s.startswith("docker:")}
+    con_algo, resultados, dichos = set(), [], set()
+    for m in montajes:
+        de_la_web = es_de_subidas(m.destino) or DE_UNA_WEB.fullmatch(m.destino) is not None
+        if m.tipo == "volume":
+            con_algo.add(m.contenedor)
+            volumen = volumenes.Volumen(m.nombre, (m.destino,), (m.contenedor,))
+            if not de_la_web or m.nombre in dichos:
+                continue
+            if not volumenes.nombre_valido(m.nombre):
+                por_que = (f"Un volumen del contenedor {m.contenedor} lleva una IP en el nombre y no se mira: no se podría "
+                           "decir cuál es.")
+            elif m.driver != "local":
+                cual = (f"usa el controlador {m.driver}, no el de Docker," if re.fullmatch(r"[A-Za-z0-9_/-]{1,60}", m.driver)
+                        else "no usa el controlador de Docker")
+                por_que = f"El volumen {volumen_corto(m.nombre)} (contenedor {m.contenedor}) {cual} y no se mira."
+            elif volumenes.en_red(volumen, raiz):
+                por_que = (f"El volumen {volumen_corto(m.nombre)} (contenedor {m.contenedor}) está en un disco de red y no "
+                           "se mira.")
+            else:
+                continue
+            dichos.add(m.nombre)
+            resultados.append(Resultado(AVISO, por_que))
+        elif m.tipo == "bind" and de_la_web and m.contenedor in de_webs:
+            vigiladas = (*RAICES, *ajustes_web.carpetas_subidas)
+            if any(bajo(m.origen, v) for v in vigiladas) or any(bajo(v, m.origen) for v in vigiladas):
+                con_algo.add(m.contenedor)
+            elif os.path.isdir(m.origen):
+                con_algo.add(m.contenedor)
+                carpeta = m.origen if se_puede_decir(m.origen) else "Una carpeta del servidor"
+                if es_de_subidas(m.destino):
+                    resultados.append(Resultado(AVISO, (
+                        f"{carpeta} son las subidas del contenedor {m.contenedor} y no se miran. En la sección [web]: "
+                        f"carpetas_subidas = {carpeta if carpeta == m.origen else '(su ruta)'}"
+                    )))
+                else:
+                    resultados.append(Resultado(AVISO, (
+                        f"{carpeta} es la web del contenedor {m.contenedor} y no se mira. Pon su carpeta de subidas en "
+                        "carpetas_subidas, en la sección [web]."
+                    )))
+    sin_nada = sorted(de_webs - con_algo)
+    if sin_nada:
+        mas = f" y {len(sin_nada) - 5} más" if len(sin_nada) > 5 else ""
+        resultados.append(Resultado(NOTA, (
+            f"Las subidas de estos contenedores no están en ningún volumen y no se miran: {', '.join(sin_nada[:5])}{mas}."
+        )))
+    cuantos = len({m.nombre for m in montajes if m.tipo == "volume"})
+    if cuantos > volumenes.MAXIMO:
+        resultados.append(Resultado(AVISO, f"Hay {cuantos} volúmenes de Docker y solo se miran {volumenes.MAXIMO}."))
+    return resultados
+
+
+def subidas(ajustes_web, hacer=None, raiz: str = "/", webs_en_docker=_webs_en_docker) -> "list[Resultado]":
     """Qué carpetas de subidas se vigilan y qué no se puede ver (ADR 0023)."""
     from .recolector import subidas as busqueda
     from .reglas.acceso_web import twig
@@ -272,15 +356,26 @@ def subidas(ajustes_web, hacer=None) -> "list[Resultado]":
     datos, problemas = (hacer or busqueda.hacer)(ajustes_web.carpetas_subidas, ajustes_web.subidas_ignorar)
     if datos is None:
         return [Resultado(MAL, limpiar(p, 300)) for p in problemas]
-    carpetas, cuantas = datos["carpetas"][:5], datos["cuantas_carpetas"]
+    en_docker = tuple(v["ruta"] + "/" for v in datos.get("volumenes", ()))
+    suyas = [ruta for ruta in datos["carpetas"] if (ruta + "/").startswith(en_docker)] if en_docker else []
+    del_servidor = [ruta for ruta in datos["carpetas"] if ruta not in suyas]
+    # Con volúmenes, las que no caben en la lista no se sabe de quién son: no se cuentan.
+    carpetas, cuantas = del_servidor[:5], len(del_servidor) if en_docker else datos["cuantas_carpetas"]
+    resultados = []
     if cuantas:
         mas = f" y {cuantas - len(carpetas)} más" if cuantas > len(carpetas) else ""
         resultados = [Resultado(BIEN, f"Carpetas de subidas vigiladas: {', '.join(carpetas)}{mas}.")]
-    else:
+    elif not suyas:
+        donde = "en /var/www, en /srv ni en los volúmenes de Docker" if en_docker else "en /var/www ni en /srv"
         resultados = [Resultado(NOTA, (
-            "No se ve ninguna carpeta de subidas en /var/www ni en /srv. Si tu web las guarda en otro sitio, ponla en "
+            f"No se ve ninguna carpeta de subidas {donde}. Si tu web las guarda en otro sitio, ponla en "
             "carpetas_subidas, en la sección [web]."
         ))]
+    resultados += _subidas_en_docker(datos)
+    try:
+        resultados += _fuera_de_docker(ajustes_web, webs_en_docker(ajustes_web), raiz)
+    except OSError as error:
+        resultados.append(Resultado(MAL, limpiar(f"No se puede mirar qué volúmenes usa Docker: {error}", 300)))
     if datos["parcial"]:
         resultados.append(Resultado(AVISO, "Hay demasiadas carpetas de subidas y no se ha llegado a mirar todo."))
     por_que = {

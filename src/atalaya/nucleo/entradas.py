@@ -80,7 +80,7 @@ WEB: Mapping[str, Opcion] = {
     "subidas_cada": Opcion(Duracion(300, 86400), "15m", "Cada cuánto se miran las carpetas de subidas."),
     "carpetas_subidas": Opcion(
         Lista(CarpetaWeb(), 20), "",
-        "Más carpetas de subidas. Las que se llaman uploads, upload, files o media en /var/www y /srv se miran solas.",
+        "Más carpetas de subidas. Las que se llaman uploads, upload, files o media en /var/www, en /srv y en los volúmenes de Docker se miran solas.",
     ),
     "subidas_ignorar": Opcion(
         Lista(Texto(200, r"/[^/*]+/[^/*]+/.+", "/var/www/web/sites/default/files/php/twig/*"), 20), "",

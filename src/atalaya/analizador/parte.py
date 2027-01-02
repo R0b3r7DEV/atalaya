@@ -10,6 +10,7 @@ from datetime import date, datetime
 
 from atalaya.nucleo import paises
 from atalaya.nucleo.contratos import Aviso, Gravedad
+from atalaya.nucleo.subidas import volumen_corto
 
 from . import estado as estados
 from . import foto as fotos
@@ -53,7 +54,9 @@ def juntar(dias: "list[dict]") -> dict:
                     total[clave] = dict(valor)  # lo último que se supo
             elif clave == "subidas":
                 if valor:
-                    total[clave] = {**valor, "nuevos": _numero(total[clave], "nuevos") + _numero(valor, "nuevos")}
+                    de_volumenes = {**_ya_estaban(total[clave]), **_ya_estaban(valor)}
+                    total[clave] = {**valor, "nuevos": _numero(total[clave], "nuevos") + _numero(valor, "nuevos"),
+                                    **({"ya_estaban": de_volumenes} if de_volumenes else {})}
             elif clave == "vigila_desde_hoy":
                 total[clave].extend(v for v in valor if v not in total[clave])
             elif clave == "discos":
@@ -73,6 +76,12 @@ def _numero(datos: dict, clave: str) -> int:
     return datos[clave] if type(datos.get(clave)) is int else 0
 
 
+def _ya_estaban(datos: dict) -> "dict[str, int]":
+    """Los ficheros que ya había en cada volumen de Docker nuevo (ADR 0024)."""
+    crudo = datos.get("ya_estaban")
+    return {v: n for v, n in crudo.items() if type(n) is int} if isinstance(crudo, dict) else {}
+
+
 def subidas(datos: dict, cuando: str) -> "str | None":
     """La línea de las carpetas de subidas (ADR 0023); None si no hay ninguna web."""
     carpetas, ficheros, nuevos = (_numero(datos, c) for c in ("carpetas", "ficheros", "nuevos"))
@@ -87,6 +96,12 @@ def subidas(datos: dict, cuando: str) -> "str | None":
         linea += "ningún fichero que pueda ejecutar código."
     if datos.get("parcial"):
         linea += " Son demasiadas y no se ha llegado a mirar todo."
+    de_volumenes = _ya_estaban(datos)
+    if de_volumenes:
+        cuantos, nombres = sum(de_volumenes.values()), [volumen_corto(v) for v in de_volumenes]
+        mas = f" y {len(nombres) - 3} más" if len(nombres) > 3 else ""
+        linea += (f" {cuantos} {'fichero ya estaba' if cuantos == 1 else 'ficheros ya estaban'} en "
+                  f"{'el volumen nuevo' if len(nombres) == 1 else 'los volúmenes nuevos'} {', '.join(nombres[:3])}{mas}.")
     if sin_ver:
         linea += f" Sin permiso para mirar en: {', '.join(sin_ver)}."
     return linea

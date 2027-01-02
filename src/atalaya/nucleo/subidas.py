@@ -26,6 +26,11 @@ CONTENEDOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 RUTA = re.compile(r"/[^\x00-\x1f\x7f]*|\(ruta rara, inodo [0-9]{1,20}\)")
 
 
+def volumen_corto(nombre: str) -> str:
+    """El de un volumen sin nombre son 64 letras: se dice como lo enseña Docker."""
+    return nombre[:12] if re.fullmatch(r"[0-9a-f]{64}", nombre) else nombre
+
+
 def se_puede_decir(ruta: str) -> bool:
     return len(ruta) <= MAXIMO_RUTA and limpiar(ruta, MAXIMO_RUTA) == ruta and not unidad_con_ip(ruta)
 

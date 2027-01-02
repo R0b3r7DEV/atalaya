@@ -138,9 +138,9 @@ def _intruso(procesos: "list[Evento]", fallos: "list[Evento]", conexiones: "list
                  clave=f"web.intruso:{cual}:{','.join(sorted(senales))}")
 
 
-def _pausar(contenedor: str) -> str:
+def _pausar(*contenedores: str) -> str:
     """docker pause, y no stop: lo congela con todo dentro. Al parar uno creado con --rm, Docker lo borra."""
-    return f"- Corta el acceso: sudo docker pause {shlex.quote(contenedor)} (la web dejará de funcionar)"
+    return f"- Corta el acceso: sudo docker pause {shlex.join(contenedores)} (la web dejará de funcionar)"
 
 
 def _conectado(conexiones: "list[Evento]") -> str:
@@ -187,6 +187,7 @@ _RARO = re.compile(r"(?:(/.*)/\(nombre|\(ruta) rar[oa], inodo ([0-9]+)\)(?:/.*)?
 # nada que haga que la línea ignore otra cosa.
 _PARA_IGNORAR = re.compile(r"(?:/[A-Za-z0-9._@+-][A-Za-z0-9._@+ -]*){3,}")
 _TWIG = re.compile(r"(/.+/sites/[^/]+/files/php/twig)/.+")  # la caché de Drupal
+MAXIMO_JUNTOS = 3   # contenedores que se nombran en una línea
 MAXIMO_ORDEN = 280  # una línea del cuerpo se corta a 300: una orden a medias es peor que ninguna
 
 
@@ -205,6 +206,37 @@ def describir_fichero(evento: Evento) -> str:
 def _hora_de(evento: Evento) -> str:
     fecha, _, hora = _dato(evento, "cuando").partition("T")
     return f"{fecha[8:10]}/{fecha[5:7]} a las {hora[:5]}"
+
+
+def _contenedores_de(eventos: Iterable[Evento]) -> "list[str]":
+    """Los de los volúmenes de Docker en los que ha aparecido algo (ADR 0024)."""
+    return _unicos(c for e in eventos for c in str(e.datos.get("contenedores", "")).split(",") if c)
+
+
+def de_quien(eventos: "list[Evento]", si_no: str = "") -> str:
+    """« del contenedor tienda», si todo lo que ha aparecido está en volúmenes de Docker. También lo usa cadena."""
+    if not all(e.datos.get("contenedores") for e in eventos):
+        return si_no
+    todos = _contenedores_de(eventos)
+    if len(todos) > MAXIMO_JUNTOS:
+        return f" de {len(todos)} contenedores"
+    if len(todos) == 1:
+        return f" del contenedor {todos[0]}"
+    return f" de los contenedores {', '.join(todos[:-1])} y {todos[-1]}"
+
+
+def _cortar(eventos: "list[Evento]") -> "list[str]":
+    todos = _contenedores_de(eventos)
+    if not todos:
+        return []
+    juntos = MAXIMO_JUNTOS
+    while juntos > 1 and len(_pausar(*todos[:juntos])) > MAXIMO_ORDEN:
+        juntos -= 1
+    lineas, demas = [_pausar(*todos[:juntos])], todos[juntos:]
+    if demas:
+        lineas += _orden(f"- Haz lo mismo con: {', '.join(demas)}.") or ["- Haz lo mismo con los demás."]
+    return [*lineas, "- No borres el contenedor ni el volumen, ni uses «docker compose down -v»: dentro está por dónde ha "
+                     "entrado."]
 
 
 def _orden(texto: str) -> "list[str]":
@@ -238,6 +270,11 @@ def _orden_para(ruta: str, normal: str) -> "list[str]":
     return _orden(normal.format(shlex.quote(ruta)))
 
 
+def _entre_parentesis(evento: Evento) -> str:
+    suyos = str(evento.datos.get("contenedores", "")).replace(",", ", ")
+    return f" (contenedor {suyos})" if suyos else ""
+
+
 def _escondidas(eventos: "list[Evento]", clave: str) -> Aviso:
     cuantas = max([len(eventos), *(e.datos["cuantos"] for e in eventos if type(e.datos.get("cuantos")) is int)])
     primera = eventos[0]
@@ -249,7 +286,7 @@ def _escondidas(eventos: "list[Evento]", clave: str) -> Aviso:
         titulo=_sin_mirar(primera)[0] if cuantas == 1 else
                f"{cuantas} sitios de las subidas de la web que Atalaya no puede mirar",
         cuerpo="\n".join([
-            *(f"{_dato(e, 'ruta')}: {_sin_mirar(e)[1]}." for e in eventos[:MAXIMO_LINEAS]),
+            *(f"{_dato(e, 'ruta')}: {_sin_mirar(e)[1]}{_entre_parentesis(e)}." for e in eventos[:MAXIMO_LINEAS]),
             *([f"Y {cuantas - len(eventos[:MAXIMO_LINEAS])} más."] if cuantas > len(eventos[:MAXIMO_LINEAS]) else []),
             "Es una forma de esconder un programa. También puede ser un cambio tuyo o de tu aplicación.",
             *_orden_para(_dato(primera, "ruta"), normal),
@@ -280,21 +317,25 @@ def _subidas(eventos: "list[Evento]") -> Aviso:
         cuerpo.append("Un .htaccess o un .user.ini puede hacer que una foto se ejecute como si fuera un programa.")
     cuerpo += [f"Además, puede haber algo escondido. {_dato(e, 'ruta')}: {_sin_mirar(e)[1]}." for e in escondidas[:3]]
     cuerpo.append("Qué hacer ya:")
-    primero = next((e for e in ficheros if _dato(e, "que") == "php"), ficheros[0])
+    en_docker = [e for e in ficheros if e.datos.get("contenedores")]
+    # Uno del servidor delante: ahí no hay contenedor que parar, y las órdenes son para él.
+    primero = min(ficheros, key=lambda e: (e in en_docker, _dato(e, "que") != "php"))
     ruta = _dato(primero, "ruta")
     raro = _RARO.fullmatch(ruta)
     cuerpo += _orden_para(ruta, "- Mira de quién es y de cuándo: sudo stat -- {}")
-    cuerpo.append("- No lo abras en el navegador: se ejecutaría.")
-    cuerpo.append("- No lo borres todavía: su fecha y los registros de la web dicen por dónde han entrado.")
-    if not raro and _dato(primero, "que") == "php":
+    if primero not in en_docker:
+        cuerpo.append("- No lo abras en el navegador: se ejecutaría.")
+        cuerpo.append("- No lo borres todavía: su fecha y los registros de la web dicen por dónde han entrado.")
+    if primero not in en_docker and not raro and _dato(primero, "que") == "php":
         cuerpo += _orden(f"- Para que deje de funcionar: sudo chmod 000 -- {shlex.quote(ruta)} (si es un enlace, no: "
                          "cambiaría el fichero al que apunta)")
+    cuerpo += _cortar(en_docker)
     ignorar = twig(ruta) or (ruta if _PARA_IGNORAR.fullmatch(ruta) else None)
     if ignorar and not raro:
-        de_quien = "Parece la caché de Drupal. Solo si esa web usa Drupal" if twig(ruta) else "Si lo ha puesto tu aplicación"
-        cuerpo += _orden(f"{de_quien}, para que no avise, en la sección [web]: subidas_ignorar = {ignorar}")
+        suyo = "Parece la caché de Drupal. Solo si esa web usa Drupal" if twig(ruta) else "Si lo ha puesto tu aplicación"
+        cuerpo += _orden(f"{suyo}, para que no avise, en la sección [web]: subidas_ignorar = {ignorar}")
     return Aviso(tipo="web.fichero", gravedad=Gravedad.CRITICO, clave=clave, cuerpo="\n".join(cuerpo),
-                 titulo=f"Posible intruso por la web: {que} en las subidas")
+                 titulo=f"Posible intruso por la web: {que} en las subidas{de_quien(ficheros)}")
 
 
 def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> Iterator[Aviso]:

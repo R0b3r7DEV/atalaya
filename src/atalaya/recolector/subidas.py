@@ -293,6 +293,11 @@ class _Busqueda:
         except OSError as error:
             self._apuntar(partes[:seguidas], error)
             return None
+        if volumen is None and VOLUMEN.match("/" + "/".join(partes)):
+            # De la configuración, en un volumen que ahora no usa nadie. No es que alguien haya cerrado la carpeta.
+            os.close(actual)
+            self.no_se_ve(partes, "no-existe")
+            return None
         for hasta, parte in enumerate(partes[seguidas:], seguidas + 1):
             try:
                 siguiente = os.open(parte, CARPETA, dir_fd=actual)
