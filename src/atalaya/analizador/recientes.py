@@ -42,7 +42,7 @@ def _de_quien(evento: Evento) -> "str | None":
         return f"{evento.tipo}:{evento.datos.get('usuario')}"
     if evento.tipo in ("sudo.fallo", "web.conexion", "web.proceso"):
         return f"{evento.tipo}:{evento.datos.get('servicio', evento.datos.get('usuario'))}"
-    if evento.tipo == "web.fichero":
+    if evento.tipo in ("web.fichero", "sistema.docker"):  # quien usa Docker publica y retira lo que quiere
         return evento.tipo
     return en_masa(str(evento.datos.get("ruta", "")))
 

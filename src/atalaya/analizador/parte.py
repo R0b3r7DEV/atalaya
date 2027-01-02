@@ -19,6 +19,7 @@ NOMBRES = {
     "sistema.fichero": "cambios en ficheros vigilados", "sistema.usuario": "cambios de usuarios",
     "sistema.grupo": "cambios en sudo, admin o wheel", "sistema.clave": "cambios en claves de SSH",
     "sistema.puerto": "cambios de puertos", "sistema.nftables": "cambios en nftables",
+    "sistema.docker": "cambios de Docker en el cortafuegos",
     "fail2ban.baneo": "baneos de fail2ban", "fail2ban.estado": "arranques y paradas de fail2ban",
     "sudo.fallo": "intentos fallidos de sudo o su",
     "web.proceso": "programas raros dentro de la web", "web.conexion": "conexiones raras de la web",

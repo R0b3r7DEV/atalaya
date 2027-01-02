@@ -91,6 +91,84 @@ class Diferencias(unittest.TestCase):
 
 
 
+class Docker(unittest.TestCase):
+    """Lo que pone Docker en el cortafuegos (ADR 0025)."""
+
+    CON = BASE + f"""nftables ip nat {H1}
+docker reglas {H1}
+docker puerto tcp 8099 red
+docker puerto tcp 8098 local
+"""
+    REGLAS = ("sistema.docker", {"que": "reglas", "cambio": "cambiadas"})
+
+    def puerto(self, puerto: int, ambito: str, cambio: str, protocolo: str = "tcp") -> tuple:
+        return ("sistema.docker", {"que": "puerto", "protocolo": protocolo, "puerto": puerto, "ambito": ambito,
+                                   "cambio": cambio})
+
+    def test_lee_las_lineas(self):
+        f = foto.interpretar(self.CON.encode())
+        self.assertEqual((f.docker, f.docker_puertos, f.raras),
+                         (H1, {("tcp", 8099): "red", ("tcp", 8098): "local"}, 0))
+        f = foto.interpretar((BASE + "docker reglas ninguna\n").encode())
+        self.assertEqual((f.docker, f.docker_puertos, f.raras), ("ninguna", {}, 0))
+        self.assertIsNone(foto.interpretar(BASE.encode()).docker)
+
+    def test_lineas_raras(self):
+        f = foto.interpretar((BASE + "docker reglas x\ndocker puerto sctp 1 red\ndocker puerto tcp 1 fuera\n"
+                              f"docker reglas {H1} 172.17.0.2\n").encode())
+        self.assertEqual((f.raras, f.docker, f.docker_puertos), (4, None, {}))
+
+    def test_un_puerto_en_los_dos_ambitos_es_de_la_red(self):
+        for orden in (("red", "local"), ("local", "red")):
+            lineas = "".join(f"docker puerto tcp 80 {ambito}\n" for ambito in orden)
+            self.assertEqual(foto.interpretar((BASE + lineas).encode()).docker_puertos, {("tcp", 80): "red"})
+
+    def test_publicar_y_retirar(self):
+        despues = (self.CON.replace(f"docker reglas {H1}", f"docker reglas {H2}")
+                   .replace("docker puerto tcp 8099 red", "docker puerto udp 53 red\ndocker puerto tcp 9000 local"))
+        self.assertEqual(cambios(self.CON, despues), [
+            self.REGLAS, self.puerto(9000, "local", "publicado"), self.puerto(53, "red", "publicado", "udp"),
+            self.puerto(8099, "red", "retirado")])
+
+    def test_de_local_a_la_red_es_publicarlo(self):
+        despues = self.CON.replace("8098 local", "8098 red")
+        self.assertEqual(cambios(self.CON, despues), [self.puerto(8098, "red", "publicado")])
+
+    def test_al_actualizar_es_el_punto_de_partida_y_el_siguiente_cambio_se_ve(self):
+        vieja = BASE + f"nftables ip nat {H2}\n"
+        self.assertEqual(cambios(vieja, self.CON), [])
+        despues = self.CON.replace(f"nftables ip nat {H1}", f"nftables ip nat {H3}")
+        self.assertEqual(cambios(self.CON, despues), [("sistema.nftables", {"tabla": "ip nat", "cambio": "cambiada"})])
+
+    def test_al_actualizar_sin_docker_se_compara_como_siempre(self):
+        ahora = BASE.replace(f"nftables inet filter {H1}", f"nftables inet filter {H2}") + "docker reglas ninguna\n"
+        self.assertEqual(cambios(BASE, ahora), [("sistema.nftables", {"tabla": "inet filter", "cambio": "cambiada"})])
+
+    def test_al_actualizar_lo_demas_se_compara(self):
+        ahora = self.CON.replace("puerto tcp 25 local\n", "puerto tcp 25 local\npuerto tcp 4444 red\n", 1)
+        self.assertEqual([tipo for tipo, _ in cambios(BASE, ahora)], ["sistema.puerto"])
+
+    def test_si_nft_falla_los_puertos_ni_se_van_ni_vuelven(self):
+        falla = BASE.replace(f"nftables inet filter {H1}", "nftables error")
+        for antes, ahora in ((self.CON, falla), (falla, self.CON)):
+            tipos = {tipo for tipo, _ in cambios(antes, ahora)}
+            self.assertEqual(tipos, {"sistema.nftables"})  # y al volver, se compara: no es un punto de partida
+
+    def test_una_tabla_sin_reglas_que_aparece_o_se_va_no_es_nada(self):
+        vacia = self.CON + f"nftables ip raw {foto.SIN_REGLAS}\n"
+        self.assertEqual(cambios(self.CON, vacia), [])
+        self.assertEqual(cambios(vacia, self.CON), [])
+        con_algo = self.CON + f"nftables ip raw {H2}\n"
+        self.assertEqual(cambios(vacia, con_algo), [("sistema.nftables", {"tabla": "ip raw", "cambio": "cambiada"})])
+        self.assertEqual(cambios(self.CON, con_algo), [("sistema.nftables", {"tabla": "ip raw", "cambio": "nueva"})])
+
+    def test_docker_se_instala_o_se_quita(self):
+        sin = BASE + "docker reglas ninguna\n"
+        self.assertEqual(cambios(sin, self.CON)[1:], [
+            self.REGLAS, self.puerto(8098, "local", "publicado"), self.puerto(8099, "red", "publicado")])
+        self.assertEqual(cambios(self.CON, sin)[1:], [
+            self.REGLAS, self.puerto(8098, "local", "retirado"), self.puerto(8099, "red", "retirado")])
+
 
 class Parte(unittest.TestCase):
     def test_juntar_y_la_atribucion_siempre_al_final(self):
