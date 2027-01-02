@@ -9,7 +9,8 @@ import hashlib
 import os
 import re
 import unittest
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Network
+from unittest import mock
 
 from atalaya.recolector import cortafuegos
 from tests.ayuda import ConCarpeta
@@ -24,7 +25,7 @@ REDES = {
     "docker29": {"docker0": IPv4Network("172.17.0.0/16"), "br-e7f14fee5653": IPv4Network("172.18.0.0/16"),
                  "br-4245e21f43b6": IPv4Network("172.19.0.0/16")},
 }
-PROPIAS = {IPv4Address(ip) for ip in ("127.0.0.1", "172.17.0.1", "172.18.0.1", "172.19.0.1", "172.20.0.1", "198.51.100.9")}
+PROPIAS = {IPv4Network(ip) for ip in ("127.0.0.1", "172.17.0.1", "172.18.0.1", "172.19.0.1", "172.20.0.1", "198.51.100.9", "172.17.5.0/24")}
 PUERTOS = ["docker puerto tcp 8098 local", "docker puerto tcp 8099 red", "docker puerto udp 8097 red"]
 FIB_TRIE = """Main:
   +-- 0.0.0.0/0 3 0 4
@@ -35,6 +36,8 @@ FIB_TRIE = """Main:
            /16 link UNICAST
         |-- 172.17.0.1
            /32 host LOCAL
+        |-- 172.17.5.0
+           /24 host LOCAL tos=0x10
         |-- 172.17.255.255
            /32 link BROADCAST
      |-- 198.51.100.9
@@ -122,12 +125,16 @@ class DockerDeVerdad(unittest.TestCase):
                     vistas[cual] = primera
             self.assertEqual(len(set(vistas.values())), 4)
 
-    def test_el_orden_de_las_reglas_de_docker_no_cuenta(self):
+    def test_el_orden_de_las_reglas_de_docker_solo_cambia_la_huella_de_docker(self):
         texto = dato("docker26", "todo.nft")
         uno = '\t\toifname "docker0" counter drop\n'
         otro = '\t\toifname "br-c7187c7c96e3" counter drop\n'
         self.assertIn(otro + uno, texto)
-        self.assertEqual(separar(texto.replace(otro + uno, uno + otro)), separar(texto))
+        for cambiado in (texto.replace(otro + uno, uno + otro), texto.replace(uno, uno + uno)):
+            antes, ahora = separar(texto), separar(cambiado)
+            self.assertEqual(personas(ahora), personas(antes))
+            self.assertNotEqual(de_docker(ahora)[0], de_docker(antes)[0])  # en una cadena, el orden decide: al parte
+            self.assertEqual(de_docker(ahora)[1:], de_docker(antes)[1:])
 
     def test_el_orden_de_las_cadenas_no_cuenta(self):
         texto = dato("docker26", "todo.nft")
@@ -177,6 +184,7 @@ class DeUnaPersona(unittest.TestCase):
             ("ip filter", "DOCKER", 'ip daddr 172.17.0.9 iifname != "docker0" oifname "docker0" counter accept'),
             ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 4444 counter dnat to 203.0.113.5:443'),
             ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 4444 counter dnat to 172.17.0.1:22'),
+            ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 4444 counter dnat to 172.17.5.1:22'),  # local, un /24
             ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 4444 counter dnat to 172.19.0.9:80'),
             ("ip nat", "DOCKER", 'iifname != "docker0" tcp dport 1-65535 counter dnat to 172.17.0.9:80'),
             ("ip nat", "DOCKER", 'iifname != "docker0" sctp dport 4444 counter dnat to 172.17.0.9:80'),
@@ -212,6 +220,30 @@ class DeUnaPersona(unittest.TestCase):
             sin = texto.replace("\t\tcounter jump DOCKER-USER\n", "", 1)
             self.assertNotEqual(sin, texto)
             self.assertNotEqual(personas(separar(sin, version)), personas(separar(texto, version)))
+
+    def test_adelantar_una_regla_de_docker_a_las_del_dueno(self):
+        """Lo que va antes del salto a DOCKER-USER pasa sin que lo miren las reglas del dueño."""
+        for version, regla in (("docker20", 'oifname "docker0" counter jump DOCKER'),
+                               ("docker26", "counter jump DOCKER-ISOLATION-STAGE-1"),
+                               ("docker26", 'iifname "docker0" oifname != "docker0" counter accept'),
+                               ("docker29", "counter jump DOCKER-FORWARD")):
+            texto = dato(version, "todo.nft")
+            inicio = texto.index("table ip filter")
+            salto = "\t\tcounter jump DOCKER-USER\n"
+            self.assertIn(f"\t\t{regla}\n", texto)
+            otros = {"repetida": texto[:inicio] + texto[inicio:].replace(salto, f"\t\t{regla}\n{salto}", 1),
+                     "salto al final": texto[:inicio] + texto[inicio:].replace(salto, "", 1).replace(
+                         f"\t\t{regla}\n", f"\t\t{regla}\n{salto}", 1)}
+            for como, otro in otros.items():
+                with self.subTest(version=version, regla=regla, como=como):
+                    self.assertNotEqual(personas(separar(otro, version)), personas(separar(texto, version)))
+
+    def test_salir_antes_de_aislar_las_redes(self):
+        for version in ("docker20", "docker26"):
+            texto = dato(version, "todo.nft")
+            for cadena in ("DOCKER-ISOLATION-STAGE-1", "DOCKER-ISOLATION-STAGE-2"):
+                otro = meter(texto, "ip filter", cadena, "counter return")
+                self.assertNotEqual(personas(separar(otro, version)), personas(separar(texto, version)))
 
     def test_cambiar_la_politica_o_vaciar_una_tabla(self):
         texto = dato("docker26", "todo.nft")
@@ -310,8 +342,19 @@ class Proc(ConCarpeta):
 
     def test_propias(self):
         ruta = os.path.dirname(self.escribir("net/fib_trie", FIB_TRIE))
-        self.assertEqual(cortafuegos.propias(ruta), {IPv4Address("172.17.0.1"), IPv4Address("198.51.100.9")})
+        self.assertEqual(cortafuegos.propias(ruta), {IPv4Network("172.17.0.1/32"), IPv4Network("172.17.5.0/24"),
+                                                      IPv4Network("198.51.100.9/32")})
         self.assertEqual(cortafuegos.propias(os.path.join(self.carpeta, "no-hay")), set())
+
+    def test_lo_que_no_cabe_no_se_sabe(self):
+        ruta = os.path.dirname(self.escribir("net/fib_trie", FIB_TRIE))
+        self.escribir("net/route", dato("docker26", "todo.route"))
+        for leer, fichero, nada in ((cortafuegos.propias, "fib_trie", set()), (cortafuegos.redes, "route", {})):
+            justo = os.path.getsize(os.path.join(ruta, fichero))
+            with self.subTest(fichero), mock.patch.object(cortafuegos, "MAXIMO_SALIDA", justo):
+                self.assertTrue(leer(ruta))
+            with self.subTest(fichero), mock.patch.object(cortafuegos, "MAXIMO_SALIDA", justo - 1):
+                self.assertEqual(leer(ruta), nada)  # cortado, faltarían direcciones sin que nadie lo supiera
 
 
 class Nft(ConCarpeta):

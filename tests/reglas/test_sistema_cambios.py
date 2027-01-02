@@ -121,6 +121,11 @@ class DockerEnElCortafuegos(unittest.TestCase):
         self.assertEqual((aviso.tipo, aviso.gravedad), ("sistema.puerto", Gravedad.PARTE))
         self.assertNotIn("caído", aviso.cuerpo)
 
+    def test_manda_lo_ultimo_que_hizo_docker_con_ese_puerto(self):
+        (aviso,) = self.evaluar(escucha(2), recientes=[docker(0), docker(1, cambio="retirado")])
+        self.assertEqual((aviso.tipo, aviso.gravedad), ("sistema.puerto", Gravedad.URGENTE))  # ya no es Docker
+        self.assertEqual(self.evaluar(escucha(2), recientes=[docker(1, cambio="retirado"), docker(1.5)]), [])
+
     def test_lo_que_no_es_de_docker_avisa_como_siempre(self):
         for nombre, otro in (("otro puerto", docker(0, 80)), ("otro protocolo", docker(0, protocolo="udp")),
                              ("solo local", docker(0, ambito="local")), ("retirado", docker(0, cambio="retirado")),

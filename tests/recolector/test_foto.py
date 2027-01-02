@@ -4,6 +4,7 @@ import os
 import re
 import time
 import unittest
+from unittest import mock
 
 from atalaya.nucleo.config import ErrorConfiguracion
 from atalaya.recolector import ajustes, cortafuegos, foto, pasada
@@ -30,6 +31,23 @@ users:x:100:ana
 
 def sha(datos: bytes) -> str:
     return hashlib.sha256(datos).hexdigest()
+
+
+class Orden(unittest.TestCase):
+    def test_los_puertos_se_leen_lo_primero_y_el_cortafuegos_lo_ultimo(self):
+        """Docker escucha en el puerto y después pone su regla: así las dos cosas salen en la misma foto (ADR 0025)."""
+        vistos = []
+
+        def espia(nombre: str, da):
+            return mock.patch.object(*nombre, side_effect=lambda *a, **k: vistos.append(nombre[1]) or da)
+        with espia((foto, "puertos"), ["puerto tcp 1 red"]), espia((foto, "_contenido"), (b"", "ausente")), \
+                espia((foto, "_casas"), ([], [])), espia((foto, "_atjobs"), []), \
+                espia((cortafuegos, "nftables"), ["nftables vacío"]):
+            texto = foto.hacer(ficheros=(), carpetas=(), sitios=foto.NINGUNO).decode()
+        self.assertEqual((vistos[0], vistos[-1]), ("puertos", "nftables"))
+        lineas = texto.splitlines()
+        self.assertEqual(lineas[lineas.index("puerto tcp 1 red") + 1], "nftables vacío")
+        self.assertLess(lineas.index("nftables vacío"), lineas.index("mira cron"))
 
 
 class Ficheros(ConCarpeta):

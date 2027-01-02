@@ -3,7 +3,8 @@
 Docker reescribe sus reglas en cada despliegue. Aquí se separan de las demás para que la huella de una tabla solo
 cambie cuando la cambia una persona. Una regla es de Docker si encaja **entera** en una de las FORMAS, en la tabla y la
 cadena donde Docker la pone, con una red de Docker que existe y una dirección de esa red que no es del propio servidor.
-Ante la duda, es de una persona y avisa. DOCKER-USER, y el salto a ella, son siempre de una persona.
+Ante la duda, es de una persona y avisa. DOCKER-USER, y el salto a ella, son siempre de una persona. También lo que se
+adelante a ese salto: pasaría sin que lo miraran las reglas del dueño.
 
 Las direcciones se miran y se olvidan: de las reglas de Docker salen una huella común y los puertos publicados.
 """
@@ -35,6 +36,7 @@ _MISMO = '"(?P=puente)"'
 _IP = r"(?P<destino>[\d.]{7,15})"
 _NET = r"(?P<red>[\d.]{7,15}/\d{1,2})"
 _DPORT = r"(?:tcp|udp) dport \d{1,5}"  # sctp, no: el evento no sabría contarlo
+_SALTO_DEL_DUENO = "counter jump DOCKER-USER"
 _AISLAR = "DOCKER-ISOLATION-STAGE-1"
 _AISLAR_2 = "DOCKER-ISOLATION-STAGE-2"
 
@@ -77,11 +79,13 @@ def _nombre(texto: str) -> str:
 
 
 def _leer(ruta: str) -> str:
+    """El texto, o nada si no se puede leer entero: cortado, faltarían direcciones sin que nadie lo supiera."""
     try:
         with open(ruta, "rb") as fichero:
-            return fichero.read(MAXIMO_SALIDA).decode("ascii", "replace")
+            datos = fichero.read(MAXIMO_SALIDA + 1)
     except OSError:
         return ""
+    return datos.decode("ascii", "replace") if len(datos) <= MAXIMO_SALIDA else ""
 
 
 # --- Lo que hay en el servidor -------------------------------------------------------------------------------
@@ -108,22 +112,28 @@ def redes(proc_net: str = RED) -> "dict[str, IPv4Network]":
     return {interfaz: suyas.pop() for interfaz, suyas in vistas.items() if len(suyas) == 1}
 
 
-def propias(proc_net: str = RED) -> "set[IPv4Address]":
-    """Las direcciones del propio servidor, de fib_trie. Un reenvío a una de ellas no lleva a un contenedor."""
+def propias(proc_net: str = RED) -> "set[IPv4Network]":
+    """Las direcciones del propio servidor, de fib_trie. Un reenvío a una de ellas no lleva a un contenedor.
+
+    Casi siempre son de una en una (/32), pero un «ip route add local» hace suya una red entera."""
     encontradas, actual = set(), None
     for linea in _leer(os.path.join(proc_net, "fib_trie")).splitlines():
         texto = linea.strip()
         if texto.startswith("|-- "):
             actual = texto[4:]
-        elif texto == "/32 host LOCAL" and actual:
+        elif actual and (local := re.fullmatch(r"/(\d{1,2}) host LOCAL(?: .*)?", texto, re.ASCII)):
             try:
-                encontradas.add(IPv4Address(actual))
+                encontradas.add(IPv4Network(f"{actual}/{local.group(1)}", strict=False))
             except ValueError:
                 continue
     return encontradas
 
 
 # --- De quién es cada regla ----------------------------------------------------------------------------------
+
+
+def _es_propia(direccion: IPv4Address, del_servidor: "set[IPv4Network]") -> bool:
+    return any(IPv4Network((direccion, largo), strict=False) in del_servidor for largo in range(32, 0, -1))
 
 
 def _ordenada(regla: str) -> str:
@@ -135,7 +145,7 @@ def _ordenada(regla: str) -> str:
 
 
 def de_docker(
-    tabla: str, cadena: str, regla: str, suyas: "dict[str, IPv4Network]", del_servidor: "set[IPv4Address]",
+    tabla: str, cadena: str, regla: str, suyas: "dict[str, IPv4Network]", del_servidor: "set[IPv4Network]",
 ) -> "re.Match | None":
     """La forma de Docker en la que encaja la regla, o None si es de una persona."""
     regla = _ordenada(regla)
@@ -146,7 +156,7 @@ def de_docker(
     return None
 
 
-def _existe(partes: dict, suyas: "dict[str, IPv4Network]", del_servidor: "set[IPv4Address]") -> bool:
+def _existe(partes: dict, suyas: "dict[str, IPv4Network]", del_servidor: "set[IPv4Network]") -> bool:
     """La red, la dirección y el puerto de la regla son de verdad y de Docker."""
     puente = partes.get("puente")
     candidatas = [suyas[puente]] if puente in suyas else [] if puente else list(suyas.values())
@@ -157,7 +167,7 @@ def _existe(partes: dict, suyas: "dict[str, IPv4Network]", del_servidor: "set[IP
             return False
         if partes.get("destino"):
             destino = IPv4Address(partes["destino"])
-            if destino in del_servidor or not any(destino in red for red in candidatas):
+            if not any(destino in red for red in candidatas) or _es_propia(destino, del_servidor):
                 return False
         if partes.get("escucha"):
             IPv4Address(partes["escucha"])
@@ -187,6 +197,19 @@ def _reglas(lineas: "list[str]"):
             cadena = None
         elif cadena is not None and linea.startswith("\t\t"):
             yield indice, cadena, linea[2:]
+
+
+def _las_de_docker(tabla: str, lineas: "list[str]", suyas, del_servidor):
+    """(indice, cadena, regla, su forma) de las reglas de Docker de una tabla, si además están en su sitio."""
+    reglas = list(_reglas(lineas))
+    salto = next((i for i, cadena, regla in reglas if cadena == "FORWARD" and regla == _SALTO_DEL_DUENO), -1)
+    ultima = {cadena: indice for indice, cadena, _ in reglas}
+    for indice, cadena, regla in reglas:
+        if (cadena == "FORWARD" and indice < salto) or (regla == "counter return" and indice != ultima[cadena]):
+            continue  # se adelanta a las reglas del dueño, o sale de la cadena antes de aislar las redes
+        encaja = de_docker(tabla, cadena, regla, suyas, del_servidor)
+        if encaja:
+            yield indice, cadena, regla, encaja
 
 
 def _normal(lineas: "list[str]", quitar: "set[int]") -> str:
@@ -232,26 +255,22 @@ def _tablas(texto: str, ignorar: "tuple[str, ...]") -> "dict[str, list[str]]":
 
 
 def separar(
-    texto: str, ignorar: "tuple[str, ...]", suyas: "dict[str, IPv4Network]", del_servidor: "set[IPv4Address]",
+    texto: str, ignorar: "tuple[str, ...]", suyas: "dict[str, IPv4Network]", del_servidor: "set[IPv4Network]",
 ) -> list[str]:
     """Las líneas de la foto: una huella por tabla, sin lo de Docker, y después lo de Docker."""
     tablas = _tablas(texto, ignorar)
     if not tablas:
         return ["nftables vacío", NINGUNA]
     quitar: dict[str, set[int]] = {}
-    docker, puertos = set(), set()
+    docker: "list[tuple[str, str, str]]" = []
+    puertos: "set[tuple[str, int, str]]" = set()
     for tabla in TABLAS_DE_DOCKER if suyas else ():
-        indices, reglas, publicados = set(), set(), set()
-        for indice, cadena, regla in _reglas(tablas.get(tabla, [])):
-            encaja = de_docker(tabla, cadena, regla, suyas, del_servidor)
-            if encaja:
-                indices.add(indice)
-                reglas.add(f"{tabla} {cadena} {regla}")
-                publicados.add(_puerto(encaja.groupdict()))
+        encontradas = list(_las_de_docker(tabla, tablas.get(tabla, []), suyas, del_servidor))
+        publicados = {_puerto(encaja.groupdict()) for _, _, _, encaja in encontradas}
         publicados.discard(None)
         if len(publicados) <= MAXIMO_PUERTOS:
-            quitar[tabla] = indices
-            docker |= reglas
+            quitar[tabla] = {indice for indice, _, _, _ in encontradas}
+            docker.extend((tabla, cadena, regla) for _, cadena, regla, _ in encontradas)
             puertos |= publicados
     lineas = []
     for tabla, contenido in sorted(tablas.items()):
@@ -260,7 +279,9 @@ def separar(
         lineas.append(f"nftables {tabla} {hashlib.sha256(texto_tabla.encode('utf-8')).hexdigest()}")
     if not docker:
         return [*lineas, NINGUNA]
-    lineas.append(f"docker reglas {hashlib.sha256(chr(10).join(sorted(docker)).encode('utf-8')).hexdigest()}")
+    # Las cadenas, por orden; dentro de cada una, las reglas como están: la primera que encaja es la que decide.
+    en_orden = "\n".join(" ".join(regla) for regla in sorted(docker, key=lambda r: r[:2]))
+    lineas.append(f"docker reglas {hashlib.sha256(en_orden.encode('utf-8')).hexdigest()}")
     lineas.extend(f"docker puerto {protocolo} {puerto} {ambito}" for protocolo, puerto, ambito in sorted(puertos))
     return lineas
 

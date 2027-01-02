@@ -240,14 +240,15 @@ GUION
 }
 
 despliegue() { # despliegue escenario IP id: entrar por SSH y publicar un puerto con Docker no es un ataque (ADR 0025)
-  local t0 linea momento titulo critico que="Desplegar un contenedor con un puerto (no es un ataque)"
+  local t0 entrada linea momento titulo critico que="Desplegar un contenedor con un puerto (no es un ataque)"
   if ! como_root "$2" <<<'docker image inspect wordpress:latest >/dev/null 2>&1'; then
     apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" OMITIDO "-" "sin Docker, o sin la imagen wordpress:latest"
     return
   fi
   t0=$(ahora_en "$2")
-  # Con una conexión nueva: sin una entrada reciente no podría haber cadena, y la prueba no diría nada.
-  "${SSH[@]}" -o ControlPath=none "lab@$2" \
+  # Con una conexión nueva: sin una entrada reciente no podría haber cadena, y la prueba no diría nada. En ssh manda la
+  # primera opción: va delante del ControlPath de SSH.
+  ssh -o ControlPath=none "${SSH[@]:1}" "lab@$2" \
     "sudo docker run -d --name atalaya-prueba-$RUN -p $PUERTO_DOCKER:80 wordpress:latest >/dev/null"
   if ! linea=$(esperar_aviso "$2" "$t0" urgente "Docker ha publicado el puerto tcp $PUERTO_DOCKER"); then
     apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" FALLO "-" "ningún aviso del puerto en $ESPERA s"
@@ -255,7 +256,10 @@ despliegue() { # despliegue escenario IP id: entrar por SSH y publicar un puerto
     IFS=$'\t' read -r _ _ _ momento _ titulo <<<"$linea"
     sleep 130 # otra pasada entera: la cadena puede llegar con la foto siguiente
     critico=$(como_atalaya "$2" mensajes "$t0" | awk -F'\t' '$1 == "aviso" && $3 ~ /^cadena/ { print $6; exit }')
-    if [ -z "$critico" ]; then
+    entrada=$(contador "$2" ultima_entrada)
+    if [ "${entrada:-0}" -lt "$t0" ]; then
+      apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" FALLO "-" "Atalaya no ha visto la entrada: no prueba nada"
+    elif [ -z "$critico" ]; then
       apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" BIEN "$((momento - t0))" "[urgente] $titulo"
     else
       apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" FALLO "-" "ha salido: $critico"

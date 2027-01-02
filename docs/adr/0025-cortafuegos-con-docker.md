@@ -21,7 +21,7 @@ todo:
 - la dirección a la que lleva es de esa red, y **no es del propio servidor**.
 
 Lo que no encaje entero es de una persona, y avisa como hasta ahora. `DOCKER-USER` siempre lo es, y también el salto a ella: quitarlo anularía las reglas
-del dueño. Con más de 500 puertos publicados, la tabla entera es de una persona: nadie esconde uno entre miles.
+del dueño. Lo mismo hace adelantar una regla de Docker a ese salto, así que entonces también es de una persona. Con más de 500 puertos publicados, la tabla entera es de una persona: nadie esconde uno entre miles.
 Así, la huella de cada tabla deja de cambiar con los despliegues.
 
 De las de Docker se guardan una huella, común a todas, y los puertos publicados. Ninguna dirección.
@@ -55,8 +55,8 @@ partida del cortafuegos, sin avisar. Lo que cambie en él justo en ese minuto no
 
 - **Un aviso por despliegue, que dice lo que importa:** qué puerto queda abierto.
 - **No se ignora nada.** Lo que pasa a callarse sigue en el parte.
-- **Imitar a Docker no sirve para abrir una puerta al servidor.** Solo puede llevar a un contenedor, y publicar un puerto
-  avisa igual.
+- **Imitar a Docker no sirve para abrir una puerta al servidor.** Solo puede llevar a una red de Docker, y publicar un
+  puerto avisa igual.
 - **Sin permisos nuevos y sin hablar con Docker.** Las redes se leen en `/proc`.
 
 ## Alternativas descartadas
@@ -74,6 +74,8 @@ partida del cortafuegos, sin avisar. Lo que cambie en él justo en ese minuto no
   Avisa igual, pero cuenta como un solo paso.
 - **Un contenedor que se cae o que alguien para** ya no da un aviso urgente por su puerto: va al parte. Desde el
   cortafuegos no se distingue de un despliegue.
+- **Una red de Docker se conoce por su nombre y su ruta.** Un root puede crear otra que se llame igual, o cambiar a qué
+  contenedor lleva un puerto ya publicado. Lo segundo solo va al parte; hacerlo con un contenedor de verdad, también.
 - **Si quita una regla de aislamiento entre redes de Docker,** solo irá al parte.
 - **Una versión nueva de Docker puede traer formas nuevas.** Hasta añadirlas, avisará como hoy: de más, no de menos.
 - **Siguen como hoy** las redes con nombre propio, los puertos publicados por IPv6, Swarm, Podman, Kubernetes y el modo
@@ -91,3 +93,14 @@ Un prototipo en Debian 13 con Docker 26.1 y Ubuntu 26.04 con Docker 29.1, este �
   una red que no existe, abrir el paso a todo lo que no sea de Docker y una forma buena en otra cadena.
 - **El prototipo dejó pasar un reenvío al propio servidor** (la dirección de `docker0`, puerto 22). De ahí la tercera
   condición, que todavía no se ha probado.
+
+## Comprobado al hacerlo
+
+- **Las reglas se reconocen en los cuatro sistemas:** Debian 12 (Docker 20.10), Debian 13 (26.1), Ubuntu 24.04 (29.1) y
+  Ubuntu 26.04 (29.1), también con `userland-proxy` apagado. El `nft` de Debian 12 escribe las condiciones de una regla en
+  otro orden, así que se ordenan antes de compararlas.
+- **Un despliegue de tres servicios** daba un crítico y cinco o seis urgentes. Ahora, un urgente por puerto abierto a la red.
+  Actualizar Atalaya con contenedores en marcha y reiniciar Docker o la máquina no avisan.
+- **El reenvío al propio servidor** ya se ve, también si su dirección es de una red entera (`ip route add local`).
+- **El orden de las reglas importa.** La primera versión no lo miraba, y adelantar una de Docker anulaba las del dueño sin
+  dejar rastro. Ahora avisa, y cualquier otro cambio de orden va al parte.

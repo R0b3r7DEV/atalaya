@@ -119,13 +119,18 @@ def describir(evento: Evento) -> str:
 
 def de_docker(evento: Evento, todos: "Iterable[Evento]") -> bool:
     """Un puerto que se abre o se cierra porque lo publica o lo retira Docker: eso ya tiene su evento (ADR 0025). Si
-    Docker solo lo publica dentro del servidor y alguien escucha en la red, no es lo mismo."""
+    Docker solo lo publica dentro del servidor y alguien escucha en la red, no es lo mismo. Cuenta lo último que hizo
+    Docker con ese puerto, o lo primero que hace después: la regla puede salir en la foto siguiente."""
+    if evento.tipo != "sistema.puerto":
+        return False
     datos = evento.datos
     que = {"abierto": "publicado", "cerrado": "retirado"}.get(str(datos.get("cambio")))
-    return evento.tipo == "sistema.puerto" and any(
-        e.tipo == "sistema.docker" and e.datos.get("cambio") == que
-        and all(e.datos.get(campo) == datos.get(campo) for campo in ("protocolo", "puerto", "ambito"))
-        and abs(e.momento - evento.momento) <= JUNTO_A_DOCKER for e in todos)
+    suyos = [e for e in todos if e.tipo == "sistema.docker" and abs(e.momento - evento.momento) <= JUNTO_A_DOCKER
+             and all(e.datos.get(campo) == datos.get(campo) for campo in ("protocolo", "puerto"))]
+    antes = max((e for e in suyos if e.momento <= evento.momento), key=lambda e: e.momento, default=None)
+    despues = min((e for e in suyos if e.momento > evento.momento), key=lambda e: e.momento, default=None)
+    return any(e is not None and e.datos.get("cambio") == que and e.datos.get("ambito") == datos.get("ambito")
+               for e in (antes, despues))
 
 
 def _aviso_de_docker(evento: Evento, puertos_locales: bool) -> Aviso:

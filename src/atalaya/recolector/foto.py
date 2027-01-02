@@ -623,6 +623,9 @@ def hacer(
     apt: "dict[str, str] | None" = None,
 ) -> bytes:
     """La foto del sistema como texto. Los parámetros solo los cambian las pruebas, nunca la configuración (R19)."""
+    # Docker escucha en el puerto y después pone su regla: si se leen en ese orden y con tiempo entre medias, las dos cosas
+    # salen en la misma foto (ADR 0025).
+    abiertos = puertos(red)
     lineas = [f"foto {VERSION}", "mira base"]
     datos_passwd, estado_passwd = _contenido(passwd)
     datos_group, estado_group = _contenido(group)
@@ -638,8 +641,8 @@ def hacer(
         lineas.append(f"usuarios raros {raros}")
     lineas.extend(_grupos(datos_group, lista))
     lineas.extend(_claves(lista))
-    lineas.extend(puertos(red))
-    lineas.extend(cortafuegos.nftables(ignorar_tablas, nft, red))
+    lineas.extend(abiertos)
+    aqui = len(lineas)  # las líneas del cortafuegos, que se lee al final
     entrar_casas, systemd_casas = _casas(lista) if sitios.casas else ([], [])
     lineas.append("mira cron")
     for ruta in sitios.cron:
@@ -661,6 +664,7 @@ def hacer(
     lineas.extend(f"huella {ruta} {huella(ruta)}" for ruta in sitios.puertas_ficheros)
     for ruta in sitios.puertas_carpetas:
         lineas.extend(_carpeta(ruta))
+    lineas[aqui:aqui] = cortafuegos.nftables(ignorar_tablas, nft, red)
     if apt:
         lineas = _con_apt(lineas, apt, sitios.de_paquetes)
     return ("\n".join(lineas) + "\n").encode("utf-8")

@@ -45,6 +45,8 @@ def contadores() -> None:
         "baneos": sum(dia.get("baneos", {}).values()),
         "paquetes": sum(dia.get("paquetes", {}).values()),
         "entradas_ssh": len(dia.get("entradas", [])),
+        "ultima_entrada": int(max((datetime.fromisoformat(e[1]).timestamp() for e in estado["eventos_recientes"]
+                                   if e[0] == "ssh.entrada"), default=0)),
         "pasadas": dia.get("pasadas", 0),
         "enviados": dia.get("enviados", {}),      # avisos dejados hoy, por tipo (el cupo es por tipo y día)
         "frenados": dia.get("frenados", {}),      # avisos callados hoy por el cupo, por tipo
