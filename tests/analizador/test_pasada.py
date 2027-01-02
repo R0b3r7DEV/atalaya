@@ -660,7 +660,7 @@ class LasSubidas(ConAnalizador):
                 lotes._subidas(malo)
 
     def test_con_los_volumenes_de_docker(self):
-        uno = {"ruta": "/var/lib/docker/volumes/html/_data", "contenedores": ["tienda"]}
+        uno = {"ruta": "/var/lib/docker/volumes/html/_data", "contenedores": ["tienda"], "modo": "0" * 8}
         bien = {**self.BIEN, "volumenes": [uno]}
         self.assertEqual(lotes._subidas(bien), bien)
         for malo in ([{**uno, "contenedores": ["a;b"]}], [{**uno, "ruta": "/etc"}], None, []):
@@ -673,8 +673,9 @@ class LasSubidas(ConAnalizador):
         busca = busqueda._Busqueda("/", lambda: 0)
         busca.cuantos = 1000
         busca.mejores = [(n, "/srv/" + "\U0001f600" * 180 + str(n), "php", "") for n in range(1000)]
-        volumen = {"ruta": "/var/lib/docker/volumes/" + "v" * 128 + "/_data", "contenedores": ["c" * 128] * 10}
-        datos = {**self.BIEN, "ficheros": busca.lista(), "cuantos": 1000, "volumenes": [volumen] * 50}
+        volumen = {"ruta": "/var/lib/docker/volumes/" + "v" * 128 + "/_data", "contenedores": ["c" * 128] * 10, "modo": "0" * 8}
+        sin_ver = [{"ruta": f"/srv/{n:03}" + "x" * 190, "motivo": "cerrada"} for n in range(200)]
+        datos = {**self.BIEN, "ficheros": busca.lista(), "cuantos": 1000, "volumenes": [volumen] * 50, "sin_ver": sin_ver}
         recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
         entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
         try:

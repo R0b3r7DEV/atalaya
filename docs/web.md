@@ -142,7 +142,7 @@ Atalaya mira solo los volúmenes de los contenedores, también los parados. `com
 
 ```text
   bien   Subidas vigiladas en Docker: tienda (volumen tienda_html).
-  nota   Las subidas de estos contenedores no están en ningún volumen y no se miran: blog.
+  nota   No se ven las subidas de estos contenedores, y no se miran: blog. Si están en un volumen, pon su carpeta en carpetas_subidas, en la sección [web].
 ```
 
 El aviso dice de qué contenedor es. Córtalo con `docker pause`, y no borres el volumen: `docker compose down -v` lo borra.

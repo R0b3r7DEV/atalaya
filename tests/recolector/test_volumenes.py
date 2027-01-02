@@ -35,6 +35,18 @@ class Cuales(ConDocker):
     def nombres(self):
         return [x.nombre for x in v.de_docker(self.carpeta)]
 
+    def test_con_muchos_contenedores_parados(self):
+        for n in range(250):
+            self.contenedor(f"{n:064x}", f"viejo{n}", en_marcha=False)
+        self.contenedor("f" * 64, "tienda", montaje("html", "/var/www/html"))
+        self.assertEqual(self.nombres(), ["html"])
+
+    def test_primero_los_que_importan(self):
+        self.contenedor(A, "db", *(montaje(f"a{n:02}", f"/d{n}") for n in range(60)))
+        self.contenedor(B, "tienda", montaje("zz", "/var/www/html"))
+        vistos = [x.nombre for x in v.de_docker(self.carpeta, lambda destinos: "/var/www/html" in destinos)]
+        self.assertEqual((vistos[0], len(vistos)), ("zz", 50))
+
     def test_volumen_con_nombre_y_anonimo(self):
         self.contenedor(A, "tienda", montaje("tienda_html", "/var/www/html"), montaje(ANONIMO, "/datos"))
         self.assertEqual(v.de_docker(self.carpeta), [
@@ -106,7 +118,11 @@ class Abrir(ConDocker):
         if fd is None:
             return None
         self.addCleanup(os.close, fd)
-        return sorted(os.listdir(fd))
+        with self.assertRaises(OSError):  # no deja leerla sin volver a abrirla
+            os.listdir(fd)
+        otra = os.open(".", os.O_RDONLY, dir_fd=fd)
+        self.addCleanup(os.close, otra)
+        return sorted(os.listdir(otra))
 
     def test_abre_su_carpeta(self):
         os.makedirs(os.path.join(self.volumen("html"), "wp-content"))
@@ -128,7 +144,7 @@ class Abrir(ConDocker):
 
     def test_disco_de_red_no_se_abre(self):
         ruta = os.path.realpath(self.volumen("html"))
-        for tipo in ("nfs", "nfs4", "cifs", "smb3", "ceph", "fuse.sshfs", "fuse", "9p"):
+        for tipo in ("nfs", "nfs4", "cifs", "smb3", "ceph", "fuse.sshfs", "fuse", "9p", "autofs"):
             self.montado(ruta, tipo)
             with self.subTest(tipo=tipo):
                 self.assertIsNone(self.abre())

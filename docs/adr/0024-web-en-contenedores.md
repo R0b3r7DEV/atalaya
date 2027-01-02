@@ -57,16 +57,20 @@ seguir enlaces, y se la pasa ya abierta al proceso de `nobody`, que busca desde 
 dentro.
 
 `nobody` no puede ver qué volúmenes hay, pero con `..` sí llegaría a otro si sabe su nombre y está abierto a todos. Por eso
-la búsqueda nunca usa `..` ni sigue enlaces: un enlace puesto por el atacante no la saca del volumen.
+la búsqueda nunca entra por `..` ni por un enlace: uno puesto por el atacante no la saca del volumen. De un enlace solo mira
+a qué tipo de cosa lleva, también como `nobody`. Uno absoluto se mira en el servidor, no dentro del contenedor, y puede dar
+un aviso de más.
 
 - **Qué se mira:** `uploads`, `upload`, `files` y `media` dentro de cada volumen, y el volumen entero si está montado en una
-  de ellas. Como mucho 50, todos en una sola vuelta, con los mismos topes que `/var/www`.
+  de ellas y en ningún otro contenedor es la web. Como mucho 50, primero los de las webs, todos en una sola vuelta, con los mismos topes que `/var/www`.
 - **De qué contenedor es** lo dice root, que lo lee de la configuración de Docker. El proceso de `nobody` lee cosas del
   atacante y no puede decirlo.
 - **Un volumen que no se conocía es un punto de partida.** Lo que ya tenía sale en el parte y no avisa: si no, avisaría cada
   vez que se recrea un contenedor con un volumen sin nombre.
 - **Uno que falta se recuerda 30 días.** Si vuelve con un `.php` de más, avisa.
 - **Lo que no se puede mirar** solo se dice si es de una web o de unas subidas. Los de las bases de datos están cerrados.
+  Pero si alguien cierra una carpeta y tapa unas subidas que se vigilaban, avisa, esté donde esté.
+- **Si cambia cómo se mira un volumen** (otro contenedor lo monta en otro sitio), lo que ya estaba por su fecha no avisa.
 
 ### El aviso
 

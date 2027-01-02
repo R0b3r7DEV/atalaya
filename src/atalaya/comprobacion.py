@@ -266,23 +266,27 @@ def _webs_en_docker(ajustes_web) -> "list[str]":
     return web.mirar(ajustes_web, esperar=lambda segundos: None)["servicios"]
 
 
+def _con_subidas(datos: dict) -> "list[dict]":
+    return [volumen for volumen in datos.get("volumenes", ())
+            if any((carpeta + "/").startswith(volumen["ruta"] + "/") for carpeta in datos["carpetas"])]
+
+
 def _subidas_en_docker(datos: dict) -> "list[Resultado]":
     """Los volúmenes en los que se ha encontrado alguna carpeta de subidas (ADR 0024)."""
     from .nucleo.subidas import volumen_corto
 
     vigilados = []
-    for volumen in datos.get("volumenes", ()):
-        if any(carpeta == volumen["ruta"] or carpeta.startswith(volumen["ruta"] + "/") for carpeta in datos["carpetas"]):
-            usan = volumen["contenedores"][:3]
-            vigilados.append(f"{' y '.join(filter(None, (', '.join(usan[:-1]), usan[-1])))} "
-                             f"(volumen {volumen_corto(volumen['ruta'].split('/')[-2])})")
+    for volumen in _con_subidas(datos):
+        usan = volumen["contenedores"][:3]
+        vigilados.append(f"{' y '.join(filter(None, (', '.join(usan[:-1]), usan[-1])))} "
+                         f"(volumen {volumen_corto(volumen['ruta'].split('/')[-2])})")
     if not vigilados:
         return []
     mas = f" y {len(vigilados) - 5} más" if len(vigilados) > 5 else ""
     return [Resultado(BIEN, f"Subidas vigiladas en Docker: {', '.join(vigilados[:5])}{mas}.")]
 
 
-def _fuera_de_docker(ajustes_web, webs_: "list[str]", raiz: str) -> "list[Resultado]":
+def _fuera_de_docker(ajustes_web, datos: dict, webs_: "list[str]", raiz: str) -> "list[Resultado]":
     """Las subidas de los contenedores que no se miran, y por qué (ADR 0024)."""
     from .nucleo.subidas import se_puede_decir, volumen_corto
     from .recolector import volumenes
@@ -293,11 +297,12 @@ def _fuera_de_docker(ajustes_web, webs_: "list[str]", raiz: str) -> "list[Result
 
     montajes = volumenes.montajes(raiz)
     de_webs = {s.removeprefix("docker:") for s in webs_ if s.startswith("docker:")}
-    con_algo, resultados, dichos = set(), [], set()
+    con_algo, resultados, dichos = {c for v in _con_subidas(datos) for c in v["contenedores"]}, [], set()
     for m in montajes:
         de_la_web = es_de_subidas(m.destino) or DE_UNA_WEB.fullmatch(m.destino) is not None
         if m.tipo == "volume":
-            con_algo.add(m.contenedor)
+            if de_la_web:
+                con_algo.add(m.contenedor)
             volumen = volumenes.Volumen(m.nombre, (m.destino,), (m.contenedor,))
             if not de_la_web or m.nombre in dichos:
                 continue
@@ -336,7 +341,8 @@ def _fuera_de_docker(ajustes_web, webs_: "list[str]", raiz: str) -> "list[Result
     if sin_nada:
         mas = f" y {len(sin_nada) - 5} más" if len(sin_nada) > 5 else ""
         resultados.append(Resultado(NOTA, (
-            f"Las subidas de estos contenedores no están en ningún volumen y no se miran: {', '.join(sin_nada[:5])}{mas}."
+            f"No se ven las subidas de estos contenedores, y no se miran: {', '.join(sin_nada[:5])}{mas}. Si están en un "
+            "volumen, pon su carpeta en carpetas_subidas, en la sección [web]."
         )))
     cuantos = len({m.nombre for m in montajes if m.tipo == "volume"})
     if cuantos > volumenes.MAXIMO:
@@ -373,7 +379,7 @@ def subidas(ajustes_web, hacer=None, raiz: str = "/", webs_en_docker=_webs_en_do
         ))]
     resultados += _subidas_en_docker(datos)
     try:
-        resultados += _fuera_de_docker(ajustes_web, webs_en_docker(ajustes_web), raiz)
+        resultados += _fuera_de_docker(ajustes_web, datos, webs_en_docker(ajustes_web), raiz)
     except OSError as error:
         resultados.append(Resultado(MAL, limpiar(f"No se puede mirar qué volúmenes usa Docker: {error}", 300)))
     if datos["parcial"]:
@@ -386,7 +392,7 @@ def subidas(ajustes_web, hacer=None, raiz: str = "/", webs_en_docker=_webs_en_do
         "no-existe": "no existe (carpetas_subidas, en la sección [web]).",
     }
     resultados += [Resultado(NOTA if n["motivo"] == "codigo" else AVISO, f"{n['ruta']} {por_que[n['motivo']]}")
-                   for n in datos["sin_ver"]]
+                   for n in datos["sin_ver"] if n["motivo"] in por_que]
     enlaces = [f["ruta"] for f in datos["ficheros"] if f["que"] == "enlace"]
     if enlaces:
         mas = f" y {datos['cuantos_enlaces'] - 3} más" if datos["cuantos_enlaces"] > 3 else ""

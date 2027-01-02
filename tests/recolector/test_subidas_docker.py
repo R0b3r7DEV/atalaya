@@ -55,7 +55,8 @@ class EnVolumenes(ConDocker):
         self.assertEqual([f["ruta"] for f in datos["ficheros"]],
                          [DATOS.format("html") + "/wp-content/uploads/2027/x.php"])
         self.assertEqual(datos["carpetas"], [DATOS.format("html") + "/wp-content/uploads"])
-        self.assertEqual(datos["volumenes"], [{"ruta": DATOS.format("html"), "contenedores": ["tienda"]}])
+        self.assertEqual([(v["ruta"], v["contenedores"]) for v in datos["volumenes"]],
+                         [(DATOS.format("html"), ["tienda"])])
 
     def test_volumen_montado_en_uploads(self):
         self.contenedor(A, "tienda", montaje("fotos", WEB + "/wp-content/uploads"))
@@ -85,7 +86,50 @@ class EnVolumenes(ConDocker):
     def test_base_de_datos_cerrada_no_molesta(self):
         self.contenedor(A, "base", montaje("datos", "/var/lib/postgresql/data"))
         os.chmod(self.volumen("datos"), 0o700)
-        self.assertEqual(self.hacer()["sin_ver"], [])
+        self.assertEqual(self.hacer()["sin_ver"], [{"ruta": DATOS.format("datos"), "motivo": "cerrada"}])
+
+    def test_las_cerradas_de_las_bases_de_datos_no_quitan_sitio(self):
+        self.contenedor(A, "base", montaje("a", "/var/lib/mysql"), montaje("b", "/var/lib/mysql2"))
+        for volumen in ("a", "b"):
+            for n in range(30):
+                self.poner(volumen, f"{n:02}/x.txt")
+            for n in range(30):
+                os.chmod(os.path.join(self.carpeta, "var/lib/docker/volumes", volumen, "_data", f"{n:02}"), 0o700)
+        notas = [n["ruta"] for n in self.hacer()["sin_ver"]]
+        self.assertEqual([sum(DATOS.format(v) in n for n in notas) for v in ("a", "b")], [20, 20])
+
+    def test_las_carpetas_del_sistema_no_son_el_codigo_de_una_aplicacion(self):
+        for destino, ruta in (("/usr/src/app", "media/x.php"), ("/usr/src/app/media", "x.php"),
+                              ("/var/lib/miweb", "files/x.php"), ("/src", "upload/x.php")):
+            with self.subTest(destino=destino):
+                self.contenedor(A, "una", montaje("v", destino))
+                self.poner("v", ruta)
+                self.assertEqual(self.rutas(), [f"{DATOS.format('v')}/{ruta}"])
+                os.remove(os.path.join(self.carpeta, "var/lib/docker/volumes/v/_data", ruta))
+        self.contenedor(A, "una", montaje("v", "/media"))
+        self.poner("v", "x.php")
+        self.assertEqual(self.rutas(), [DATOS.format("v") + "/x.php"])
+        self.contenedor(A, "una", montaje("v", "/app/core/files"))
+        self.poner("v", "x.php")
+        self.assertEqual(self.rutas(), [])
+
+    def test_otro_contenedor_con_la_web_en_una_ruta_de_subidas(self):
+        """Una copia de seguridad monta la web en /media/tienda: la web entera no son subidas."""
+        for copia in ("/media/tienda", "/copias/files"):
+            self.contenedor(A, "tienda", montaje("html", WEB))
+            self.contenedor(B, "copia", montaje("html", copia))
+            self.poner("html", "wp-includes/x.php")
+            self.poner("html", "uploads/y.php")
+            with self.subTest(copia=copia):
+                self.assertEqual(self.rutas(), [DATOS.format("html") + "/uploads/y.php"])
+
+    def test_como_se_mira_cada_uno(self):
+        self.contenedor(A, "tienda", montaje("html", "/web"))
+        self.volumen("html")
+        antes = self.hacer()["volumenes"][0]["modo"]
+        self.assertEqual(self.hacer()["volumenes"][0]["modo"], antes)
+        self.contenedor(B, "otro", montaje("html", "/copias/files"))
+        self.assertNotEqual(self.hacer()["volumenes"][0]["modo"], antes)
 
     def test_base_de_datos_cerrada_por_dentro_no_molesta(self):
         self.contenedor(A, "base", montaje("datos", "/var/lib/mysql"))
@@ -94,7 +138,9 @@ class EnVolumenes(ConDocker):
         for cerrada in ("sys", "uploads"):
             os.chmod(os.path.join(self.carpeta, "var/lib/docker/volumes/datos/_data", cerrada), 0o700)
         # Una carpeta de subidas cerrada sí se dice, esté donde esté.
-        self.assertEqual(self.hacer()["sin_ver"], [{"ruta": DATOS.format("datos") + "/uploads", "motivo": "permiso"}])
+        notas = sorted(self.hacer()["sin_ver"], key=lambda n: n["motivo"], reverse=True)
+        self.assertEqual(notas, [{"ruta": DATOS.format("datos") + "/uploads", "motivo": "permiso"},
+                                                  {"ruta": DATOS.format("datos") + "/sys", "motivo": "cerrada"}])
 
     def test_web_cerrada_si_se_dice(self):
         for identidad, nombre, destino in ((A, "a", WEB), (B, "b", "/app/public"), (C, "c", "/datos/uploads")):
@@ -174,7 +220,7 @@ class EnVolumenes(ConDocker):
         self.volumen("html")
         crudo = {"carpetas": [], "cuantas_carpetas": 0, "cuantos": 0, "cuantos_enlaces": 0, "parcial": False,
                  "sin_ver": [], "ficheros": []}
-        mentira = {**crudo, "volumenes": [{"ruta": DATOS.format("html"), "contenedores": ["otra"]}]}
+        mentira = {**crudo, "volumenes": [{"ruta": DATOS.format("html"), "contenedores": ["otra"], "modo": "0" * 8}]}
         self.assertIsNone(subidas.hacer((), (), lambda *_: json.dumps(mentira).encode(), raiz=self.carpeta)[0])
 
 
@@ -209,7 +255,7 @@ class UnaVuelta(ConDocker):
 
 
 class Forma(unittest.TestCase):
-    BIEN = [{"ruta": DATOS.format("html"), "contenedores": ["tienda", "php"]}]
+    BIEN = [{"ruta": DATOS.format("html"), "contenedores": ["tienda", "php"], "modo": "0" * 8}]
 
     def test_vale(self):
         self.assertTrue(forma.volumenes_validos(self.BIEN))
@@ -222,6 +268,6 @@ class Forma(unittest.TestCase):
                      [{**uno, "ruta": DATOS.format("a_192.0.2.7")}], [{**uno, "ruta": uno["ruta"] + "/x"}],
                      [{**uno, "contenedores": []}], [{**uno, "contenedores": ["a b"]}], [{**uno, "contenedores": "a"}],
                      [{**uno, "contenedores": ["web-192.0.2.7"]}], [{**uno, "contenedores": ["a"] * 11}],
-                     [{**uno, "contenedores": [3]}]):
+                     [{**uno, "contenedores": [3]}], [{**uno, "modo": "x"}], [{**uno, "modo": 3}]):
             with self.subTest(malo=str(malo)[:80]):
                 self.assertFalse(forma.volumenes_validos(malo))

@@ -50,7 +50,20 @@ class Subidas(ConDocker):
         self.contenedor(C, "blog", montaje("blog", WEB))
         [(nivel, texto)] = self.notas("tienda", "blog")
         self.assertEqual(nivel, "nota")
-        self.assertEqual(texto, "Las subidas de estos contenedores no están en ningún volumen y no se miran: tienda.")
+        self.assertEqual(texto, (
+            "No se ven las subidas de estos contenedores, y no se miran: tienda. Si están en un volumen, pon su carpeta en "
+            "carpetas_subidas, en la sección [web]."))
+
+    def test_un_volumen_de_otra_cosa_no_cuenta(self):
+        self.contenedor(A, "blog", montaje("claves", "/etc/letsencrypt"))
+        self.contenedor(B, "otra", montaje("datos", "/datos"))
+        [_, _, (_, texto)] = self.mirar(("datos", ["otra"]), carpetas=["/srv/x/uploads", DATOS.format("datos") + "/media"],
+                                        webs=["blog", "otra"])
+        self.assertIn("no se miran: blog.", texto)
+
+    def test_lo_cerrado_de_una_base_de_datos_no_se_dice(self):
+        self.assertEqual(len(self.mirar(carpetas=["/srv/x/uploads"], sin_ver=[{"ruta": DATOS.format("db"),
+                                                                                "motivo": "cerrada"}])), 1)
 
     def test_una_carpeta_del_servidor_que_no_se_mira(self):
         origen = os.path.join(self.carpeta, "home/ana/web")

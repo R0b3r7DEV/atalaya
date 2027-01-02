@@ -30,7 +30,7 @@ from collections import Counter, deque
 from typing import Callable
 
 from atalaya.nucleo.subidas import (
-    MAXIMO_CONTENEDORES, MAXIMO_ENLACES, MAXIMO_FICHEROS, MAXIMO_NOMBRADAS, MAXIMO_POR_MOTIVO,
+    MAXIMO_CERRADAS, MAXIMO_CONTENEDORES, MAXIMO_ENLACES, MAXIMO_FICHEROS, MAXIMO_NOMBRADAS, MAXIMO_POR_MOTIVO,
     VOLUMEN, se_puede_decir, valido,
 )
 from atalaya.recolector import sin_vigilar, volumenes as de_volumenes
@@ -53,6 +53,9 @@ APLICACIONES = (
 # Lo que nobody no puede mirar en un volumen solo se dice si está donde va una web, o si son subidas: los de las bases de
 # datos están siempre cerrados.
 DE_UNA_WEB = re.compile(r"/(?:var/www|srv|usr/share/nginx|app)(?:/.*)?", re.DOTALL)
+# Dentro de un contenedor, las aplicaciones se ponen también en sitios que fuera son del sistema: «/usr/src/app» no es el
+# código de una aplicación por llamarse «src», ni «/media/copia» unas subidas.
+_DEL_SISTEMA = (("usr", "src"), ("usr", "lib"), ("usr", "local", "lib"), ("var", "lib"), ("src",), ("media",))
 _SENAS = frozenset().union(*(senas for senas, _ in APLICACIONES))
 NO_BUSCAR = frozenset({"node_modules", "vendor", ".git"})
 PROFUNDIDAD = 6        # hasta dónde se buscan las carpetas de subidas
@@ -115,9 +118,18 @@ def _es_de_subidas(nombre: str, encima: "set[str]") -> bool:
     return nombre in SUBIDAS and not encima & SUBIDAS[nombre]
 
 
+def _dentro_del_contenedor(destino: str) -> "list[str]":
+    partes = [p.lower() for p in destino.split("/") if p]
+    for sistema in _DEL_SISTEMA:
+        # «/media» a secas sí son unas subidas.
+        if tuple(partes[:len(sistema)]) == sistema and (len(partes) > len(sistema) or sistema != ("media",)):
+            return partes[len(sistema):]
+    return partes
+
+
 def es_de_subidas(destino: str) -> bool:
     """Si un volumen montado ahí está en unas subidas: dentro de él no habrá ninguna carpeta con ese nombre."""
-    partes = [p.lower() for p in destino.split("/") if p]
+    partes = _dentro_del_contenedor(destino)
     return any(_es_de_subidas(parte, set(partes[:i])) for i, parte in enumerate(partes))
 
 
@@ -243,7 +255,7 @@ class _Busqueda:
         self.cuantos = 0
         self.cuantos_enlaces = 0
         self.sin_ver: "list[dict]" = []
-        self.por_motivo: "Counter[tuple[str, bool]]" = Counter()
+        self.por_motivo: "Counter[tuple[str, object]]" = Counter()
         self.mejores: "list[tuple[int, str, str, str]]" = []  # montículo: los de cambio más reciente
         self.enlaces: "list[tuple[int, str, str, str]]" = []  # aparte: mil enlaces no pueden tapar un .php
         self.vistas: "set[tuple[int, int]]" = set()
@@ -253,8 +265,13 @@ class _Busqueda:
     def no_se_ve(self, partes: "tuple[str, ...]", motivo: str, inodo: int = 0) -> None:
         """Cada motivo tiene su sitio, dentro y fuera de las subidas: mil enlaces no tapan una carpeta cerrada."""
         nota = {"ruta": _decir(partes, inodo), "motivo": motivo}
-        if self.por_motivo[motivo, self.dentro] < MAXIMO_POR_MOTIVO and nota not in self.sin_ver:
-            self.por_motivo[motivo, self.dentro] += 1
+        cual = motivo, self.dentro
+        if motivo == "cerrada":  # por volumen: los de diez bases de datos no tapan el de la web
+            cual = motivo, partes[:HASTA_VOLUMEN]
+            if sum(n for (otro, _), n in self.por_motivo.items() if otro == motivo) >= MAXIMO_CERRADAS:
+                return
+        if self.por_motivo[cual] < MAXIMO_POR_MOTIVO and nota not in self.sin_ver:
+            self.por_motivo[cual] += 1
             self.sin_ver.append(nota)
 
     def a_medias(self, partes: "tuple[str, ...]", inodo: int = 0) -> None:
@@ -274,8 +291,8 @@ class _Busqueda:
             self.no_se_ve(partes, "enlace", inodo)
         elif isinstance(error, PermissionError):
             volumen = self.volumenes.get(partes[:HASTA_VOLUMEN])
-            if self.dentro or volumen is None or volumen["web"]:
-                self.no_se_ve(partes, "permiso", inodo)
+            de_la_web = self.dentro or volumen is None or volumen["web"]
+            self.no_se_ve(partes, "permiso" if de_la_web else "cerrada", inodo)
         elif isinstance(error, (FileNotFoundError, NotADirectoryError)):
             self.no_se_ve(partes, "no-existe", inodo)
         else:
@@ -556,10 +573,22 @@ def lanzar_hijo(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]",
 def _para_el_hijo(volumen: "de_volumenes.Volumen", fd: int) -> dict:
     """entero: todo él son subidas. web: si no se puede mirar, hay que decirlo. encima: las carpetas de dentro del
     contenedor en las que está, si son las mismas para todos los que lo usan."""
-    partes = [{p.lower() for p in _partes(destino)} for destino in volumen.destinos]
-    return {"fd": fd, "ruta": de_volumenes.ruta(volumen), "entero": any(map(es_de_subidas, volumen.destinos)),
+    partes = [set(_dentro_del_contenedor(destino)) for destino in volumen.destinos]
+    # Una copia de seguridad puede montar la web entera en una carpeta que se llame «files»: no es todo subidas.
+    la_web = any(DE_UNA_WEB.fullmatch(destino) and not es_de_subidas(destino) for destino in volumen.destinos)
+    return {"fd": fd, "ruta": de_volumenes.ruta(volumen),
+            "entero": not la_web and any(map(es_de_subidas, volumen.destinos)),
             "web": any(map(DE_UNA_WEB.fullmatch, volumen.destinos)),
             "encima": sorted(set.intersection(*partes))}
+
+
+def _modo(para_el_hijo: dict) -> str:
+    como = json.dumps([para_el_hijo["entero"], para_el_hijo["encima"]])
+    return hashlib.sha256(como.encode("utf-8")).hexdigest()[:8]
+
+
+def _importa(destinos: "tuple[str, ...]") -> bool:
+    return any(DE_UNA_WEB.fullmatch(destino) or es_de_subidas(destino) for destino in destinos)
 
 
 def hacer(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]" = (),
@@ -567,7 +596,7 @@ def hacer(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]" = (),
     """Lo que va al lote, y los problemas. None si la búsqueda ha fallado o no tiene la forma: no se sabe qué hay."""
     abiertos, para_el_hijo = [], []
     try:
-        for volumen in de_volumenes.de_docker(raiz):
+        for volumen in de_volumenes.de_docker(raiz, _importa):
             fd = de_volumenes.abrir(volumen, raiz)
             if fd is not None:
                 abiertos.append(volumen)
@@ -583,8 +612,10 @@ def hacer(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]" = (),
     if not valido(datos):
         return None, [FALLO]
     if abiertos:  # de qué contenedor es cada uno lo dice root: el hijo lee cosas del atacante
-        datos["volumenes"] = [{"ruta": de_volumenes.ruta(v), "contenedores": list(v.contenedores[:MAXIMO_CONTENEDORES])}
-                              for v in abiertos]
+        datos["volumenes"] = [
+            {"ruta": de_volumenes.ruta(v), "contenedores": list(v.contenedores[:MAXIMO_CONTENEDORES]), "modo": _modo(suyo)}
+            for v, suyo in zip(abiertos, para_el_hijo)
+        ]
     return datos, []
 
 

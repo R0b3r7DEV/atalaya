@@ -22,7 +22,7 @@ class Volumenes(unittest.TestCase):
     def setUp(self):
         self.estado = copy.deepcopy(estados.VACIO)
 
-    def mirar(self, minutos, volumenes, servidor=(), sin_ver=(), **cambios):
+    def mirar(self, minutos, volumenes, servidor=(), sin_ver=(), modo="0" * 8, **cambios):
         """volumenes: {nombre: ficheros}; cada fichero es su nombre, o (nombre, minuto en que cambió)."""
         lista, carpetas = [], [SERVIDOR] * bool(servidor)
         for base, nombres in [(SERVIDOR, servidor), *((datos_de(v) + "/uploads", n) for v, n in volumenes.items())]:
@@ -35,7 +35,7 @@ class Volumenes(unittest.TestCase):
                  "cuantos_enlaces": 0, "parcial": False, "ajustes": "0" * 16, **cambios,
                  "sin_ver": [{"ruta": r, "motivo": m} for r, m in sin_ver]}
         if volumenes:
-            crudo["volumenes"] = [{"ruta": datos_de(v), "contenedores": [f"de-{v}"]} for v in volumenes]
+            crudo["volumenes"] = [{"ruta": datos_de(v), "contenedores": [f"de-{v}"], "modo": modo} for v in volumenes]
         self.eventos = subidas.comparar(crudo, self.estado, AHORA + timedelta(minutes=minutos))
         json.dumps(self.estado)
         return [e.datos["ruta"].rsplit("/", 1)[1] for e in self.eventos]
@@ -75,6 +75,31 @@ class Volumenes(unittest.TestCase):
         self.mirar(15, {})
         self.assertEqual(
             self.mirar(30, {"web": ["a.php"]}, sin_ver=[(datos_de("web") + "/uploads/priv", "permiso")]), [])
+
+    def test_cerrar_lo_que_se_vigilaba_avisa_aunque_no_parezca_una_web(self):
+        for cerrada in ("", "/uploads"):
+            self.setUp()
+            self.mirar(0, {"web": ["a.php"]})
+            with self.subTest(cerrada=cerrada):
+                sin = {"carpetas": [], "cuantas_carpetas": 0, "sin_ver": [(datos_de("web") + cerrada, "cerrada")]}
+                self.mirar(15, {"web": []}, **sin)
+                self.assertEqual([(e.datos["ruta"], e.datos["cambio"]) for e in self.eventos],
+                                 [(datos_de("web") + cerrada, "sin-permiso")])
+                self.assertEqual(self.mirar(30, {"web": []}, **sin), [])
+
+    def test_las_cerradas_de_siempre_no_avisan_ni_al_abrirse(self):
+        self.mirar(0, {"db": []}, carpetas=[], cuantas_carpetas=0)
+        cerrada = {"carpetas": [], "cuantas_carpetas": 0, "sin_ver": [(datos_de("db") + "/sys", "cerrada")]}
+        self.assertEqual(self.mirar(15, {"db": []}, **cerrada), [])
+        self.assertEqual(self.dia()["sin_ver"], [])
+        self.setUp()
+        self.mirar(0, {"db": []}, carpetas=[], cuantas_carpetas=0, sin_ver=[(datos_de("db"), "cerrada")])
+        self.assertEqual(self.mirar(15, {"db": ["x.php"]}), [])
+
+    def test_si_cambia_como_se_mira_lo_viejo_no_es_nuevo(self):
+        self.mirar(0, {"web": ["a.php"]})
+        self.assertEqual(self.mirar(15, {"web": ["a.php", "viejo.php", ("x.php", 10)]}, modo="1" * 8), ["x.php"])
+        self.assertEqual(self.mirar(30, {"web": ["a.php", "viejo.php", ("x.php", 10), "c.php"]}, modo="1" * 8), ["c.php"])
 
     def test_al_volver_una_carpeta_escondida_avisa(self):
         self.mirar(0, {"web": ["a.php"]})
@@ -162,7 +187,7 @@ class Volumenes(unittest.TestCase):
         self.assertEqual(subidas.nombres(largos), "c" * 128 + ",e")
 
     def test_un_estado_tocado(self):
-        for roto in (3, {"a": "x"}, {"a": True}, [1]):
+        for roto in (3, {"a": "x"}, {datos_de("web"): 1}, {datos_de("web"): [True, ""]}, {datos_de("web"): [1]}, [1]):
             self.mirar(0, {"web": ["a.php"]})
             self.estado["subidas"]["volumenes"] = roto
             with self.subTest(roto=roto):

@@ -24,7 +24,8 @@ MAXIMO_NOTAS = 5      # avisos de sitios que no se pueden mirar, además de los 
 MAXIMO_VISTOS = 5000
 MAXIMO_CARPETAS = 1000
 RECORDAR_TOPES = 7 * 86400  # una carpeta que unas veces se mira entera y otras no avisa una vez a la semana
-CAMBIO = {"permiso": "sin-permiso", "enlace": "enlace", "tope": "demasiadas", "codigo": "codigo"}
+CERRADAS = ("permiso", "cerrada")
+CAMBIO = {"permiso": "sin-permiso", "cerrada": "sin-permiso", "enlace": "enlace", "tope": "demasiadas", "codigo": "codigo"}
 MAXIMO_VOLUMENES = 200
 RECORDAR_VOLUMENES = 30 * 86400
 MAXIMO_CONTENEDORES = 3  # los que se dicen en un aviso
@@ -43,7 +44,7 @@ def _guardado(estado: dict) -> "dict | None":
         and all(isinstance(n, list) and len(n) == 2 and all(isinstance(x, str) for x in n) for n in antes["notas"])
         and isinstance(antes.get("topes"), dict) and all(type(t) is int for t in antes["topes"].values())
         and isinstance(antes.get("volumenes", {}), dict)  # las versiones sin Docker no lo guardaban
-        and all(type(t) is int for t in antes.get("volumenes", {}).values())
+        and all(isinstance(v, list) and [type(x) for x in v] == [int, str] for v in antes.get("volumenes", {}).values())
     )
     return antes if bien else None
 
@@ -67,12 +68,12 @@ def nombres(contenedores: "list[str]") -> str:
     return juntos
 
 
-def _volumenes(antes: "dict | None", nuevo: dict, ahora: int) -> "dict[str, int]":
-    """Los que se recuerdan y cuándo se vio cada uno: los de ahora, y los que faltan desde hace poco."""
-    vistos = {v["ruta"]: ahora for v in nuevo.get("volumenes", ())}
+def _volumenes(antes: "dict | None", nuevo: dict, ahora: int) -> "dict[str, list]":
+    """Los que se recuerdan, cuándo se vio cada uno y cómo se miraba: los de ahora, y los que faltan desde hace poco."""
+    vistos = {v["ruta"]: [ahora, v["modo"]] for v in nuevo.get("volumenes", ())}
     previos = (antes or {}).get("volumenes", {})
     for ruta in sorted(previos, key=previos.__getitem__, reverse=True):
-        if len(vistos) < MAXIMO_VOLUMENES and ruta not in vistos and 0 <= ahora - previos[ruta] < RECORDAR_VOLUMENES:
+        if len(vistos) < MAXIMO_VOLUMENES and ruta not in vistos and 0 <= ahora - previos[ruta][0] < RECORDAR_VOLUMENES:
             vistos[ruta] = previos[ruta]
     return vistos
 
@@ -107,7 +108,7 @@ def comparar(nuevo: dict, estado: dict, momento: datetime) -> "list[Evento]":
             # Un .php que ya estaba y cambia no cuenta: las cachés se reescriben solas (ADR 0023).
             if conocida is not None and (f["que"] == "php" or conocida == f["huella"]):
                 continue
-            if conocida is None and (_volumen(f["ruta"]) in sin_conocer or _no_es_nuevo(f, antes, nuevo["ajustes"])):
+            if conocida is None and (_volumen(f["ruta"]) in sin_conocer or _no_es_nuevo(f, antes, nuevo["ajustes"], recordados)):
                 continue
             cambio = (f["ruta"], f["que"], "nuevo" if conocida is None else "cambiado", f["cambio"])
             (otros if f["que"] == "enlace" else ficheros).append(cambio)
@@ -147,13 +148,18 @@ def comparar(nuevo: dict, estado: dict, momento: datetime) -> "list[Evento]":
     ]
 
 
-def _no_es_nuevo(fichero: dict, antes: dict, ajustes: str) -> bool:
+def _no_es_nuevo(fichero: dict, antes: dict, ajustes: str, volumenes: "dict[str, list]") -> bool:
     """Si algo que no se conocía pudo estar ahí sin que se viera."""
     ruta = fichero["ruta"]
     # En un volumen que ha faltado, viejo es de antes de la última vez que se vio.
-    es_viejo = fichero["cambio"] < antes.get("volumenes", {}).get(_volumen(ruta), antes["momento"])
+    volumen = _volumen(ruta)
+    visto, modo = antes.get("volumenes", {}).get(volumen, (antes["momento"], ""))
+    es_viejo = fichero["cambio"] < visto
     # Alguien le ha dado permiso a Atalaya. Con «chmod -R» todo cambia de fecha, así que la fecha no dice nada.
-    if any(motivo == "permiso" and _bajo(ruta, nota) for nota, motivo in antes["notas"]):
+    if any(motivo in CERRADAS and _bajo(ruta, nota) for nota, motivo in antes["notas"]):
+        return True
+    # Otro contenedor lo monta en otro sitio, y ahora se mira de otra forma: lo que ya estaba no se había visto.
+    if es_viejo and modo and volumenes.get(volumen, (0, modo))[1] != modo:
         return True
     vigilada = any(_bajo(ruta, carpeta) for carpeta in antes["carpetas"])
     if ajustes != antes["ajustes"]:
