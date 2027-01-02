@@ -26,3 +26,4 @@ Cada decisión técnica tiene su ADR: Decisión, Por qué, Alternativas descarta
 - [0022. El latido visto desde fuera y el aviso de apagado](0022-latido.md)
 - [0023. Detectar que alguien ha entrado por la web](0023-acceso-por-la-web.md)
 - [0024. La web dentro de contenedores](0024-web-en-contenedores.md)
+- [0025. El cortafuegos en un servidor con Docker](0025-cortafuegos-con-docker.md)
