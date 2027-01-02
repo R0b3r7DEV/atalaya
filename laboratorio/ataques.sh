@@ -17,6 +17,8 @@
 #   nada), una shell que se queda y probar a ser root con «su».
 # - y lo mismo en un contenedor de Docker (ADR 0024), sin red y sin puertos, si la máquina tiene Docker y la imagen
 #   wordpress:latest (docs/laboratorio.md, 5.4). Si no, se apunta como OMITIDO.
+# - y lo contrario de un ataque (ADR 0025): entrar por SSH y publicar un puerto con Docker. Tiene que dar el aviso del
+#   puerto y no el de «Posible ataque en marcha».
 #
 # Atalaya no se toca: se espera a sus temporizadores, como en un servidor de verdad, y se mide cuánto tarda cada
 # aviso. Para cada ataque se apunta su técnica de MITRE ATT&CK, lo que tiene que dar Atalaya y lo que ha dado:
@@ -58,6 +60,7 @@ REPETIR=3600       # repetir_tras: antes, el freno callaría los avisos repetido
 RUN=$((RANDOM % 9000 + 1000))
 PUERTO=$((RANDOM % 9000 + 30000))
 PUERTO_WEB=$((RANDOM % 9000 + 40000))
+PUERTO_DOCKER=$((RANDOM % 9000 + 20000))
 DESHACER=()        # funciones que deshacen cada escenario; se lanzan siempre al acabar
 PRELOAD=""         # «sí» si /etc/ld.so.preload lo ha creado la batería
 
@@ -236,6 +239,31 @@ GUION
   cerrar_contenedor "$2"
 }
 
+despliegue() { # despliegue escenario IP id: entrar por SSH y publicar un puerto con Docker no es un ataque (ADR 0025)
+  local t0 linea momento titulo critico que="Desplegar un contenedor con un puerto (no es un ataque)"
+  if ! como_root "$2" <<<'docker image inspect wordpress:latest >/dev/null 2>&1'; then
+    apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" OMITIDO "-" "sin Docker, o sin la imagen wordpress:latest"
+    return
+  fi
+  t0=$(ahora_en "$2")
+  # Con una conexión nueva: sin una entrada reciente no podría haber cadena, y la prueba no diría nada.
+  "${SSH[@]}" -o ControlPath=none "lab@$2" \
+    "sudo docker run -d --name atalaya-prueba-$RUN -p $PUERTO_DOCKER:80 wordpress:latest >/dev/null"
+  if ! linea=$(esperar_aviso "$2" "$t0" urgente "Docker ha publicado el puerto tcp $PUERTO_DOCKER"); then
+    apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" FALLO "-" "ningún aviso del puerto en $ESPERA s"
+  else
+    IFS=$'\t' read -r _ _ _ momento _ titulo <<<"$linea"
+    sleep 130 # otra pasada entera: la cadena puede llegar con la foto siguiente
+    critico=$(como_atalaya "$2" mensajes "$t0" | awk -F'\t' '$1 == "aviso" && $3 ~ /^cadena/ { print $6; exit }')
+    if [ -z "$critico" ]; then
+      apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" BIEN "$((momento - t0))" "[urgente] $titulo"
+    else
+      apuntar "$1" "$3" - "$que" "aviso urgente, sin cadena" FALLO "-" "ha salido: $critico"
+    fi
+  fi
+  cerrar_contenedor "$2"
+}
+
 limpiar() {
   local funcion
   set +e
@@ -299,6 +327,9 @@ endurecido() {
   en "$obj" sudo test ! -e /etc/ld.so.preload || fallo "lab-debian ya tiene /etc/ld.so.preload"
   ultima_vez "$e"
   DESHACER+=(deshacer_endurecido)
+
+  # D13. Un despliegue con Docker (ADR 0025). El primero: después habrá pasos de ataques de verdad.
+  despliegue $e "$obj" D13
 
   # D1. Escaneo de puertos (T1046): la regla log de nftables apunta lo que se tira; cuenta en el parte.
   antes=$(contador "$obj" paquetes)
@@ -426,6 +457,9 @@ descuidado() {
   comprobar_maquina "$atq" lab-debian
   ultima_vez "$e"
   DESHACER+=(deshacer_descuidado)
+
+  # U11. Un despliegue con Docker (ADR 0025). El primero: después habrá pasos de ataques de verdad.
+  despliegue $e "$obj" U11
 
   # U1. Escaneo de puertos (T1046): ufw los apunta con «[UFW BLOCK]», que la fuente de nftables no admite.
   antes=$(contador "$obj" paquetes)
