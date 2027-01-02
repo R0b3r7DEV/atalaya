@@ -7,6 +7,7 @@ Cada paso es del usuario que entró el último; si volvió a entrar entre paso y
 
 Quien entra por la web no deja entrada: un paso con nadie conectado, sin entradas en los `minutos` anteriores y lejos
 del arranque es un «fantasma», también CRITICO. Lo que explica apt (sistema_cambios.puede_ser_de_apt) no es un paso.
+Todo lo que publica Docker tras una entrada es un solo paso, así que un despliegue no es una cadena (ADR 0025).
 Si no se sabe quién está conectado, no hay fantasma: mejor callar que avisar en falso.
 
 Los avisos sueltos de cada paso (sistema_cambios, fail2ban_parado…) siguen como siempre: esta regla va además.
@@ -20,7 +21,7 @@ from atalaya.nucleo.config import Booleano, Entero, Lista, Opcion, Texto
 from atalaya.nucleo.contratos import API, Aviso, Contexto, Evento, Gravedad  # noqa: F401 - API es del contrato
 from atalaya.nucleo.rutas import en_masa
 from atalaya.reglas import acceso_web
-from atalaya.reglas.sistema_cambios import de_skel, describir, puede_ser_de_apt
+from atalaya.reglas.sistema_cambios import de_docker, de_skel, describir, puede_ser_de_apt
 
 NOMBRE = "cadena"
 OPCIONES = {
@@ -41,6 +42,7 @@ OPCIONES = {
 NIVELES = (4, 8, 16)  # además de «pasos»: vuelve a avisar al llegar a cada uno
 JUNTAR = timedelta(seconds=60)  # dos entradas del mismo usuario a menos de esto son una (ssh.entrada y su sesión)
 ARRANQUE = timedelta(minutes=10)  # cloud-init crea usuarios y claves sin nadie conectado
+VUELVE = timedelta(minutes=15)  # un puerto que Docker quita y vuelve a publicar: el contenedor se ha creado otra vez
 MAXIMO_LINEAS = 30
 REPETIR = 7200
 METODOS = {"password": "con contraseña", "publickey": "con clave", "keyboard-interactive/pam": "con contraseña (PAM)"}
@@ -68,26 +70,31 @@ def es_paso(evento: Evento, apts: "Iterable[Evento]" = ()) -> bool:
         or (tipo == "sistema.fichero" and cambio != "desaparecido")
         or (tipo == "sistema.puerto" and cambio == "abierto" and evento.datos.get("ambito") == "red")
         or (tipo == "sistema.nftables" and cambio in ("cambiada", "borrada"))
+        or (tipo == "sistema.docker" and cambio == "publicado" and evento.datos.get("ambito") == "red")
         or (tipo == "fail2ban.estado" and cambio == "para")
     )
 
 
 def _pasos(todos: "list[Evento]") -> "list[Evento]":
-    """Los pasos, sin lo que ya cuenta un evento de usuario o de grupo de la misma foto: el cambio de un fichero de
-    cuentas y los ficheros que useradd copia de /etc/skel."""
+    """Los pasos, sin lo que ya cuenta otro evento: el cambio de un fichero de cuentas y los ficheros que useradd copia
+    de /etc/skel (el de usuario o de grupo de la misma foto), y el puerto que abre Docker (el suyo)."""
     apts = [e for e in todos if e.tipo == "sistema.apt"]
     usuarios = [e for e in todos if e.tipo == "sistema.usuario"]
+    docker = [e for e in todos if e.tipo == "sistema.docker"]
     explicados = {e.momento for e in todos if e.tipo in ("sistema.usuario", "sistema.grupo")}
 
     def explicado(e: Evento) -> bool:
         return (e.tipo == "sistema.fichero" and e.datos.get("ruta") in CUENTAS and e.datos.get("cambio") == "cambiado"
                 and "detalle" not in e.datos and e.momento in explicados)  # solo contenido: con permisos, no
-    return [e for e in todos if es_paso(e, apts) and not explicado(e) and not de_skel(e, usuarios)]
+    return [e for e in todos if es_paso(e, apts) and not explicado(e) and not de_skel(e, usuarios)
+            and not de_docker(e, docker)]
 
 
 def _identidad(evento: Evento) -> str:
-    """Lo que identifica un paso: el mismo fichero cambiado dos veces es un solo paso, y mil unidades de un usuario
-    también."""
+    """Lo que identifica un paso: el mismo fichero cambiado dos veces es un solo paso, y mil unidades de un usuario o
+    todos los puertos que publica Docker también."""
+    if evento.tipo == "sistema.docker":
+        return "publicado"
     if evento.tipo == "sistema.fichero" and en_masa(_dato(evento, "ruta")):
         return str(en_masa(_dato(evento, "ruta")))
     campos = {
@@ -192,6 +199,14 @@ def _ignorado(evento: Evento, patrones) -> bool:
     return evento.tipo == "sistema.fichero" and any(fnmatch.fnmatchcase(_dato(evento, "ruta"), p) for p in patrones)
 
 
+def _recreado(evento: Evento, todos: "list[Evento]") -> bool:
+    """El puerto lo publicaba Docker a la red hasta hace poco: su contenedor se ha vuelto a crear (ADR 0025)."""
+    return evento.tipo in ("sistema.docker", "sistema.puerto") and any(
+        e.tipo == "sistema.docker" and e.datos.get("cambio") == "retirado"
+        and all(e.datos.get(campo) == evento.datos.get(campo) for campo in ("protocolo", "puerto", "ambito"))
+        and evento.momento - VUELVE <= e.momento <= evento.momento for e in todos)
+
+
 def _fantasma(evento: Evento, todos: "list[Evento]", ventana: timedelta, contexto: Contexto) -> "Aviso | None":
     if contexto.arranque is not None and evento.momento - contexto.arranque < ARRANQUE:
         return None
@@ -244,8 +259,8 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
         vistos = set()
         for evento in pasos_de_verdad:
             cual = (evento.tipo, _identidad(evento))
-            if id(evento) in de_esta_pasada and cual not in vistos and not _ignorado(evento,
-                                                                                     opciones["fantasma_ignorar"]):
+            if (id(evento) in de_esta_pasada and cual not in vistos
+                    and not _ignorado(evento, opciones["fantasma_ignorar"]) and not _recreado(evento, todos)):
                 vistos.add(cual)
                 aviso = _fantasma(evento, todos, ventana, contexto)
                 if aviso:
