@@ -4,9 +4,10 @@ import os
 import re
 import time
 import unittest
+from unittest import mock
 
 from atalaya.nucleo.config import ErrorConfiguracion
-from atalaya.recolector import ajustes, foto, pasada
+from atalaya.recolector import ajustes, cortafuegos, foto, pasada
 from tests.ayuda import AHORA, ConCarpeta
 
 COMO_ROOT = unittest.skipUnless(os.geteuid() == 0, "hace falta root (en la CI, dentro del contenedor)")
@@ -30,6 +31,23 @@ users:x:100:ana
 
 def sha(datos: bytes) -> str:
     return hashlib.sha256(datos).hexdigest()
+
+
+class Orden(unittest.TestCase):
+    def test_los_puertos_se_leen_lo_primero_y_el_cortafuegos_lo_ultimo(self):
+        """Docker escucha en el puerto y después pone su regla: así las dos cosas salen en la misma foto (ADR 0025)."""
+        vistos = []
+
+        def espia(nombre: str, da):
+            return mock.patch.object(*nombre, side_effect=lambda *a, **k: vistos.append(nombre[1]) or da)
+        with espia((foto, "puertos"), ["puerto tcp 1 red"]), espia((foto, "_contenido"), (b"", "ausente")), \
+                espia((foto, "_casas"), ([], [])), espia((foto, "_atjobs"), []), \
+                espia((cortafuegos, "nftables"), ["nftables vacío"]):
+            texto = foto.hacer(ficheros=(), carpetas=(), sitios=foto.NINGUNO).decode()
+        self.assertEqual((vistos[0], vistos[-1]), ("puertos", "nftables"))
+        lineas = texto.splitlines()
+        self.assertEqual(lineas[lineas.index("puerto tcp 1 red") + 1], "nftables vacío")
+        self.assertLess(lineas.index("nftables vacío"), lineas.index("mira cron"))
 
 
 class Ficheros(ConCarpeta):
@@ -148,18 +166,14 @@ table ip nat {
         return self.escribir("nft/nft", f'#!/bin/sh\ncat "$(dirname "$0")/reglas.txt"\nexit {codigo}\n', 0o755)
 
     def test_huella_por_tabla_sin_fail2ban_ni_direcciones(self):
-        lineas = foto.nftables(("f2b-*",), self.nft(self.REGLAS))
-        self.assertEqual([linea.rsplit(" ", 1)[0] for linea in lineas], ["nftables inet filter", "nftables ip nat"])
+        lineas = cortafuegos.nftables(("f2b-*",), self.nft(self.REGLAS))
+        self.assertEqual([linea.rsplit(" ", 1)[0] for linea in lineas],
+                         ["nftables inet filter", "nftables ip nat", "docker reglas"])
         self.assertNotIn("203.0.113.7", "".join(lineas))
         otro = self.REGLAS.replace("203.0.113.7", "198.51.100.9")
-        self.assertEqual(foto.nftables(("f2b-*",), self.nft(otro)), lineas)  # un baneo no cambia la foto
+        self.assertEqual(cortafuegos.nftables(("f2b-*",), self.nft(otro)), lineas)  # un baneo no cambia la foto
         cambiada = self.REGLAS.replace("dport 22", "dport 2222")
-        self.assertNotEqual(foto.nftables(("f2b-*",), self.nft(cambiada))[0], lineas[0])
-
-    def test_sin_nft_con_error_o_vacio(self):
-        self.assertEqual(foto.nftables(nft=os.path.join(self.carpeta, "no-hay")), ["nftables ausente"])
-        self.assertEqual(foto.nftables(nft=self.nft("", 1)), ["nftables error"])
-        self.assertEqual(foto.nftables(nft=self.nft("")), ["nftables vacío"])
+        self.assertNotEqual(cortafuegos.nftables(("f2b-*",), self.nft(cambiada))[0], lineas[0])
 
 
 @COMO_ROOT

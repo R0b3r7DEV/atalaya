@@ -12,7 +12,8 @@ sistema sean iguales byte a byte. El analizador compara una con la anterior y av
   ese usuario ya podía leer (R12 por construcción).
 - Puertos a la escucha, de /proc/net: protocolo, puerto y si escucha solo en local o en la red. Nunca la dirección
   (ninguna IP se guarda).
-- nftables: una huella por tabla, sin contadores (nft -s) y sin las tablas que cambian solas (fail2ban).
+- nftables: una huella por tabla, sin contadores (nft -s) y sin las tablas que cambian solas (fail2ban). Las reglas de
+  Docker y los puertos que publica van aparte (cortafuegos.py, ADR 0025).
 
 Desde la versión 2 (ADR 0020), la foto va por sitios: «mira base» (todo lo anterior), «mira cron», «mira systemd»,
 «mira entrar» (lo que se ejecuta al entrar alguien) y «mira puertas» (puertas traseras del sistema). Un sitio que el
@@ -21,19 +22,18 @@ analizador no tenía en la foto anterior es el punto de partida: no avisa. Los f
 """
 
 import errno
-import fnmatch
 import grp
 import hashlib
 import ipaddress
 import os
 import re
 import stat
-import subprocess
 import sys
 from dataclasses import dataclass
 
 from atalaya.nucleo import hijo
 from atalaya.nucleo.ficheros import FicheroInseguro, abrir_carpeta_sin_enlaces, abrir_sin_enlaces
+from atalaya.recolector import cortafuegos
 
 VERSION = 2
 FICHEROS = (
@@ -46,15 +46,12 @@ GRUPOS = ("sudo", "admin", "wheel")
 PASSWD = "/etc/passwd"
 GROUP = "/etc/group"
 RED = "/proc/net"
-NFT = "/usr/sbin/nft"
-ENTORNO = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"}
 
 MAXIMO_FICHERO = 16 * 1024 * 1024  # R6
 MAXIMO_EN_CARPETA = 200
 MAXIMO_USUARIOS = 2000
 MAXIMO_RESPUESTA = 64 * 1024
 TIEMPO_CLAVES = 5  # segundos por usuario: una carpeta montada con FUSE no puede colgar al recolector
-TIEMPO_NFT = 30
 
 USUARIO = re.compile(r"[a-z_][a-z0-9_.-]{0,31}\$?")
 NUMERO = re.compile(r"\d{1,10}")
@@ -563,7 +560,7 @@ def _gid(nombre: str) -> "int | None":
         return None
 
 
-# --- Puertos y nftables --------------------------------------------------------------------------------------
+# --- Puertos -----------------------------------------------------------------------------------------------
 
 
 def _es_local(hexadecimal: str) -> bool:
@@ -611,44 +608,6 @@ def puertos(red: str = RED) -> list[str]:
     return sorted(encontrados, key=orden)
 
 
-def nftables(ignorar: "tuple[str, ...]" = ("f2b-*",), nft: str = NFT) -> list[str]:
-    """Una huella por tabla. Las tablas que coinciden con «ignorar» (fail2ban las cambia en cada baneo) no cuentan."""
-    if not os.path.isfile(nft):
-        return ["nftables ausente"]
-    try:
-        hecho = subprocess.run(  # noqa: S603 - ruta fija y argumentos fijos, sin intérprete de órdenes
-            [nft, "-s", "list", "ruleset"], stdin=subprocess.DEVNULL, capture_output=True, env=ENTORNO,
-            timeout=TIEMPO_NFT, check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ["nftables error"]
-    if hecho.returncode != 0:
-        return ["nftables error"]
-    if len(hecho.stdout) > MAXIMO_FICHERO:
-        return ["nftables grande"]
-    tablas: dict[str, list[str]] = {}
-    actual = None
-    for linea in hecho.stdout.decode("utf-8", "replace").splitlines():
-        cabecera = re.fullmatch(r"table (\S+) (\S+) \{", linea)
-        if cabecera:
-            actual = f"{_nombre(cabecera.group(1))} {_nombre(cabecera.group(2))}"
-            if any(fnmatch.fnmatchcase(cabecera.group(2), patron) for patron in ignorar):
-                actual = None
-            else:
-                tablas.setdefault(actual, [])
-            continue
-        if actual is not None:
-            tablas[actual].append(linea)
-        if linea == "}":
-            actual = None
-    if not tablas:
-        return ["nftables vacío"]
-    return [
-        f"nftables {nombre} {hashlib.sha256(chr(10).join(lineas).encode('utf-8')).hexdigest()}"
-        for nombre, lineas in sorted(tablas.items())
-    ]
-
-
 # --- La foto entera ------------------------------------------------------------------------------------------
 
 
@@ -659,11 +618,14 @@ def hacer(
     passwd: str = PASSWD,
     group: str = GROUP,
     red: str = RED,
-    nft: str = NFT,
+    nft: str = cortafuegos.NFT,
     sitios: Sitios = SITIOS,
     apt: "dict[str, str] | None" = None,
 ) -> bytes:
     """La foto del sistema como texto. Los parámetros solo los cambian las pruebas, nunca la configuración (R19)."""
+    # Docker escucha en el puerto y después pone su regla: si se leen en ese orden y con tiempo entre medias, las dos cosas
+    # salen en la misma foto (ADR 0025).
+    abiertos = puertos(red)
     lineas = [f"foto {VERSION}", "mira base"]
     datos_passwd, estado_passwd = _contenido(passwd)
     datos_group, estado_group = _contenido(group)
@@ -679,8 +641,8 @@ def hacer(
         lineas.append(f"usuarios raros {raros}")
     lineas.extend(_grupos(datos_group, lista))
     lineas.extend(_claves(lista))
-    lineas.extend(puertos(red))
-    lineas.extend(nftables(ignorar_tablas, nft))
+    lineas.extend(abiertos)
+    aqui = len(lineas)  # las líneas del cortafuegos, que se lee al final
     entrar_casas, systemd_casas = _casas(lista) if sitios.casas else ([], [])
     lineas.append("mira cron")
     for ruta in sitios.cron:
@@ -702,6 +664,7 @@ def hacer(
     lineas.extend(f"huella {ruta} {huella(ruta)}" for ruta in sitios.puertas_ficheros)
     for ruta in sitios.puertas_carpetas:
         lineas.extend(_carpeta(ruta))
+    lineas[aqui:aqui] = cortafuegos.nftables(ignorar_tablas, nft, red)
     if apt:
         lineas = _con_apt(lineas, apt, sitios.de_paquetes)
     return ("\n".join(lineas) + "\n").encode("utf-8")

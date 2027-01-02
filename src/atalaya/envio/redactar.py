@@ -30,6 +30,7 @@ NOMBRES = {
     "sistema.fichero": "fichero vigilado",
     "sistema.puerto": "cambio de puertos",
     "sistema.nftables": "cambio en el cortafuegos",
+    "sistema.docker": "puerto publicado con Docker",
     "sistema.actualizaciones": "servidor sin actualizar",
     "sistema.servicios_viejos": "servicios por reiniciar",
     "sistema.sin_vigilar": "software que apt no actualiza",

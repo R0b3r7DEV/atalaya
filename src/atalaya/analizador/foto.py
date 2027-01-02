@@ -7,6 +7,7 @@ La foto 2 (ADR 0020) va por sitios («mira base», «mira cron»…). Solo se co
 fotos: lo de un sitio nuevo es la línea base, no un aviso. La foto 1 es toda del sitio «base».
 """
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -37,7 +38,10 @@ _LINEAS = {
     "puertos": re.compile(r"puertos (tcp|udp) error"),
     "nftables": re.compile(r"nftables ([a-z0-9]{1,20} [A-Za-z0-9._@+-]{1,100}) ([0-9a-f]{64})"),
     "nft_estado": re.compile(r"nftables (ausente|error|vacío|grande)"),
+    "docker": re.compile(r"docker reglas ([0-9a-f]{64}|ninguna)"),
+    "docker_puerto": re.compile(r"docker puerto (tcp|udp) (\d{1,5}) (local|red)"),
 }
+SIN_REGLAS = hashlib.sha256(b"").hexdigest()  # una tabla en la que no hay nada que haga algo (cortafuegos.py)
 
 
 @dataclass
@@ -48,6 +52,8 @@ class Foto:
     claves: "dict[tuple[str, str], str]" = field(default_factory=dict)  # (usuario, fichero) -> huella o estado
     puertos: "set[tuple[str, int, str]]" = field(default_factory=set)
     nftables: "dict[str, str]" = field(default_factory=dict)     # tabla -> huella; «*» -> estado de nft
+    docker: "str | None" = None       # huella de las reglas de Docker o «ninguna»; None, si no se sabe (ADR 0025)
+    docker_puertos: "dict[tuple[str, int], str]" = field(default_factory=dict)  # (protocolo, puerto) -> local|red
     raras: int = 0
     sitios: "set[str]" = field(default_factory=set)              # los sitios que mira esta foto (ADR 0020)
     sitio_de: "dict[str, str]" = field(default_factory=dict)     # ruta -> su sitio
@@ -127,6 +133,12 @@ def _anotar(foto: Foto, que: str, g: tuple, sitio: str) -> None:
         foto.nftables[g[0]] = g[1]
     elif que == "nft_estado":
         foto.nftables["*"] = g[0]
+    elif que == "docker":
+        foto.docker = g[0]
+    elif que == "docker_puerto":
+        cual = (g[0], int(g[1]))
+        if foto.docker_puertos.get(cual) != "red":  # publicado dos veces: cuenta lo más abierto
+            foto.docker_puertos[cual] = g[2]
 
 
 def _cambio_fichero(antes: str, ahora: str) -> "tuple[str, str]":
@@ -242,13 +254,30 @@ def diferencias(antes: Foto, ahora: Foto, momento: datetime) -> list[Evento]:
         evento("sistema.puerto", protocolo=protocolo, puerto=puerto, ambito=ambito, cambio="abierto")
     for protocolo, puerto, ambito in sorted(antes.puertos - ahora.puertos):
         evento("sistema.puerto", protocolo=protocolo, puerto=puerto, ambito=ambito, cambio="cerrado")
+    if antes.docker is None and ahora.docker not in (None, "ninguna") and "*" not in antes.nftables:
+        return eventos  # la foto anterior no separaba lo de Docker (ADR 0025): punto de partida del cortafuegos
     for tabla in sorted(set(antes.nftables) | set(ahora.nftables)):
         a, b = antes.nftables.get(tabla), ahora.nftables.get(tabla)
-        if a == b:
+        if a == b or {a, b} == {None, SIN_REGLAS}:  # Docker crea ip raw vacía con el primer contenedor
             continue
         if tabla == "*":
             cambio = b or "funciona"  # nft ha empezado o ha dejado de funcionar
         else:
             cambio = "nueva" if a is None else "borrada" if b is None else "cambiada"
         evento("sistema.nftables", tabla=tabla, cambio=cambio)
+    if antes.docker is not None and ahora.docker is not None:  # si nft falla no se sabe: ni se van ni vuelven
+        _de_docker(antes, ahora, evento)
     return eventos
+
+
+def _de_docker(antes: Foto, ahora: Foto, evento) -> None:
+    if antes.docker != ahora.docker:
+        evento("sistema.docker", que="reglas", cambio="cambiadas")
+    for (protocolo, puerto), ambito in sorted(ahora.docker_puertos.items()):
+        if antes.docker_puertos.get((protocolo, puerto)) != ambito:
+            evento("sistema.docker", que="puerto", protocolo=protocolo, puerto=puerto, ambito=ambito,
+                   cambio="publicado")
+    for (protocolo, puerto), ambito in sorted(antes.docker_puertos.items()):
+        if (protocolo, puerto) not in ahora.docker_puertos:
+            evento("sistema.docker", que="puerto", protocolo=protocolo, puerto=puerto, ambito=ambito,
+                   cambio="retirado")

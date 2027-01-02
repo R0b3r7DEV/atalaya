@@ -1,4 +1,6 @@
+import dataclasses
 import unittest
+from datetime import timedelta
 
 from atalaya.nucleo.contratos import Evento, Gravedad
 from atalaya.reglas import sistema_cambios
@@ -67,8 +69,72 @@ class SistemaCambios(unittest.TestCase):
         self.assertEqual(avisos("ssh.fallo", existe=0, metodo="password"), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
+def docker(minuto: float, puerto: int = 8099, cambio: str = "publicado", ambito: str = "red",
+           protocolo: str = "tcp") -> Evento:
+    return Evento("sistema.docker", AHORA + timedelta(minutes=minuto), "foto",
+                  {"que": "puerto", "protocolo": protocolo, "puerto": puerto, "ambito": ambito, "cambio": cambio})
+
+
+def escucha(minuto: float, puerto: int = 8099, cambio: str = "abierto", ambito: str = "red",
+            protocolo: str = "tcp") -> Evento:
+    return Evento("sistema.puerto", AHORA + timedelta(minutes=minuto), "foto",
+                  {"protocolo": protocolo, "puerto": puerto, "ambito": ambito, "cambio": cambio})
+
+
+class DockerEnElCortafuegos(unittest.TestCase):
+    """ADR 0025."""
+
+    def evaluar(self, *eventos, recientes=(), **opciones):
+        ctx = dataclasses.replace(contexto(), recientes=tuple(recientes))
+        return list(sistema_cambios.evaluar(eventos, {**OPCIONES, **opciones}, ctx))
+
+    def test_publicar_a_la_red(self):
+        (aviso,) = self.evaluar(docker(0))
+        self.assertIs(aviso.gravedad, Gravedad.URGENTE)
+        self.assertEqual(aviso.titulo, "Docker ha publicado el puerto tcp 8099")
+        self.assertIn("sudo docker ps --filter publish=8099/tcp", aviso.cuerpo)
+        self.assertIn("no pasan por ufw", aviso.cuerpo)
+        self.assertEqual(aviso.grupo, "sistema.docker")  # los despliegues no gastan el cupo de los demás puertos
+
+    def test_lo_que_solo_va_al_parte(self):
+        reglas = Evento("sistema.docker", AHORA, "foto", {"que": "reglas", "cambio": "cambiadas"})
+        for evento, titulo in ((docker(0, ambito="local"), "Docker ha publicado el puerto tcp 8099"),
+                               (docker(0, cambio="retirado"), "Docker ya no publica el puerto tcp 8099"),
+                               (reglas, "Han cambiado las reglas de Docker en el cortafuegos")):
+            with self.subTest(titulo=titulo):
+                (aviso,) = self.evaluar(evento)
+                self.assertIs(aviso.gravedad, Gravedad.PARTE)
+                self.assertEqual(aviso.titulo, titulo)
+
+    def test_puertos_locales(self):
+        (aviso,) = self.evaluar(docker(0, ambito="local"), puertos_locales=True)
+        self.assertIs(aviso.gravedad, Gravedad.URGENTE)
+        (aviso,) = self.evaluar(docker(0, ambito="local", cambio="retirado"), puertos_locales=True)
+        self.assertIs(aviso.gravedad, Gravedad.PARTE)
+
+    def test_el_puerto_que_abre_docker_no_avisa_dos_veces(self):
+        self.assertEqual([a.tipo for a in self.evaluar(escucha(0), docker(0))], ["sistema.docker"])
+        self.assertEqual(self.evaluar(escucha(1), recientes=[docker(0)]), [])
+
+    def test_el_puerto_que_cierra_docker_va_al_parte(self):
+        aviso = self.evaluar(escucha(0, cambio="cerrado"), docker(0, cambio="retirado"))[0]
+        self.assertEqual((aviso.tipo, aviso.gravedad), ("sistema.puerto", Gravedad.PARTE))
+        self.assertNotIn("caído", aviso.cuerpo)
+
+    def test_manda_lo_ultimo_que_hizo_docker_con_ese_puerto(self):
+        (aviso,) = self.evaluar(escucha(2), recientes=[docker(0), docker(1, cambio="retirado")])
+        self.assertEqual((aviso.tipo, aviso.gravedad), ("sistema.puerto", Gravedad.URGENTE))  # ya no es Docker
+        self.assertEqual(self.evaluar(escucha(2), recientes=[docker(1, cambio="retirado"), docker(1.5)]), [])
+
+    def test_lo_que_no_es_de_docker_avisa_como_siempre(self):
+        for nombre, otro in (("otro puerto", docker(0, 80)), ("otro protocolo", docker(0, protocolo="udp")),
+                             ("solo local", docker(0, ambito="local")), ("retirado", docker(0, cambio="retirado")),
+                             ("hace rato", docker(-4))):
+            with self.subTest(nombre):
+                (aviso,) = self.evaluar(escucha(0), recientes=[otro])
+                self.assertEqual((aviso.tipo, aviso.gravedad), ("sistema.puerto", Gravedad.URGENTE))
+        (aviso,) = self.evaluar(escucha(0, cambio="cerrado"), recientes=[docker(0)])
+        self.assertIs(aviso.gravedad, Gravedad.URGENTE)
 
 
 class SitiosNuevos(unittest.TestCase):
@@ -119,7 +185,6 @@ class SitiosNuevos(unittest.TestCase):
         self.assertNotIn("Coincide con lo que instaló apt.", aviso.cuerpo)
 
     def test_dice_si_apt_estaba_trabajando(self):
-        import dataclasses
         from datetime import timedelta
 
         def con_apt(minutos: int, en_recientes: bool) -> str:
@@ -219,8 +284,6 @@ class EnMasa(unittest.TestCase):
         self.assertIn("Ha aparecido ~ana/.config/systemd/user/u0.service", salida[0].cuerpo)
 
     def test_de_pocos_en_pocos_tambien(self):
-        import dataclasses
-
         antes = tuple(fichero(f"~ana/.config/systemd/user/a{i}.service") for i in range(5))
         ctx = dataclasses.replace(contexto(), recientes=antes)
         claves = set()
@@ -247,3 +310,7 @@ class EnMasa(unittest.TestCase):
             with self.subTest(ruta=ruta):
                 (aviso,) = sistema_cambios.evaluar([fichero(ruta)], OPCIONES, contexto())
                 self.assertIs(aviso.gravedad, Gravedad.CRITICO)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -38,6 +38,15 @@ class Recientes(unittest.TestCase):
         self.assertEqual(cargados[-1].datos["usuario"], "u0")      # los más nuevos
         self.assertEqual(cargados[0].datos["usuario"], "u999")
 
+    def test_publicar_puertos_con_docker_no_echa_las_entradas(self):
+        estado = {"eventos_recientes": []}
+        muchos = [Evento("sistema.docker", AHORA - timedelta(seconds=i % 50), "foto",
+                         {"que": "puerto", "protocolo": "tcp", "puerto": i + 1, "ambito": "red", "cambio": "publicado"})
+                  for i in range(1500)]
+        recientes.guardar(estado, (), [entrada(5), *muchos], AHORA)
+        tipos = [e.tipo for e in recientes.cargar(estado, AHORA)]
+        self.assertEqual((tipos.count("ssh.entrada"), tipos.count("sistema.docker")), (1, recientes.MAXIMO_DE_UNO))
+
     def test_un_estado_tocado_no_mete_nada_raro(self):
         bueno = ["ssh.entrada", (AHORA - timedelta(minutes=2)).isoformat(), "ssh_authlog", {"usuario": "lab"}, "ES"]
         estado = {"eventos_recientes": [

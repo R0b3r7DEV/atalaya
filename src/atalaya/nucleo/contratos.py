@@ -35,6 +35,9 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         "sistema.clave": frozenset({"usuario", "fichero", "cambio"}),    # nueva, cambiada, borrada, inseguro
         "sistema.puerto": frozenset({"protocolo", "puerto", "ambito", "cambio"}),  # abierto, cerrado
         "sistema.nftables": frozenset({"tabla", "cambio"}),              # nueva, cambiada, borrada, error
+        # Lo que pone Docker en el cortafuegos (ADR 0025). que: reglas (cambio: cambiadas) o puerto, con su protocolo,
+        # su puerto, el ambito (red o local) y cambio: publicado o retirado. Nunca una dirección.
+        "sistema.docker": frozenset({"que", "protocolo", "puerto", "ambito", "cambio"}),
         # fail2ban (ADR 0009). baneo: jaula y restaurado (1 si es un baneo que vuelve al arrancar, 0 si es nuevo).
         # estado: cambio (arranca o para) de una jaula o, sin jaula, de todo fail2ban.
         "fail2ban.baneo": frozenset({"jaula", "restaurado"}),
@@ -94,7 +97,7 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
 # están los que llegan a miles (ssh.fallo, nftables.paquete) ni las medidas.
 RECIENTES: frozenset[str] = frozenset({
     "ssh.entrada", "sistema.fichero", "sistema.usuario", "sistema.grupo", "sistema.clave", "sistema.puerto",
-    "sistema.nftables", "fail2ban.estado", "sistema.sesion", "sistema.apt",
+    "sistema.nftables", "sistema.docker", "fail2ban.estado", "sistema.sesion", "sistema.apt",
     "sudo.fallo", "web.proceso", "web.conexion", "web.fichero",
 })
 

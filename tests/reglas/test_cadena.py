@@ -334,5 +334,71 @@ class DeLaRevision(unittest.TestCase):
         self.assertEqual(aviso.clave, "cadena.fantasma:sistema.fichero:~ana/.config/systemd/user")
 
 
+
+def docker(minuto: float, puerto: int = 8099, cambio: str = "publicado", ambito: str = "red") -> Evento:
+    return Evento("sistema.docker", AHORA + timedelta(minutes=minuto), "foto",
+                  {"que": "puerto", "protocolo": "tcp", "puerto": puerto, "ambito": ambito, "cambio": cambio})
+
+
+def escucha(minuto: float, puerto: int = 8099) -> Evento:
+    return Evento("sistema.puerto", AHORA + timedelta(minutes=minuto), "foto",
+                  {"protocolo": "tcp", "puerto": puerto, "ambito": "red", "cambio": "abierto"})
+
+
+def reglas_de_docker(minuto: float) -> Evento:
+    return Evento("sistema.docker", AHORA + timedelta(minutes=minuto), "foto", {"que": "reglas", "cambio": "cambiadas"})
+
+
+class Docker(unittest.TestCase):
+    """Desplegar con Docker no es una cadena, pero sí un paso (ADR 0025)."""
+
+    def test_que_es_un_paso(self):
+        self.assertTrue(cadena.es_paso(docker(0)))
+        for evento in (docker(0, ambito="local"), docker(0, cambio="retirado"), reglas_de_docker(0)):
+            self.assertFalse(cadena.es_paso(evento))
+
+    def test_un_despliegue_de_tres_puertos_no_es_cadena(self):
+        puertos = (8097, 8098, 8099)
+        despliegue = [entrada(0), reglas_de_docker(1), *(docker(1, p) for p in puertos),
+                      *(escucha(1, p) for p in puertos)]
+        self.assertEqual(evaluar(despliegue), [])
+
+    def test_repartido_en_dos_fotos_en_los_dos_ordenes(self):
+        self.assertEqual(evaluar([escucha(2)], recientes=[entrada(0), docker(1)]), [])
+        self.assertEqual(evaluar([docker(2)], recientes=[entrada(0), escucha(1)]), [])
+
+    def test_con_otro_paso_si_es_cadena(self):
+        regla = Evento("sistema.nftables", AHORA + timedelta(minutes=2), "foto",
+                       {"tabla": "ip filter", "cambio": "cambiada"})
+        for otro in (usuario_nuevo(2), regla, escucha(2, 4444)):
+            with self.subTest(otro=otro.tipo):
+                (aviso,) = evaluar([entrada(0), docker(1, 80), escucha(1, 80), docker(1), escucha(1), otro])
+                self.assertIs(aviso.gravedad, Gravedad.CRITICO)
+                self.assertIn("2 pasos", aviso.titulo)
+
+    def test_un_contenedor_que_se_vuelve_a_crear_sin_nadie_no_es_fantasma(self):
+        for recientes, eventos in (([docker(-5, cambio="retirado")], [docker(0), escucha(0)]),
+                                   ([docker(-14, cambio="retirado"), docker(-1)], [escucha(0)]),
+                                   ([docker(-5, cambio="retirado")], [escucha(0)])):  # la regla, en la siguiente foto
+            self.assertEqual(evaluar(eventos, recientes=recientes, conectados=()), [])
+
+    def test_un_puerto_nuevo_sin_nadie_es_un_fantasma_y_solo_uno(self):
+        casos = (
+            ([], [escucha(0), docker(0), docker(0, 80)]),
+            ([docker(-5, cambio="retirado")], [docker(0), docker(0, 80)]),        # uno vuelve y el otro es nuevo
+            ([docker(-16, cambio="retirado")], [docker(0)]),                      # hace demasiado
+            ([docker(-5, cambio="retirado", ambito="local")], [docker(0)]),       # antes no se veía desde fuera
+        )
+        for recientes, eventos in casos:
+            with self.subTest(recientes=recientes):
+                (aviso,) = evaluar(eventos, recientes=recientes, conectados=())
+                self.assertEqual(aviso.tipo, "cadena.fantasma")
+                self.assertIn("Docker ha publicado el puerto tcp", aviso.titulo)
+
+    def test_lo_demas_de_docker_sin_nadie_no_es_fantasma(self):
+        self.assertEqual(evaluar([reglas_de_docker(0), docker(0, ambito="local"), docker(0, 80, "retirado")],
+                                 conectados=()), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,9 @@ Desde la foto 2 (ADR 0020) también son CRITICO los demás sitios para quedarse:
 hora, día, semana y mes, los trabajos de at, lo que se ejecuta al entrar, PAM, udev, los módulos, las bibliotecas y
 todo lo de la casa de un usuario (las rutas «~usuario/…»).
 
+Lo que cambia Docker en el cortafuegos al desplegar (ADR 0025) es un solo aviso URGENTE por cada puerto que publica a
+la red; lo demás de Docker va al parte.
+
 Un fichero que coincide con lo que instaló apt, si apt acaba de trabajar, solo va al parte: es una actualización. Pero
 root puede escribir en el registro de dpkg, así que lo más grave (sudoers, cron.d, crontab, ld.so.preload) no se
 rebaja nunca. Lo que un usuario puede crear en masa (sus unidades, los trabajos de at) es un solo aviso.
@@ -47,6 +50,7 @@ CRITICOS = (*SIEMPRE, "/etc/profile", "/etc/bash.bashrc",
             "/etc/environment", "/etc/rc.local", *(c.rstrip("/") for c in CARPETAS_CRITICAS if c != "~"))
 VENTANA_APT = timedelta(minutes=15)  # un cambio hasta 15 minutos después de trabajar apt puede ser suyo
 UNIDAD_DE_PAQUETE = re.compile(r"enlace: (?:/usr)?/lib/systemd/system/[A-Za-z0-9_@+-][A-Za-z0-9._@+-]*")
+JUNTO_A_DOCKER = timedelta(minutes=3)  # el puerto y la regla de Docker pueden salir en dos fotos seguidas
 DE_SKEL = (".bashrc", ".profile", ".bash_profile", ".bash_login", ".bash_logout")
 MAXIMO_SUELTOS = 5  # cambios en una hora en una carpeta en_masa que avisan de uno en uno; con más, un resumen
 QUE_FICHERO = {
@@ -105,7 +109,47 @@ def describir(evento: Evento) -> str:
             return f"nftables: {cambio}"
         return {"nueva": f"Tabla nueva de nftables: {tabla}", "borrada": f"Se ha borrado la tabla {tabla}",
                 "cambiada": f"Ha cambiado la tabla {tabla} de nftables"}.get(cambio, f"Cambio en {tabla}")
+    if tipo == "sistema.docker":
+        if evento.datos.get("que") != "puerto":
+            return "Han cambiado las reglas de Docker en el cortafuegos"
+        cual = f"el puerto {_dato(evento, 'protocolo')} {_dato(evento, 'puerto')}"
+        return f"Docker ha publicado {cual}" if cambio == "publicado" else f"Docker ya no publica {cual}"
     return tipo
+
+
+def de_docker(evento: Evento, todos: "Iterable[Evento]") -> bool:
+    """Un puerto que se abre o se cierra porque lo publica o lo retira Docker: eso ya tiene su evento (ADR 0025). Si
+    Docker solo lo publica dentro del servidor y alguien escucha en la red, no es lo mismo. Cuenta lo último que hizo
+    Docker con ese puerto, o lo primero que hace después: la regla puede salir en la foto siguiente."""
+    if evento.tipo != "sistema.puerto":
+        return False
+    datos = evento.datos
+    que = {"abierto": "publicado", "cerrado": "retirado"}.get(str(datos.get("cambio")))
+    suyos = [e for e in todos if e.tipo == "sistema.docker" and abs(e.momento - evento.momento) <= JUNTO_A_DOCKER
+             and all(e.datos.get(campo) == datos.get(campo) for campo in ("protocolo", "puerto"))]
+    antes = max((e for e in suyos if e.momento <= evento.momento), key=lambda e: e.momento, default=None)
+    despues = min((e for e in suyos if e.momento > evento.momento), key=lambda e: e.momento, default=None)
+    return any(e is not None and e.datos.get("cambio") == que and e.datos.get("ambito") == datos.get("ambito")
+               for e in (antes, despues))
+
+
+def _aviso_de_docker(evento: Evento, puertos_locales: bool) -> Aviso:
+    datos, titulo = evento.datos, describir(evento)
+    if datos.get("que") != "puerto":
+        return _aviso(evento, Gravedad.PARTE, titulo, "sistema.docker:reglas")
+    protocolo, puerto, cambio = _dato(evento, "protocolo"), _dato(evento, "puerto"), _dato(evento, "cambio")
+    clave = f"sistema.docker:{protocolo}:{puerto}:{cambio}"
+    if cambio != "publicado":
+        return _aviso(evento, Gravedad.PARTE, titulo, clave)
+    cual = f"Para saber de qué contenedor es: sudo docker ps --filter publish={puerto}/{protocolo}"
+    if datos.get("ambito") == "local":
+        return _aviso(evento, Gravedad.URGENTE if puertos_locales else Gravedad.PARTE, titulo, clave,
+                      "Solo se puede entrar desde dentro del servidor.", cual)
+    return _aviso(evento, Gravedad.URGENTE, titulo, clave,
+                  "Está abierto a la red. Los puertos que publica Docker no pasan por ufw: aunque ufw los cierre, "
+                  "siguen abiertos.", cual,
+                  "Si solo hace falta dentro del servidor, publícalo en 127.0.0.1. Si no lo has puesto tú, revisa "
+                  "quién ha entrado.")
 
 
 def _apt_cerca(evento: Evento, apts: "Iterable[Evento]") -> bool:
@@ -164,6 +208,7 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
     todos = [*contexto.recientes, *eventos]
     apts = [e for e in todos if e.tipo == "sistema.apt"]
     nuevos = [e for e in eventos if e.tipo == "sistema.usuario"]
+    docker = [e for e in todos if e.tipo == "sistema.docker"]
     por_carpeta = Counter(en_masa(_dato(e, "ruta")) for e in todos if e.tipo == "sistema.fichero")
     resumidas = set()
     for evento in eventos:
@@ -215,11 +260,18 @@ def evaluar(eventos: Iterable[Evento], opciones: dict, contexto: Contexto) -> It
             protocolo, puerto, ambito = _dato(evento, "protocolo"), _dato(evento, "puerto"), _dato(evento, "ambito")
             donde = "abierto a la red" if ambito == "red" else "solo dentro del servidor"
             gravedad = Gravedad.PARTE if ambito == "local" and not opciones["puertos_locales"] else Gravedad.URGENTE
+            suyo = de_docker(evento, docker)
+            if cambio == "abierto" and suyo:
+                continue  # ya lo dice el aviso de Docker
             if cambio == "abierto":
                 explicacion = f"Escucha {donde}."
+            elif suyo:
+                gravedad, explicacion = Gravedad.PARTE, "Lo publicaba Docker, que también ha quitado su regla."
             else:
                 explicacion = "El servicio que escuchaba ahí ya no está: puede que se haya caído."
             yield _aviso(evento, gravedad, titulo, f"{tipo}:{protocolo}:{puerto}:{cambio}", explicacion)
+        elif tipo == "sistema.docker":
+            yield _aviso_de_docker(evento, opciones["puertos_locales"])
         elif tipo == "sistema.nftables":
             tabla = _dato(evento, "tabla")
             yield _aviso(evento, Gravedad.URGENTE, titulo, f"{tipo}:{tabla}:{cambio}",
