@@ -432,3 +432,17 @@ class Hacer(unittest.TestCase):
         with mock.patch.object(subidas, "ORDEN", [sys.executable, "-c", "import time; time.sleep(9)"]), \
                 mock.patch.object(subidas, "TIEMPO_HIJO", 0.2):
             self.assertIsNone(subidas.lanzar_hijo((), ()))
+
+
+class DestinoDeUnVolumen(unittest.TestCase):
+    def test_de_subidas(self):
+        for destino in ("/var/www/html/wp-content/uploads", "/var/www/html/wp-content/uploads/2027", "/app/Uploads",
+                        "/media", "/srv/tienda/files", "/app/plugins/x/uploads"):
+            with self.subTest(destino=destino):
+                self.assertTrue(subidas.es_de_subidas(destino))
+
+    def test_no_de_subidas(self):
+        for destino in ("/var/www/html", "/app/core/files", "/var/lib/mysql", "/app/src/media", "/", "/app/uploads2"):
+            with self.subTest(destino=destino):
+                self.assertFalse(subidas.es_de_subidas(destino))
+

@@ -102,6 +102,17 @@ FICHERO = sin_vigilar.FICHERO
 # --- Qué cuenta ----------------------------------------------------------------------------------------------
 
 
+def _es_de_subidas(nombre: str, encima: "set[str]") -> bool:
+    """Si una carpeta es de subidas, por su nombre y los de encima, en minúsculas."""
+    return nombre in SUBIDAS and not encima & SUBIDAS[nombre]
+
+
+def es_de_subidas(destino: str) -> bool:
+    """Si un volumen montado ahí está en unas subidas: dentro de él no habrá ninguna carpeta con ese nombre."""
+    partes = [p.lower() for p in destino.split("/") if p]
+    return any(_es_de_subidas(parte, set(partes[:i])) for i, parte in enumerate(partes))
+
+
 def _no_hace_nada(datos: bytes) -> bool:
     """Un index.php que no hace nada: vacío, o «<?php», comentarios y SIN_EFECTO. Ante la duda, no lo es."""
     if DE_CONTROL.search(datos) or datos.count(b"<?") > 1:
@@ -331,7 +342,7 @@ class _Busqueda:
         for nombre, enlace, inodo in sorted(entradas):
             bajo, hija = nombre.lower(), (*partes, nombre)
             suyo = es_codigo or any(donde in ("", nombre) for donde in codigo_en)
-            if bajo in SUBIDAS and not encima & SUBIDAS[bajo]:
+            if _es_de_subidas(bajo, encima):
                 if suyo and bajo != "uploads":
                     self.no_se_ve(hija, "codigo", inodo)
                 elif enlace:
