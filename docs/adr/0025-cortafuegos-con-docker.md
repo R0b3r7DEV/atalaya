@@ -1,6 +1,6 @@
 # 0025. El cortafuegos en un servidor con Docker
 
-Fecha: 2027-01-02 · Estado: propuesta
+Fecha: 2027-01-02 · Estado: aceptada
 
 Docker escribe sus propias reglas en el cortafuegos cada vez que publica un puerto. Para Atalaya, hoy, cada tabla que
 cambia es un paso de un atacante ([ADR 0020](0020-cadena-de-ataque.md)). Entrar por SSH y desplegar con
