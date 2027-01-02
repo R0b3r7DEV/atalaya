@@ -10,6 +10,9 @@ fechas y huellas; nunca el contenido.
 
 Lo que no se ha podido mirar también se dice (sin_ver), con su motivo: si no, bastaría con esconderse ahí.
 
+En los volúmenes de Docker (ADR 0024) nobody no puede entrar por su ruta: root le da la carpeta ya abierta, y la búsqueda
+parte de ahí. Nunca usa «..»: con él se llega a otro volumen si se sabe cómo se llama.
+
 El atacante elige los nombres. Uno raro no se salta: se dice «(nombre raro, inodo N)», para poder encontrarlo.
 """
 
@@ -27,9 +30,10 @@ from collections import Counter, deque
 from typing import Callable
 
 from atalaya.nucleo.subidas import (
-    MAXIMO_ENLACES, MAXIMO_FICHEROS, MAXIMO_NOMBRADAS, MAXIMO_POR_MOTIVO, se_puede_decir, valido,
+    MAXIMO_CONTENEDORES, MAXIMO_ENLACES, MAXIMO_FICHEROS, MAXIMO_NOMBRADAS, MAXIMO_POR_MOTIVO,
+    se_puede_decir, valido,
 )
-from atalaya.recolector import sin_vigilar
+from atalaya.recolector import sin_vigilar, volumenes as de_volumenes
 
 RAICES = ("/var/www", "/srv")
 # Nextcloud, Drupal, Moodle, MediaWiki y otras tienen código en carpetas que se llaman igual: no cuentan si están dentro
@@ -46,6 +50,9 @@ APLICACIONES = (
     (frozenset({"version.php", "lib", "mod", "repository"}), ""),  # Moodle
     (frozenset({"viewtopic.php", "ucp.php", "phpbb"}), "phpbb"),   # phpBB
 )
+# Lo que nobody no puede mirar en un volumen solo se dice si está donde va una web, o si son subidas: los de las bases de
+# datos están siempre cerrados.
+DE_UNA_WEB = re.compile(r"/(?:var/www|srv|usr/share/nginx|app)(?:/.*)?", re.DOTALL)
 _SENAS = frozenset().union(*(senas for senas, _ in APLICACIONES))
 NO_BUSCAR = frozenset({"node_modules", "vendor", ".git"})
 PROFUNDIDAD = 6        # hasta dónde se buscan las carpetas de subidas
@@ -95,6 +102,7 @@ SIN_EFECTO = re.compile((
     r"|defined\s*\(\s*'[A-Z_]+'\s*\)\s*(?:\|\||or)\s*" + _ACABAR +
     "|" + _ACABAR + r")\s*;"
 ).encode())
+HASTA_VOLUMEN = 6  # /var/lib/docker/volumes/<nombre>/_data
 CARPETA = sin_vigilar.CARPETA
 FICHERO = sin_vigilar.FICHERO
 
@@ -218,8 +226,10 @@ def _decir(partes: "tuple[str, ...]", inodo: int) -> str:
 
 
 class _Busqueda:
-    def __init__(self, raiz: str, reloj: "Callable[[], float]", ignorar: "tuple[str, ...]" = ()) -> None:
+    def __init__(self, raiz: str, reloj: "Callable[[], float]", ignorar: "tuple[str, ...]" = (),
+                 volumenes: "tuple[dict, ...]" = ()) -> None:
         self.raiz = raiz
+        self.volumenes = {_partes(volumen["ruta"]): volumen for volumen in volumenes}
         self.ignorar = ignorar
         self.reloj = reloj
         self.fin = reloj() + TIEMPO
@@ -258,7 +268,9 @@ class _Busqueda:
         if enlace:
             self.no_se_ve(partes, "enlace", inodo)
         elif isinstance(error, PermissionError):
-            self.no_se_ve(partes, "permiso", inodo)
+            volumen = self.volumenes.get(partes[:HASTA_VOLUMEN])
+            if self.dentro or volumen is None or volumen["web"]:
+                self.no_se_ve(partes, "permiso", inodo)
         elif isinstance(error, (FileNotFoundError, NotADirectoryError)):
             self.no_se_ve(partes, "no-existe", inodo)
         else:
@@ -266,8 +278,13 @@ class _Busqueda:
 
     def abrir(self, partes: "tuple[str, ...]", seguidas: int = 0) -> "int | None":
         """Abre una carpeta paso a paso, sin seguir enlaces salvo en las «seguidas» primeras (son de root)."""
+        volumen = self.volumenes.get(partes[:HASTA_VOLUMEN])
         try:
-            actual = os.open(os.path.join(self.raiz, *partes[:seguidas]), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            if volumen is not None:
+                seguidas = HASTA_VOLUMEN
+                actual = os.open(".", CARPETA, dir_fd=volumen["fd"])  # otra vez: con el permiso de nobody, no el de root
+            else:
+                actual = os.open(os.path.join(self.raiz, *partes[:seguidas]), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         except OSError as error:
             self._apuntar(partes[:seguidas], error)
             return None
@@ -285,16 +302,17 @@ class _Busqueda:
 
     # --- Encontrar las carpetas de subidas
 
-    def encontrar(self, base: "tuple[str, ...]") -> "list[tuple[str, ...]]":
-        """Las carpetas de subidas bajo una raíz. Por turnos entre las webs: una con miles de carpetas, puestas para eso
-        o no, no deja sin encontrar las de las demás."""
+    def encontrar(self, *bases: "tuple[str, ...]") -> "list[tuple[str, ...]]":
+        """Las carpetas de subidas bajo una raíz, o en los volúmenes de Docker, que van todos juntos. Por turnos entre las
+        webs (las carpetas de la raíz, o los volúmenes): una con miles de carpetas, puestas para eso o no, no deja sin
+        encontrar las de las demás."""
         encontradas: "list[tuple[str, ...]]" = []
-        hasta, abiertas, pendientes = min(self.fin, self.reloj() + TIEMPO_BUSCAR), 0, 1
-        turnos = deque([(base, deque([(base, False)]))])
+        hasta, abiertas, pendientes = min(self.fin, self.reloj() + TIEMPO_BUSCAR), 0, len(bases)
+        turnos = deque((base, deque([(base, False)]), base) for base in bases)
         while turnos:
-            web, cola = turnos.popleft()
+            web, cola, base = turnos.popleft()
             if abiertas >= MAXIMO_BUSCAR or self.reloj() >= hasta:
-                for a_medias in (web, *(otra for otra, _ in turnos)):
+                for a_medias in (web, *(otra for otra, _, _ in turnos)):
                     self.a_medias(a_medias)
                 break
             (partes, es_codigo), abiertas, pendientes = cola.popleft(), abiertas + 1, pendientes - 1
@@ -304,12 +322,12 @@ class _Busqueda:
                     self.a_medias(web)
                     break
                 pendientes += 1
-                if partes == base:
-                    turnos.append(((*base, nombre), deque([((*base, nombre), es_codigo_dentro)])))
+                if partes == base and base not in self.volumenes:
+                    turnos.append(((*base, nombre), deque([((*base, nombre), es_codigo_dentro)]), base))
                 else:
                     cola.append(((*partes, nombre), es_codigo_dentro))
             if cola:
-                turnos.append((web, cola))
+                turnos.append((web, cola, base))
         return encontradas
 
     def carpetas_de(self, partes: "tuple[str, ...]", base: "tuple[str, ...]", es_codigo: bool,
@@ -337,6 +355,8 @@ class _Busqueda:
             os.close(fd)
         # /srv/apps/tienda es una web, no el código de una.
         encima = {p.lower() for p in partes[len(base) + (base == ("srv",)):]}
+        if base in self.volumenes:
+            encima.update(self.volumenes[base]["encima"])
         codigo_en = [donde for necesita, donde in APLICACIONES if necesita <= senas]
         seguir = []
         for nombre, enlace, inodo in sorted(entradas):
@@ -475,13 +495,16 @@ def _partes(ruta: str) -> "tuple[str, ...]":
 
 
 def buscar(raiz: str, extra: "tuple[str, ...]" = (), reloj: "Callable[[], float]" = time.monotonic,
-           ignorar: "tuple[str, ...]" = ()) -> dict:
+           ignorar: "tuple[str, ...]" = (), volumenes: "tuple[dict, ...]" = ()) -> dict:
     """Los ficheros que cuentan en las carpetas de subidas, los más nuevos primero. Se lanza como nobody."""
-    busqueda = _Busqueda(raiz, reloj, ignorar)
+    busqueda = _Busqueda(raiz, reloj, ignorar, volumenes)
     carpetas: "list[tuple[tuple[str, ...], int]]" = [(_partes(ruta), 0) for ruta in extra]
     for base in map(_partes, RAICES):
         if os.path.isdir(os.path.join(raiz, *base)):
             carpetas += [(partes, len(base)) for partes in busqueda.encontrar(base)]
+    carpetas += [(partes, 0) for partes, volumen in busqueda.volumenes.items() if volumen["entero"]]
+    carpetas += [(partes, 0) for partes in busqueda.encontrar(
+        *(partes for partes, volumen in busqueda.volumenes.items() if not volumen["entero"]))]
     busqueda.dentro = True
     abiertas = []
     for partes, seguidas in carpetas:
@@ -513,23 +536,52 @@ def huella_ajustes(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]") -> str:
     return hashlib.sha256(json.dumps([sorted(extra), sorted(ignorar)]).encode("utf-8")).hexdigest()[:16]
 
 
-def lanzar_hijo(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]") -> "bytes | None":
-    return sin_vigilar.lanzar_hijo([*ORDEN, *extra, "--ignorar", *ignorar], TIEMPO_HIJO, MAXIMO_SALIDA)
+def lanzar_hijo(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]",
+                volumenes: "tuple[dict, ...]" = ()) -> "bytes | None":
+    de_docker = ["--volumenes", json.dumps(volumenes)] if volumenes else []
+    return sin_vigilar.lanzar_hijo([*ORDEN, *extra, "--ignorar", *ignorar, *de_docker], TIEMPO_HIJO, MAXIMO_SALIDA,
+                                   tuple(volumen["fd"] for volumen in volumenes))
+
+
+def _para_el_hijo(volumen: "de_volumenes.Volumen", fd: int) -> dict:
+    """entero: todo él son subidas. web: si no se puede mirar, hay que decirlo. encima: las carpetas de dentro del
+    contenedor en las que está, si son las mismas para todos los que lo usan."""
+    partes = [{p.lower() for p in _partes(destino)} for destino in volumen.destinos]
+    return {"fd": fd, "ruta": de_volumenes.ruta(volumen), "entero": any(map(es_de_subidas, volumen.destinos)),
+            "web": any(map(DE_UNA_WEB.fullmatch, volumen.destinos)),
+            "encima": sorted(set.intersection(*partes))}
 
 
 def hacer(extra: "tuple[str, ...]", ignorar: "tuple[str, ...]" = (),
-          lanzar=lanzar_hijo) -> "tuple[dict | None, list[str]]":
+          lanzar=lanzar_hijo, raiz: str = "/") -> "tuple[dict | None, list[str]]":
     """Lo que va al lote, y los problemas. None si la búsqueda ha fallado o no tiene la forma: no se sabe qué hay."""
-    crudo = lanzar(extra, ignorar)
+    abiertos, para_el_hijo = [], []
+    try:
+        for volumen in de_volumenes.de_docker(raiz):
+            fd = de_volumenes.abrir(volumen, raiz)
+            if fd is not None:
+                abiertos.append(volumen)
+                para_el_hijo.append(_para_el_hijo(volumen, fd))
+        crudo = lanzar(extra, ignorar, tuple(para_el_hijo)) if para_el_hijo else lanzar(extra, ignorar)
+    finally:
+        for volumen in para_el_hijo:
+            os.close(volumen["fd"])
     try:
         datos = json.loads(crudo) if crudo is not None else None
     except (ValueError, RecursionError):
         datos = None
-    return (datos, []) if valido(datos) else (None, [FALLO])
+    if not valido(datos):
+        return None, [FALLO]
+    if abiertos:  # de qué contenedor es cada uno lo dice root: el hijo lee cosas del atacante
+        datos["volumenes"] = [{"ruta": de_volumenes.ruta(v), "contenedores": list(v.contenedores[:MAXIMO_CONTENEDORES])}
+                              for v in abiertos]
+    return datos, []
 
 
 if __name__ == "__main__":
     resource.setrlimit(resource.RLIMIT_AS, (MEMORIA, MEMORIA))
     corte = sys.argv.index("--ignorar")
-    leido = buscar("/", tuple(sys.argv[1:corte]), ignorar=tuple(sys.argv[corte + 1:]))
+    fin = sys.argv.index("--volumenes") if "--volumenes" in sys.argv else len(sys.argv)
+    leido = buscar("/", tuple(sys.argv[1:corte]), ignorar=tuple(sys.argv[corte + 1:fin]),
+                   volumenes=tuple(json.loads(sys.argv[fin + 1])) if fin < len(sys.argv) else ())
     sys.stdout.buffer.write(json.dumps(leido, ensure_ascii=False).encode("utf-8"))

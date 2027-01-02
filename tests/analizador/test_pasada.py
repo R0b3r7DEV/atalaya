@@ -659,13 +659,22 @@ class LasSubidas(ConAnalizador):
             with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
                 lotes._subidas(malo)
 
+    def test_con_los_volumenes_de_docker(self):
+        uno = {"ruta": "/var/lib/docker/volumes/html/_data", "contenedores": ["tienda"]}
+        bien = {**self.BIEN, "volumenes": [uno]}
+        self.assertEqual(lotes._subidas(bien), bien)
+        for malo in ([{**uno, "contenedores": ["a;b"]}], [{**uno, "ruta": "/etc"}], None, []):
+            with self.subTest(malo=malo), self.assertRaises(lotes.LoteInvalido):
+                lotes._subidas({**self.BIEN, "volumenes": malo})
+
     def test_el_lote_mas_grande_cabe(self):
         from atalaya.recolector import subidas as busqueda
 
         busca = busqueda._Busqueda("/", lambda: 0)
         busca.cuantos = 1000
         busca.mejores = [(n, "/srv/" + "\U0001f600" * 180 + str(n), "php", "") for n in range(1000)]
-        datos = {**self.BIEN, "ficheros": busca.lista(), "cuantos": 1000}
+        volumen = {"ruta": "/var/lib/docker/volumes/" + "v" * 128 + "/_data", "contenedores": ["c" * 128] * 10}
+        datos = {**self.BIEN, "ficheros": busca.lista(), "cuantos": 1000, "volumenes": [volumen] * 50}
         recogida = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "recogida"))
         entrada = abrir_carpeta_sin_enlaces(os.path.join(self.datos, "entrada"))
         try:

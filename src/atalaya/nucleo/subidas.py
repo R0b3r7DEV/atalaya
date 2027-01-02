@@ -19,6 +19,10 @@ MAXIMO_POR_MOTIVO = 20
 MAXIMO_SIN_VER = MAXIMO_POR_MOTIVO * len(MOTIVOS) * 2  # dentro y fuera de las subidas
 MAXIMO_RUTA = 200
 HUELLA = re.compile(r"(?:[0-9a-f]{16})?")
+MAXIMO_VOLUMENES = 50
+MAXIMO_CONTENEDORES = 10  # los que se dicen de un mismo volumen
+VOLUMEN = re.compile(r"/var/lib/docker/volumes/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/_data")
+CONTENEDOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 RUTA = re.compile(r"/[^\x00-\x1f\x7f]*|\(ruta rara, inodo [0-9]{1,20}\)")
 
 
@@ -68,3 +72,19 @@ def valido(crudo: object) -> bool:
         and type(crudo["parcial"]) is bool
         and len(crudo["sin_ver"]) <= MAXIMO_SIN_VER and all(map(_sin_ver_valido, crudo["sin_ver"]))
     )
+
+
+def _volumen_valido(volumen: object) -> bool:
+    return (
+        isinstance(volumen, dict) and set(volumen) == {"ruta", "contenedores"} and isinstance(volumen["ruta"], str)
+        and VOLUMEN.fullmatch(volumen["ruta"]) is not None and se_puede_decir(volumen["ruta"])
+        and isinstance(volumen["contenedores"], list) and 1 <= len(volumen["contenedores"]) <= MAXIMO_CONTENEDORES
+        and all(isinstance(c, str) and CONTENEDOR.fullmatch(c) is not None and not unidad_con_ip(c)
+                for c in volumen["contenedores"])
+    )
+
+
+def volumenes_validos(crudo: object) -> bool:
+    """Los volúmenes de Docker en los que se ha buscado, y qué contenedores los usan (ADR 0024). Lo dice root, no el
+    proceso de nobody. Si no hay ninguno, no va."""
+    return isinstance(crudo, list) and 1 <= len(crudo) <= MAXIMO_VOLUMENES and all(map(_volumen_valido, crudo))

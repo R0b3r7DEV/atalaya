@@ -273,8 +273,8 @@ def _subidas(crudo: object) -> dict:
     """Los programas de las carpetas de subidas (ADR 0023), con su forma exacta."""
     ajustes = crudo.get("ajustes") if isinstance(crudo, dict) else None
     if not isinstance(ajustes, str) or not re.fullmatch(r"[0-9a-f]{16}", ajustes) or not subidas.valido(
-        {clave: valor for clave, valor in crudo.items() if clave != "ajustes"}
-    ):
+        {clave: valor for clave, valor in crudo.items() if clave not in ("ajustes", "volumenes")}
+    ) or ("volumenes" in crudo and not subidas.volumenes_validos(crudo["volumenes"])):
         raise LoteInvalido("lote.json: subidas no válidas")
     return dict(crudo)
 
