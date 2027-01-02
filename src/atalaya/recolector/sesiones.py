@@ -11,7 +11,8 @@ import stat
 import subprocess
 from datetime import datetime
 
-from .foto import ENTORNO, USUARIO
+from .cortafuegos import ENTORNO
+from .foto import USUARIO
 
 LOGINCTL = "/usr/bin/loginctl"
 DPKG_LOG = "/var/log/dpkg.log"
