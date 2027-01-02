@@ -88,8 +88,9 @@ TIPOS_EVENTO: Mapping[str, frozenset[str]] = MappingProxyType(
         # Un programa en una carpeta de subidas de la web (ADR 0023). que: php, htaccess, ini,
         # enlace (lleva a otro sitio) o carpeta; cambio: nuevo o cambiado; de una carpeta, por qué ya no se puede mirar
         # (sin-permiso, enlace, demasiadas o codigo); cuando: AAAA-MM-DDTHH:MM:SS, según el núcleo;
-        # cuantos: todos los de esa búsqueda (ficheros, o lo demás), aunque solo lleguen los primeros.
-        "web.fichero": frozenset({"ruta", "que", "cambio", "cuando", "cuantos"}),
+        # cuantos: todos los de esa búsqueda (ficheros, o lo demás), aunque solo lleguen los primeros; contenedores:
+        # si está en un volumen de Docker, los que lo usan, tres como mucho y separados por comas (ADR 0024).
+        "web.fichero": frozenset({"ruta", "que", "cambio", "cuando", "cuantos", "contenedores"}),
     }
 )
 

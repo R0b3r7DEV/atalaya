@@ -113,6 +113,12 @@ class EnVolumenes(ConDocker):
                          [(DATOS.format("html") + "/uploads/fuera", "enlace")])
         self.assertEqual(datos["sin_ver"], [{"ruta": DATOS.format("html") + "/media", "motivo": "enlace"}])
 
+    def test_nombre_raro_dice_en_que_volumen_esta(self):
+        self.contenedor(A, "tienda", montaje("html", WEB))
+        self.poner("html", "uploads/192.0.2.7/x.php")
+        [ruta] = self.rutas()
+        self.assertRegex(ruta, "^" + DATOS.format("html") + r"/\(nombre raro, inodo \d+\)$")
+
     def test_lo_ignorado_con_la_ruta_de_fuera(self):
         self.contenedor(A, "tienda", montaje("html", WEB))
         self.poner("html", "uploads/cache/x.php")

@@ -31,7 +31,7 @@ from typing import Callable
 
 from atalaya.nucleo.subidas import (
     MAXIMO_CONTENEDORES, MAXIMO_ENLACES, MAXIMO_FICHEROS, MAXIMO_NOMBRADAS, MAXIMO_POR_MOTIVO,
-    se_puede_decir, valido,
+    VOLUMEN, se_puede_decir, valido,
 )
 from atalaya.recolector import sin_vigilar, volumenes as de_volumenes
 
@@ -219,7 +219,12 @@ def _decir(partes: "tuple[str, ...]", inodo: int) -> str:
         return ruta
     encima = "/" + "/".join(partes[:-1])
     sin_nombre = f"{encima.rstrip('/')}/(nombre raro, inodo {inodo})"
-    return sin_nombre if se_puede_decir(sin_nombre) and not IMITA.search(encima) else f"(ruta rara, inodo {inodo})"
+    if se_puede_decir(sin_nombre) and not IMITA.search(encima):
+        return sin_nombre
+    volumen = "/" + "/".join(partes[:HASTA_VOLUMEN])
+    if VOLUMEN.fullmatch(volumen):  # al menos, en cuál está: así se sabe de qué contenedor es
+        return f"{volumen}/(nombre raro, inodo {inodo})"
+    return f"(ruta rara, inodo {inodo})"
 
 
 # --- Buscar --------------------------------------------------------------------------------------------------
